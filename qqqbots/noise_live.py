@@ -458,7 +458,8 @@ class NoiseTrader:
         o el ordenador se apaguen. Si Alpaca no lo acepta, avisa una vez y el programa sigue vigilándolo."""
         p = self.position
         sp = p.get("stop_pct", cfg.stop_loss) if p else 0
-        if not (p and (sp or p.get("be")) and not p.get("virtual") and self.server_stops() and hasattr(self.broker, "place_stop")):
+        if not (p and (sp or p.get("be")) and not p.get("virtual") and self.server_stops() and hasattr(self.broker, "place_stop")
+                and not config.is_crypto(p["etf"])):  # Alpaca no admite stops normales en cripto: lo vigila el programa
             return
         stop_px = max(p["buy"] * (1 - sp) if sp else 0.0, p["buy"] if p.get("be") else 0.0)
         try:

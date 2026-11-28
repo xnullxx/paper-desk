@@ -47,6 +47,14 @@ def gallery() -> list[dict]:
     return out
 
 
+def _events_summary() -> dict:
+    from . import events
+    try:
+        return events.summary()
+    except Exception:  # noqa: BLE001
+        return {"earnings": {}, "cpi": 0, "nfp": 0, "updated": {}}
+
+
 def _catalog() -> dict:
     from .costs import MODELS
     from .market import fomc_days
@@ -61,6 +69,7 @@ def _catalog() -> dict:
         "templates": {k: {"label": v["label"], "help": v["help"]} for k, v in CR.TEMPLATES.items()},
         "every": [1, 2, 5, 10, 15, 30, 60], "timeframes": list(CR.TIMEFRAMES), "palette": CB.PALETTE,
         "costs": MODELS, "fomc": {"from": fomc[0].isoformat(), "to": fomc[-1].isoformat(), "n": len(fomc)},
+        "events": _events_summary(),
     }
 
 

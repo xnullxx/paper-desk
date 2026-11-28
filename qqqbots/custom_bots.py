@@ -131,7 +131,7 @@ class CustomTrader(NoiseTrader):
         except Exception as e:  # noqa: BLE001
             log.warning("%s: velas diarias no disponibles (%s)", self.name, e)
             dd = None
-        return CR.DailyCtx(day, dd.get("und"), self.prev_close, dd.get("mkt")) if dd else None
+        return CR.DailyCtx(day, dd.get("und"), self.prev_close, dd.get("mkt"), dd.get("pre")) if dd else None
 
     def _entry_stop_pct(self, cfg) -> float:
         rules = self.rules
@@ -277,7 +277,7 @@ class CustomTrader(NoiseTrader):
         except Exception as e:  # noqa: BLE001
             log.warning("%s: velas diarias no disponibles (%s)", self.name, e)
             dd = None
-        dctx = CR.DailyCtx(now.date(), dd.get("und"), self.prev_close, dd.get("mkt")) if dd else None
+        dctx = CR.DailyCtx(now.date(), dd.get("und"), self.prev_close, dd.get("mkt"), dd.get("pre")) if dd else None
         ctx = CR.DayCtx(now.date(), c, h, l, v, [b.c for b in warm][-400:], op, self.prev_close, self.hist,
                         tf=rules.get("timeframe", 1), dctx=dctx)
         pend = getattr(self, "pending", None)

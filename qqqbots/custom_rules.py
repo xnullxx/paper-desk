@@ -44,6 +44,9 @@ UNDERLYINGS = {
     "META": {"label": "Meta (META)", "group": "Acciones", "pairs": {2: ("METU", None), 1: ("META", None)}},
     "GOOGL": {"label": "Alphabet (GOOGL)", "group": "Acciones", "pairs": {2: ("GGLL", None), 1: ("GOOGL", None)}},
     "AMD": {"label": "AMD (AMD)", "group": "Acciones", "pairs": {2: ("AMDL", None), 1: ("AMD", None)}},
+    # cripto: se compra la moneda (sin apalancamiento ni apuestas a la baja) y solo en el horario de la bolsa
+    "BTC/USD": {"label": "Bitcoin (BTC)", "group": "Cripto", "pairs": {1: ("BTC/USD", None)}},
+    "ETH/USD": {"label": "Ether (ETH)", "group": "Cripto", "pairs": {1: ("ETH/USD", None)}},
 }
 MARKET_SYMS = ["SPY", "QQQ", "IWM", "DIA", "SOXX", "TLT", "GLD"]  # referencias para los filtros de mercado
 TIMEFRAMES = (1, 5, 15)
@@ -112,6 +115,10 @@ OPERANDS = {
     "mkt_vol": {"label": "Volatilidad del mercado (anual)", "unit": "%", "help": "Volatilidad de otro mercado los N días anteriores, en % anual. Con SPY funciona como un VIX aproximado.",
                 "params": [{"name": "sym", "label": "de", "type": "choice", "options": MARKET_SYMS, "default": "SPY"},
                            {"name": "n", "label": "días", "default": 20, "min": 5, "max": 120}]},
+    "pre_high": {"label": "Máximo de la pre-apertura", "unit": "price", "help": "Precio más alto de hoy entre las 4:00 y las 9:15 (antes de abrir)."},
+    "pre_low": {"label": "Mínimo de la pre-apertura", "unit": "price", "help": "Precio más bajo de hoy entre las 4:00 y las 9:15."},
+    "pre_chg": {"label": "Cambio en la pre-apertura", "unit": "%", "help": "Último precio de la pre-apertura (9:15) frente al cierre de ayer."},
+    "pre_vol_rel": {"label": "Volumen de la pre-apertura", "unit": "×", "help": "Volumen de hoy de 4:00 a 9:15 frente a la media de los 20 días anteriores (1 = normal, 3 = mucho interés)."},
     "chg_open": {"label": "Cambio desde la apertura", "unit": "%"},
     "chg_n": {"label": "Cambio en los últimos minutos", "unit": "%", "params": [{"name": "n", "label": "minutos", "default": 15, "min": 1, "max": 390}]},
     "gap": {"label": "Hueco de apertura", "unit": "%", "help": "Apertura de hoy frente al cierre de ayer."},
@@ -133,6 +140,7 @@ POSITION_ONLY = {"pos_gain", "pos_minutes"}
 BAR_KINDS = {"ema", "sma", "rsi", "bb_upper", "bb_lower", "macd", "macd_signal", "macd_hist", "atr_pct", "atr_px"}  # usan las velas del bot (1/5/15 min)
 DAY_KINDS = {"pd_high", "pd_low", "nd_high", "nd_low", "d_sma", "d_vol", "d_atr", "d_atr_px"}  # días anteriores del propio índice
 MKT_KINDS = {"mkt_trend", "mkt_vol"}  # días anteriores de otro mercado
+PRE_KINDS = {"pre_high", "pre_low", "pre_chg", "pre_vol_rel"}  # pre-apertura de hoy (4:00–9:15)
 
 
 def default_rules() -> dict:
@@ -150,7 +158,7 @@ def default_rules() -> dict:
         "entry": {"mode": "market", "level": {"kind": "vwap"}, "max_wait": 15},
         "limits": {"max_trades_day": 0, "reenter_after_stop": True, "cooldown_min": 0, "size_pct": 1.0,
                    "size_mode": "fixed", "vol_target": 0.25, "vol_days": 20},
-        "filters": {"skip_fomc": False, "skip_dates": []},
+        "filters": {"skip_fomc": False, "skip_dates": [], "skip_earnings": False, "skip_cpi": False, "skip_nfp": False},
     }
 
 
@@ -399,6 +407,8 @@ def validate(d: dict) -> dict:
         r["limits"][k] = int(round(v)) if isinstance(bl[k], int) else round(v, 4)
     fi = d.get("filters") or {}
     r["filters"]["skip_fomc"] = bool(fi.get("skip_fomc", False))
+    for k in ("skip_earnings", "skip_cpi", "skip_nfp"):
+        r["filters"][k] = bool(fi.get(k, False))
     dates = []
     for x in (fi.get("skip_dates") or [])[:300]:
         try:
@@ -426,9 +436,9 @@ def needed_history(rules: dict) -> int:
     return n
 
 
-def daily_needs(rules: dict) -> tuple[bool, set]:
-    """¿Usa días anteriores del propio índice? ¿Y de qué otros mercados?"""
-    own, mkt = False, set()
+def daily_needs(rules: dict) -> tuple[bool, set, bool]:
+    """¿Usa días anteriores del propio índice? ¿De qué otros mercados? ¿La pre-apertura?"""
+    own, mkt, pre = False, set(), False
     ops = [o for _, c in rule_conds(rules) for o in iter_operands(c)]
     lvl = (rules.get("entry") or {}).get("level")
     if lvl and rules["entry"]["mode"] == "pullback":
@@ -438,9 +448,11 @@ def daily_needs(rules: dict) -> tuple[bool, set]:
             own = True
         elif o["kind"] in MKT_KINDS:
             mkt.add(o["sym"])
+        elif o["kind"] in PRE_KINDS:
+            pre = True
     if rules["protect"].get("stop_mode") == "atr":
         own = True
-    return own, mkt
+    return own, mkt, pre
 
 
 def eval_minutes(rules: dict, session_min: int = 390) -> list[int]:
@@ -553,6 +565,8 @@ def describe(rules: dict) -> str:
     if li.get("size_mode") == "vol":
         parts.append(f"Tamaño ajustado a una volatilidad del {li['vol_target'] * 100:g} % ({li['vol_days']} días).")
     skip = (["los días de reunión de la Fed"] if fi.get("skip_fomc") else []) + (
+        ["los días de resultados"] if fi.get("skip_earnings") else []) + (
+        ["los días del IPC"] if fi.get("skip_cpi") else []) + (["los días del informe de empleo"] if fi.get("skip_nfp") else []) + (
         [f"{len(fi['skip_dates'])} fecha(s) elegidas"] if fi.get("skip_dates") else [])
     if skip:
         parts.append("No abre operaciones " + " ni ".join(skip) + ".")
@@ -682,7 +696,7 @@ class DayCtx:
                 else:
                     out.append(x / (mm * y) if mm * y else None)
             return out
-        if k in DAY_KINDS or k in MKT_KINDS:
+        if k in DAY_KINDS or k in MKT_KINDS or k in PRE_KINDS:
             return [self.dctx.value(o) if self.dctx else None] * m
         wc, bc, bh, bl = self._bars()
         full = list(wc) + list(bc)
@@ -782,12 +796,25 @@ class DailyCtx:
     """Valores de días anteriores (fijos durante el día) del propio índice y de otros mercados. Las velas diarias
     están ajustadas; los niveles de precio se reescalan al precio sin ajustar de ayer (`raw_pc`)."""
 
-    def __init__(self, day: date, und, raw_pc: float | None, mkt: dict | None = None):
-        self.day, self.und, self.raw_pc, self.mkt = day, und, raw_pc, mkt or {}
+    def __init__(self, day: date, und, raw_pc: float | None, mkt: dict | None = None, pre=None):
+        self.day, self.und, self.raw_pc, self.mkt, self.pre = day, und, raw_pc, mkt or {}, pre
 
     def value(self, o: dict):
         from .market import realized_vol
         k = o["kind"]
+        if k in PRE_KINDS:  # precios sin ajustar, como las velas de 1 minuto
+            x = self.pre.get(self.day) if self.pre else None
+            if not x:
+                return None
+            hi, lo, last, vol = x
+            if k == "pre_high":
+                return hi
+            if k == "pre_low":
+                return lo
+            if k == "pre_chg":
+                return (last / self.raw_pc - 1) * 100 if self.raw_pc else None
+            vs = [v for v in self.pre.prev_vols(self.day, 20) if v]
+            return vol / (sum(vs) / len(vs)) if len(vs) >= 5 else None
         if k in MKT_KINDS:
             s = self.mkt.get(o["sym"])
             if not s:
@@ -948,6 +975,14 @@ def decide(rules: dict, ctx: DayCtx, i: int, pos: dict | None, state: dict) -> l
             return out + [("skip", "hoy hay reunión de la Fed")]
         if ctx.day.isoformat() in fi.get("skip_dates", []):
             return out + [("skip", "fecha marcada para no operar")]
+    if fi.get("skip_earnings") or fi.get("skip_cpi") or fi.get("skip_nfp"):
+        from . import events
+        if fi.get("skip_earnings") and events.is_event("earnings", ctx.day, rules["und"]):
+            return out + [("skip", "hoy reacciona a sus resultados")]
+        if fi.get("skip_cpi") and events.is_event("cpi", ctx.day):
+            return out + [("skip", "hoy se publica el IPC")]
+        if fi.get("skip_nfp") and events.is_event("nfp", ctx.day):
+            return out + [("skip", "hoy se publica el informe de empleo")]
     lim = rules["limits"]
     if lim["max_trades_day"] and state["trades"] >= lim["max_trades_day"]:
         return out + [("skip", f"ya hizo {state['trades']} operaciones hoy (máximo {lim['max_trades_day']})")]
@@ -1045,17 +1080,21 @@ def day_arrays(q) -> tuple[list, list, list, list]:
     return c, h, l, v
 
 
-def daily_data(rules: dict, loader=None) -> dict:
-    """Velas diarias que necesitan las reglas: {"und": DailySeries, "mkt": {sym: DailySeries}} (vacío si no hacen falta).
-    `loader(sym)` -> {fecha: (o, h, l, c, v)}; por defecto market.daily (caché en disco)."""
+def daily_data(rules: dict, loader=None, pre=None) -> dict:
+    """Velas diarias que necesitan las reglas: {"und": DailySeries, "mkt": {sym: DailySeries}, "pre": PreMarket}
+    (vacío si no hacen falta). `loader(sym)` -> {fecha: (o, h, l, c, v)}; por defecto market.daily (caché en disco).
+    `pre`: PreMarket a usar (pruebas); por defecto la pre-apertura del índice desde Alpaca."""
     from . import market
+    from .noise import premarket
     loader = loader or market.daily
-    own, mkt = daily_needs(rules)
-    out = {"und": None, "mkt": {}}
+    own, mkt, need_pre = daily_needs(rules)
+    out = {"und": None, "mkt": {}, "pre": None}
     if own:
         out["und"] = market.DailySeries(loader(rules["und"]))
     for sym in mkt:
         out["mkt"][sym] = market.DailySeries(loader(sym))
+    if need_pre:
+        out["pre"] = pre or premarket(rules["und"])
     return out
 
 
@@ -1087,7 +1126,7 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                             [und[x].last for x in dates[max(0, idx - prot.vol_days - 1): idx]], prot.vol_days)
         c, h, l, v = day_arrays(q)
         warm = day_arrays(prev)[0][-400:]
-        dctx = DailyCtx(d, daily.get("und"), pc, daily.get("mkt")) if daily else None
+        dctx = DailyCtx(d, daily.get("und"), pc, daily.get("mkt"), daily.get("pre")) if daily else None
         ctx = DayCtx(d, c, h, l, v, warm, op, pc, [und[x] for x in dates[max(0, idx - 60): idx]], tf=tf, dctx=dctx)
         if trace is not None:
             trace.update(ctx=ctx, day=d, checks=[])

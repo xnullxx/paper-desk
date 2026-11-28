@@ -22,6 +22,8 @@ MODELS = {
 _TIER_BPS = {
     1: ("SPY QQQ IWM DIA TQQQ SQQQ SPXL SPXS SOXL SOXS SSO SDS QLD QID SH PSQ TNA TZA TLT GLD XLK XLF XLE "
         "AAPL MSFT NVDA AMZN META GOOGL TSLA AMD TSLL NVDL", 0.6),
+    3: ("BTC/USD", 2.5),
+    4: ("ETH/USD", 4.0),
     2: ("SOXX UDOW SDOW TECL TECS FAS FAZ LABU LABD YINN YANG TMF TMV XBI FXI RWM DOG UGL GLL TBF ERX ERY "
         "NVD NVDD TSLQ TSLS AAPU AAPD MSFU MSFD AMZU METU GGLL AMDL", 2.0),
 }
@@ -58,17 +60,23 @@ class Costs:
             p = day.close_at(k)
         return p, j
 
+    @staticmethod
+    def fee(sym: str) -> float:
+        """Comisión por orden (fracción del importe): solo la cripto la tiene, en todos los modelos."""
+        from .config import CRYPTO_FEE, is_crypto
+        return CRYPTO_FEE if is_crypto(sym) else 0.0
+
     def buy(self, sym: str, day, k: int, n: int) -> float | None:
         p, j = self.fill(day, k, n)
-        return round(p + self.half(sym, p, j, n), 2) if p else None
+        return round((p + self.half(sym, p, j, n)) * (1 + self.fee(sym)), 2) if p else None
 
     def sell(self, sym: str, day, k: int, n: int) -> float | None:
         p, j = self.fill(day, k, n)
-        return round(p - self.half(sym, p, j, n), 2) if p else None
+        return round((p - self.half(sym, p, j, n)) * (1 - self.fee(sym)), 2) if p else None
 
     def bid(self, sym: str, px: float, k: int, n: int) -> float:
         """Precio de venta inmediato (stops) con el último precio `px` del minuto k."""
-        return px - self.half(sym, px, k, n)
+        return (px - self.half(sym, px, k, n)) * (1 - self.fee(sym))
 
 
 def get(model: str | None) -> Costs:

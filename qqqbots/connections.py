@@ -132,6 +132,7 @@ def status(with_bot: bool = False) -> dict:
     return {
         "alpaca": {"configured": config.has_alpaca(), "key": mask(config.ALPACA_API_KEY),
                    "paper": config.ALPACA_PAPER},
+        "fred": {"key": mask(config.FRED_API_KEY)},
         "telegram": {"token": mask(tok), "chat": bool(config.TELEGRAM_CHAT_ID),
                      "ready": bool(tok and config.TELEGRAM_CHAT_ID),
                      "bot": bot_username(tok) if with_bot else _BOT.get("name") if _BOT.get("token") == tok else None},
@@ -214,6 +215,39 @@ def register(app: FastAPI, st) -> None:
         except SetupError as e:
             fail(e)
         return {"ok": True}
+
+    @app.post("/api/v2/setup/fred")
+    def set_fred(body: dict = Body(...)):
+        from . import events
+        key = (body.get("key") or "").strip()
+        if not key:
+            with _LOCK:
+                config.save_env({"FRED_API_KEY": ""})
+            return {"ok": True, "setup": status()}
+        if not (len(key) == 32 and key.isalnum()):
+            raise HTTPException(400, "La clave de FRED son 32 letras y números. Cópiala de tu cuenta de FRED (API Keys).")
+        try:
+            ok = events.check_fred_key(key)
+        except Exception:  # noqa: BLE001
+            raise HTTPException(400, "No pude conectar con FRED. Revisa tu conexión.") from None
+        if not ok:
+            raise HTTPException(400, "FRED no acepta esa clave.")
+        with _LOCK:
+            config.save_env({"FRED_API_KEY": key})
+        return {"ok": True, "setup": status()}
+
+    @app.get("/api/v2/events")
+    def events_info():
+        from . import events
+        return events.summary()
+
+    @app.post("/api/v2/events/refresh")
+    def events_refresh():
+        from . import events
+        try:
+            return {"ok": True, "result": events.refresh_all(force=True), "summary": events.summary()}
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, f"No pude actualizar los calendarios: {str(e)[:150]}") from None
 
     @app.post("/api/v2/setup/telegram/remove")
     def remove_telegram():

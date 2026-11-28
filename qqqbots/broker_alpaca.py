@@ -6,8 +6,10 @@ import time as _time
 from datetime import datetime
 
 from alpaca.data.enums import DataFeed
+from alpaca.data.historical.crypto import CryptoHistoricalDataClient
 from alpaca.data.historical.stock import StockHistoricalDataClient
-from alpaca.data.requests import StockBarsRequest, StockLatestQuoteRequest, StockLatestTradeRequest
+from alpaca.data.requests import (CryptoBarsRequest, CryptoLatestQuoteRequest, CryptoLatestTradeRequest, StockBarsRequest,
+                                  StockLatestQuoteRequest, StockLatestTradeRequest)
 from alpaca.data.timeframe import TimeFrame
 from alpaca.trading.client import TradingClient
 from alpaca.trading.enums import OrderSide, OrderStatus, TimeInForce
@@ -26,6 +28,16 @@ def _q(x) -> float:
     return round(float(x or 0), 9)
 
 
+def _tif(sym: str):
+    """La cripto no admite órdenes "del día": van como GTC (se cancelan igual si no entran)."""
+    return TimeInForce.GTC if config.is_crypto(sym) else TimeInForce.DAY
+
+
+def _psym(sym: str) -> str:
+    """Símbolo de la posición en Alpaca: la cripto va sin barra (BTC/USD -> BTCUSD)."""
+    return sym.replace("/", "")
+
+
 class AlpacaBroker:
     def __init__(self):
         if not (config.ALPACA_API_KEY and config.ALPACA_SECRET_KEY):
@@ -33,6 +45,7 @@ class AlpacaBroker:
         k, s = config.ALPACA_API_KEY, config.ALPACA_SECRET_KEY
         self.trading = TradingClient(k, s, paper=config.ALPACA_PAPER)
         self.stocks = StockHistoricalDataClient(k, s)
+        self.crypto = CryptoHistoricalDataClient(k, s)
         self.feed = DataFeed.SIP if config.ALPACA_DATA_FEED.lower() == "sip" else DataFeed.IEX
 
     # ------------------------------------------------------------------ cuenta / reloj
@@ -47,9 +60,14 @@ class AlpacaBroker:
     # ------------------------------------------------------------------ datos
     def bars(self, start: datetime, end: datetime | None = None, symbol: str = "QQQ") -> list[Bar]:
         """Velas de 1 min de la sesión normal (9:30–16:00) con el feed configurado (IEX gratis, en tiempo real)."""
-        req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Minute, start=start, end=end, feed=self.feed)
+        if config.is_crypto(symbol):
+            raw = self.crypto.get_crypto_bars(CryptoBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Minute,
+                                                                start=start, end=end)).data.get(symbol, [])
+        else:
+            req = StockBarsRequest(symbol_or_symbols=symbol, timeframe=TimeFrame.Minute, start=start, end=end, feed=self.feed)
+            raw = self.stocks.get_stock_bars(req).data.get(symbol, [])
         out = []
-        for b in self.stocks.get_stock_bars(req).data.get(symbol, []):
+        for b in raw:
             t = b.timestamp.astimezone(config.ET)
             if t.hour * 60 + t.minute < 9 * 60 + 30 or t.hour >= 16:
                 continue
@@ -60,11 +78,17 @@ class AlpacaBroker:
         """Bid/ask del ETF. Con el feed gratuito (IEX) a veces falta un lado o sale una horquilla absurda:
         entonces se usa el último precio negociado con 1 centavo a cada lado."""
         try:
-            q = self.stocks.get_stock_latest_quote(StockLatestQuoteRequest(symbol_or_symbols=sym, feed=self.feed))[sym]
+            if config.is_crypto(sym):
+                q = self.crypto.get_crypto_latest_quote(CryptoLatestQuoteRequest(symbol_or_symbols=sym))[sym]
+            else:
+                q = self.stocks.get_stock_latest_quote(StockLatestQuoteRequest(symbol_or_symbols=sym, feed=self.feed))[sym]
             bid, ask = float(q.bid_price or 0), float(q.ask_price or 0)
             if bid > 0 and ask >= bid and (ask - bid) / ((ask + bid) / 2) <= 0.005:
                 return bid, ask
-            t = self.stocks.get_stock_latest_trade(StockLatestTradeRequest(symbol_or_symbols=sym, feed=self.feed))[sym]
+            if config.is_crypto(sym):
+                t = self.crypto.get_crypto_latest_trade(CryptoLatestTradeRequest(symbol_or_symbols=sym))[sym]
+            else:
+                t = self.stocks.get_stock_latest_trade(StockLatestTradeRequest(symbol_or_symbols=sym, feed=self.feed))[sym]
             px = float(t.price or 0)
             if px <= 0:
                 return None
@@ -84,7 +108,7 @@ class AlpacaBroker:
 
     def _limit_round(self, side: OrderSide, sym: str, qty: float, price: float, wait: float):
         """Una orden límite: espera `wait` s, cancela lo que falte y devuelve (cantidad, precio medio, id)."""
-        o = self.trading.submit_order(LimitOrderRequest(symbol=sym, qty=qty, side=side, time_in_force=TimeInForce.DAY,
+        o = self.trading.submit_order(LimitOrderRequest(symbol=sym, qty=qty, side=side, time_in_force=_tif(sym),
                                                         limit_price=round(max(price, 0.01), 2)))
         o = self._wait(o.id, wait)
         if o.status not in FILLED:
@@ -98,7 +122,9 @@ class AlpacaBroker:
         return f, (float(o.filled_avg_price) if f else 0.0), str(o.id)
 
     def buy(self, sym: str, qty: float, bid: float, ask: float):
-        """Compra paciente: precio medio y, por pasos, hasta el ask. Si no entra nada, no se opera."""
+        """Compra paciente: precio medio y, por pasos, hasta el ask. Si no entra nada, no se opera.
+        En cripto la comisión se cobra en monedas: la cantidad que se devuelve es la que de verdad llega a la cuenta."""
+        before = self.has_position(sym) if config.is_crypto(sym) else 0.0
         remaining, value, last_id = qty, 0.0, ""
         for frac in config.ENTRY_STEPS:
             b, a = self.quote(sym) or (bid, ask)
@@ -112,19 +138,30 @@ class AlpacaBroker:
         filled = _q(qty - remaining)
         if filled <= 0:
             return None
-        return value / filled, filled, last_id
+        avg = value / filled
+        if config.is_crypto(sym):
+            got = _q(self.has_position(sym) - before)
+            if 0 < got < filled:
+                filled = got
+        return avg, filled, last_id
 
     def sell(self, sym: str, qty: float, bid: float, ask: float, urgent: bool = True):
-        """Venta: dos intentos con límite al bid y, si no entra, a mercado."""
+        """Venta: dos intentos con límite al bid y, si no entra, a mercado. En cripto, el precio que se devuelve ya
+        descuenta la comisión (se cobra en dólares al vender)."""
+        crypto = config.is_crypto(sym)
+        if crypto:
+            held = self.has_position(sym)
+            if 0 < held < qty:
+                qty = held
         remaining, value, last_id = qty, 0.0, ""
         for attempt in range(3):
             if attempt < 2:
                 q = self.quote(sym)
                 px = round(q[0], 2) if q and q[0] > 0 else round(bid, 2)
-                req = LimitOrderRequest(symbol=sym, qty=remaining, side=OrderSide.SELL, time_in_force=TimeInForce.DAY,
+                req = LimitOrderRequest(symbol=sym, qty=remaining, side=OrderSide.SELL, time_in_force=_tif(sym),
                                         limit_price=max(px, 0.01))
             else:
-                req = MarketOrderRequest(symbol=sym, qty=remaining, side=OrderSide.SELL, time_in_force=TimeInForce.DAY)
+                req = MarketOrderRequest(symbol=sym, qty=remaining, side=OrderSide.SELL, time_in_force=_tif(sym))
             o = self.trading.submit_order(req)
             last_id = str(o.id)
             o = self._wait(o.id, 5 if attempt < 2 else 15)
@@ -140,13 +177,15 @@ class AlpacaBroker:
                 value += f * float(o.filled_avg_price)
                 remaining = _q(remaining - f)
             if remaining <= 0:
-                return value / qty, last_id
+                return value / qty * (1 - config.CRYPTO_FEE if crypto else 1), last_id
         log.error("Venta incompleta de %s: quedan %s", sym, remaining)
         return None
 
     # ------------------------------------------------------------------ stop de protección dentro de Alpaca
     def place_stop(self, sym: str, qty: float, stop_price: float) -> str:
         """Orden stop de venta (del día) que Alpaca ejecuta aunque el programa esté apagado. Devuelve su id."""
+        if config.is_crypto(sym):
+            raise RuntimeError("Alpaca no admite órdenes stop normales en cripto: el programa vigila el stop")
         o = self.trading.submit_order(StopOrderRequest(symbol=sym, qty=qty, side=OrderSide.SELL,
                                                        time_in_force=TimeInForce.DAY, stop_price=round(stop_price, 2)))
         return str(o.id)
@@ -176,11 +215,11 @@ class AlpacaBroker:
 
     def positions(self, symbols) -> dict[str, float]:
         """Posiciones de la cuenta en esos símbolos: {símbolo: acciones}."""
-        mine = set(symbols)
-        return {p.symbol: _q(p.qty) for p in self.trading.get_all_positions() if p.symbol in mine}
+        mine = {_psym(s): s for s in symbols if s}
+        return {mine[p.symbol]: _q(p.qty) for p in self.trading.get_all_positions() if p.symbol in mine}
 
     def has_position(self, sym: str) -> float:
         try:
-            return _q(self.trading.get_open_position(sym).qty)
+            return _q(self.trading.get_open_position(_psym(sym)).qty)
         except Exception:  # noqa: BLE001
             return 0

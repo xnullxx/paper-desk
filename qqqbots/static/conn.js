@@ -3,7 +3,7 @@
 // Las claves van al servidor local (127.0.0.1), que las comprueba y las guarda en el .env de este ordenador;
 // nunca vuelven al navegador (solo los 4 últimos caracteres).
 
-S.connEdit = { alpaca: false, telegram: false };
+S.connEdit = { alpaca: false, telegram: false, fred: false };
 S.connMsg = {};
 
 // aviso arriba en todas las pestañas mientras falte algo (lo llama renderHeader)
@@ -72,19 +72,43 @@ async function renderConn() {
       <span class="muted small">opcional · avisos de cada operación y control desde el móvil</span></div>
     ${tg}${connMsg("telegram")}</div>`;
 
-  $("#conn").innerHTML = `<div class="cardhead"><h2>Conexiones</h2><span class="muted small">tus propias claves: cada persona conecta su cuenta</span></div>${alpaca}${telegram}`;
+  let ev = null;
+  try { ev = await api("/api/v2/events"); } catch (e) { /* sin calendario todavía */ }
+  const f = c.fred || {}, editF = S.connEdit.fred;
+  const nEarn = ev ? Object.values(ev.earnings).filter((n) => n).length : 0;
+  const upd = (k) => (ev && ev.updated[k] ? ev.updated[k].slice(0, 10) : "nunca");
+  const fred = `<div class="connblock">
+    <div class="connhead"><span class="dot ${f.key ? "green" : ""}"></span><b>Calendario de eventos</b>
+      <span class="muted small">opcional · para no operar los días de resultados, IPC o empleo</span></div>
+    <div class="setrow"><div class="small">Resultados de empresas: <b>${nEarn}</b> acciones (Yahoo Finance, actualizado ${upd("earnings")}) ·
+      IPC: <b>${ev ? ev.cpi : 0}</b> fechas · empleo: <b>${ev ? ev.nfp : 0}</b> fechas ${f.key ? `(FRED, actualizado ${upd("macro")})` : "(necesita la clave de FRED)"}</div>
+      <div class="btnrow"><button class="btn small" data-conn="fred-refresh">Actualizar ahora</button>
+      ${f.key && !editF ? `<button class="btn small" data-conn="fred-edit">Cambiar clave</button><button class="btn small ghost danger" data-conn="fred-remove">Quitar</button>` : ""}</div></div>
+    ${!f.key || editF ? `<ol class="steps small">
+      <li>Crea una cuenta gratis en <b>fred.stlouisfed.org</b> (Reserva Federal de St. Louis).</li>
+      <li>En <b>My Account → API Keys</b> pide una clave (32 letras y números) y pégala aquí.</li>
+    </ol>
+    <div class="connform">
+      <input class="txt mono" id="cFredKey" type="password" placeholder="Clave de FRED" autocomplete="new-password" spellcheck="false">
+      <button class="btn primary" data-conn="fred-save">Comprobar y guardar</button>
+      ${f.key ? `<button class="btn ghost" data-conn="fred-cancel">Cancelar</button>` : ""}
+    </div>` : `<div class="muted small">Clave <span class="mono">${esc(f.key)}</span> · se actualiza solo cada semana.</div>`}
+    ${connMsg("fred")}</div>`;
+
+  $("#conn").innerHTML = `<div class="cardhead"><h2>Conexiones</h2><span class="muted small">tus propias claves: cada persona conecta su cuenta</span></div>${alpaca}${telegram}${fred}`;
 }
 
-const CONN_INPUTS = { alpaca: ["#cAlpKey", "#cAlpSecret"], telegram: ["#cTgToken"] };
+const CONN_INPUTS = { alpaca: ["#cAlpKey", "#cAlpSecret"], telegram: ["#cTgToken"], fred: ["#cFredKey"] };
 
 $("#conn").addEventListener("click", async (e) => {
   const el = e.target.closest("[data-conn]");
   if (!el) return;
-  const act = el.dataset.conn, key = act.startsWith("tg") ? "telegram" : "alpaca";
+  const act = el.dataset.conn, key = act.startsWith("tg") ? "telegram" : act.startsWith("fred") ? "fred" : "alpaca";
   const say = (ok, text) => { S.connMsg[key] = { ok, text }; };
   if (act.endsWith("-edit")) { S.connEdit[key] = true; S.connMsg[key] = null; return renderConn(); }
   if (act.endsWith("-cancel")) { S.connEdit[key] = false; S.connMsg[key] = null; return renderConn(); }
   if (act === "tg-remove" && !confirm("¿Quitar Telegram? Dejarán de llegar los avisos y los comandos.")) return;
+  if (act === "fred-remove" && !confirm("¿Quitar la clave de FRED? Las fechas ya descargadas se quedan.")) return;
   const old = el.textContent;
   el.disabled = true;
   el.textContent = "Comprobando…";
@@ -109,6 +133,21 @@ $("#conn").addEventListener("click", async (e) => {
     } else if (act === "tg-remove") {
       await post("/api/v2/setup/telegram/remove", {});
       say(true, "Telegram quitado.");
+    } else if (act === "fred-save") {
+      await post("/api/v2/setup/fred", { key: $("#cFredKey").value });
+      S.connEdit.fred = false;
+      el.textContent = "Descargando fechas…";
+      const r = await post("/api/v2/events/refresh", {});
+      const m = r.result.macro || {};
+      say(!m.error, m.error ? `Clave guardada, pero FRED falló: ${m.error}` : `Clave guardada: ${m.cpi || 0} fechas del IPC y ${m.nfp || 0} del empleo.`);
+    } else if (act === "fred-remove") {
+      await post("/api/v2/setup/fred", { key: "" });
+      say(true, "Clave de FRED quitada.");
+    } else if (act === "fred-refresh") {
+      el.textContent = "Actualizando…";
+      const r = await post("/api/v2/events/refresh", {});
+      const e = r.result.earnings || {}, ok = Object.values(e).filter((n) => n != null).length, m = r.result.macro;
+      say(!(m && m.error), `Resultados de ${ok} de ${Object.keys(e).length} acciones` + (m ? (m.error ? ` · FRED falló: ${m.error}` : ` · ${m.cpi} fechas del IPC y ${m.nfp} del empleo`) : " · sin clave de FRED: IPC y empleo no se actualizan"));
     }
   } catch (err) {
     say(false, err.message);
@@ -117,6 +156,7 @@ $("#conn").addEventListener("click", async (e) => {
     CONN_INPUTS[key].forEach((s, i) => { if ($(s) && vals[i] != null) $(s).value = vals[i]; });
     return;
   }
+  if (key === "fred") S.cat = null;  // el constructor vuelve a leer cuántas fechas hay
   await renderConn();
   refresh(false);
 });

@@ -779,7 +779,8 @@ class TestLab(unittest.TestCase):
                          "limits": {"size_mode": "vol", "vol_target": 5, "vol_days": 1}})
         self.assertFalse(r["short"]["enabled"])                                     # AAPU no tiene inverso 2x
         self.assertEqual((r["timeframe"], r["eval"]["every_min"]), (15, 15))
-        self.assertEqual(r["filters"], {"skip_fomc": True, "skip_dates": ["2026-12-10"]})
+        self.assertEqual(r["filters"], {"skip_fomc": True, "skip_dates": ["2026-12-10"], "skip_earnings": False,
+                                        "skip_cpi": False, "skip_nfp": False})
         self.assertEqual((r["limits"]["vol_target"], r["limits"]["vol_days"]), (1.0, 5))
         self.assertIn("solo compras", CR.describe(r))
         self.assertEqual(CR.validate({"left": 1, "long": {"conds": [{"left": {"kind": "mkt_vol", "sym": "XXX"}}]}})
@@ -1401,6 +1402,164 @@ class TestStage4(unittest.TestCase):
                 break
             _t.sleep(0.05)
         self.assertEqual(j["status"], "error")
+
+
+class TestStage5(unittest.TestCase):
+    """Más datos: calendario de resultados, IPC y empleo (FRED), pre-apertura y cripto en horario de bolsa."""
+
+    def setUp(self):
+        from qqqbots import events
+        f = config.DATA_DIR / "events.json"
+        if f.exists():
+            f.unlink()
+        events._CACHE["mtime"] = None
+
+    def test_reaction_day(self):
+        from datetime import date as _d
+
+        from qqqbots import events
+        days = [_d(2026, 11, 19), _d(2026, 11, 20), _d(2026, 11, 23)]                 # jueves, viernes, lunes
+        self.assertEqual(events.reaction_day(datetime(2026, 11, 20, 16, 5, tzinfo=config.ET), days), _d(2026, 11, 23))
+        self.assertEqual(events.reaction_day(datetime(2026, 11, 20, 7, 0, tzinfo=config.ET), days), _d(2026, 11, 20))
+        self.assertEqual(events.reaction_day(datetime(2026, 11, 22, 8, 0, tzinfo=config.ET), days), _d(2026, 11, 23))
+
+    def test_earnings_and_macro_filters(self):
+        from datetime import date as _d
+
+        from qqqbots import custom_rules as CR
+        from qqqbots import events
+
+        events._trading_days = lambda: [_d(2026, 3, 9), _d(2026, 3, 10), _d(2026, 3, 11)]
+        try:
+            r = events.refresh_earnings(["NVDA", "TSLA"], fetch=lambda s: [datetime(2026, 3, 9, 16, 20, tzinfo=config.ET)]
+                                        if s == "NVDA" else 1 / 0)
+        finally:
+            del events._trading_days
+        self.assertEqual(r, {"NVDA": 1, "TSLA": None})                                 # un fallo no tumba el resto
+        self.assertTrue(events.is_event("earnings", _d(2026, 3, 10), "NVDA"))
+        self.assertFalse(events.is_event("earnings", _d(2026, 3, 10), "AAPL"))
+        seen = []
+
+        def get(url, params):
+            seen.append(params["release_id"])
+            dates = ["2014-05-01", "2026-03-11"] if params["release_id"] == 10 else ["2026-03-06"]
+            return {"release_dates": [{"date": x} for x in dates]}
+        self.assertEqual(events.refresh_macro("k" * 32, get=get), {"cpi": 1, "nfp": 1})
+        self.assertEqual(seen, [10, 50])
+        self.assertTrue(events.is_event("cpi", _d(2026, 3, 11)))
+        self.assertTrue(events.check_fred_key("x", get=lambda u, p: {"releases": [{"id": 10}]}))
+        self.assertFalse(events.check_fred_key("x", get=lambda u, p: {}))
+        s = events.summary()
+        self.assertEqual((s["earnings"]["NVDA"], s["cpi"], s["nfp"]), (1, 1, 1))
+
+        up = {"left": {"kind": "price"}, "op": ">", "right": {"kind": "number", "value": 50}}
+        rules = CR.validate({"und": "NVDA", "leverage": 1, "entry_start": "09:31", "long": {"enabled": True, "conds": [up]},
+                             "filters": {"skip_earnings": True, "skip_cpi": True}})
+        st = {"trades": 0, "stopped": False, "last_exit_min": None}
+        c = [100.0] * 30
+
+        def acts(d):
+            return CR.decide(rules, CR.DayCtx(d, c, c, c, [1] * 30, [], 100.0, 100.0, []), 10, None, st)
+        self.assertIn(("skip", "hoy reacciona a sus resultados"), acts(_d(2026, 3, 10)))
+        self.assertIn(("skip", "hoy se publica el IPC"), acts(_d(2026, 3, 11)))
+        self.assertEqual(acts(_d(2026, 3, 9))[0][0], "open")
+        self.assertIn("resultados", CR.describe(rules))
+
+    def test_fred_endpoint(self):
+        from qqqbots import events
+        from qqqbots.web import create_app
+
+        post = {r.path: r.endpoint for r in create_app().routes if "POST" in (getattr(r, "methods", None) or ())}
+        orig = events.check_fred_key
+        try:
+            with self.assertRaises(Exception) as e:
+                post["/api/v2/setup/fred"]({"key": "corta"})
+            self.assertEqual(e.exception.status_code, 400)
+            events.check_fred_key = lambda k: False
+            with self.assertRaises(Exception):
+                post["/api/v2/setup/fred"]({"key": "a" * 32})
+            events.check_fred_key = lambda k: True
+            r = post["/api/v2/setup/fred"]({"key": "b" * 32})
+            self.assertTrue(r["setup"]["fred"]["key"].endswith("bbbb"))
+            self.assertEqual(config.FRED_API_KEY, "b" * 32)
+            post["/api/v2/setup/fred"]({"key": ""})
+            self.assertFalse(config.FRED_API_KEY)
+        finally:
+            events.check_fred_key = orig
+        self.assertNotIn("b" * 32, (config.DATA_DIR / "events.json").read_text() if (config.DATA_DIR / "events.json").exists() else "")
+
+    def test_premarket_summary_and_operands(self):
+        from datetime import date as _d
+
+        from qqqbots import custom_rules as CR
+        from qqqbots.noise import PreMarket, pre_summary
+
+        t = lambda h, m: datetime(2026, 3, 10, h, m, tzinfo=config.ET)  # noqa: E731
+        rows = [(t(3, 55), 99, 98, 98, 1000), (t(4, 0), 101, 100, 100.5, 10), (t(8, 0), 103, 99.5, 102, 20),
+                (t(9, 10), 102.5, 101.5, 102.2, 30), (t(9, 15), 110, 90, 95, 9999)]   # antes de las 4 y a las 9:15: fuera
+        self.assertEqual(pre_summary(rows), {_d(2026, 3, 10): (103, 99.5, 102.2, 60)})
+        data = {_d(2026, 3, 10): (103.0, 99.5, 102.2, 60.0)}
+        data.update({_d(2026, 2, 20 + i): (1, 1, 1, 30.0) for i in range(6)})
+        pm = PreMarket("QQQ", data=data)
+        d = CR.DailyCtx(_d(2026, 3, 10), None, 100.0, None, pm)
+        self.assertEqual((d.value({"kind": "pre_high"}), d.value({"kind": "pre_low"})), (103.0, 99.5))
+        self.assertAlmostEqual(d.value({"kind": "pre_chg"}), 2.2)
+        self.assertAlmostEqual(d.value({"kind": "pre_vol_rel"}), 2.0)
+        self.assertIsNone(CR.DailyCtx(_d(2026, 3, 11), None, 100.0, None, pm).value({"kind": "pre_high"}))
+        rules = CR.validate({"long": {"enabled": True, "conds": [
+            {"left": {"kind": "pre_chg"}, "op": ">", "right": {"kind": "number", "value": 1}}]}})
+        self.assertEqual(CR.daily_needs(rules), (False, set(), True))
+        dd = CR.daily_data(rules, loader=lambda s: {}, pre=pm)
+        self.assertIs(dd["pre"], pm)
+        self.assertIn("pre-apertura", CR.describe(rules))
+
+    def test_crypto_market_costs_and_validation(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots.costs import Costs
+        from qqqbots.noise import Day, premarket
+
+        self.assertTrue(config.is_crypto("BTC/USD") and not config.is_crypto("QQQ"))
+        self.assertEqual(config.file_sym("ETH/USD"), "ETH-USD")
+        r = CR.validate({"und": "BTC/USD", "leverage": 3, "short": {"enabled": True, "conds": []}})
+        self.assertEqual((r["leverage"], r["short"]["enabled"]), (1, False))          # sin apalancamiento ni cortos
+        self.assertEqual(premarket("BTC/USD").get(datetime(2026, 3, 10).date()), None)
+        day = Day(datetime(2026, 3, 10).date(), 390)
+        day.o[0] = day.c[0] = 50000.0
+        c = Costs("simple")
+        self.assertAlmostEqual(c.buy("BTC/USD", day, 0, 390), round(50000.01 * 1.0025, 2))   # comisión del 0,25 %
+        self.assertAlmostEqual(c.buy("QQQ", day, 0, 390), 50000.01)
+        self.assertLess(c.bid("ETH/USD", 1000.0, 50, 390), 1000.0 * 0.9976)
+
+    def test_crypto_broker(self):
+        from types import SimpleNamespace as NS
+
+        from qqqbots.broker_alpaca import AlpacaBroker, TimeInForce, _psym, _tif
+
+        self.assertEqual((_psym("BTC/USD"), _tif("BTC/USD"), _tif("QQQ")), ("BTCUSD", TimeInForce.GTC, TimeInForce.DAY))
+        held = {"BTCUSD": 0.0}
+
+        class Trading:
+            def get_all_positions(self):
+                return [NS(symbol="BTCUSD", qty="0.0011"), NS(symbol="QQQ", qty="2")]
+
+            def get_open_position(self, s):
+                if s not in held:
+                    raise KeyError(s)
+                return NS(qty=held[s])
+
+        b = AlpacaBroker.__new__(AlpacaBroker)
+        b.trading = Trading()
+        self.assertEqual(b.positions(["BTC/USD", "TQQQ"]), {"BTC/USD": 0.0011})
+        b.quote = lambda s: (50000.0, 50010.0)
+
+        def fill(side, sym, qty, price, wait):
+            held["BTCUSD"] = round(qty * (1 - config.CRYPTO_FEE), 9)    # la comisión llega en monedas
+            return qty, 50005.0, "o1"
+        b._limit_round = fill
+        avg, qty, _ = b.buy("BTC/USD", 0.002, 50000.0, 50010.0)
+        self.assertEqual((avg, qty), (50005.0, 0.001995))                 # vende después lo que de verdad tiene
+        with self.assertRaises(RuntimeError):
+            b.place_stop("BTC/USD", 0.001, 49000)
 
 
 if __name__ == "__main__":

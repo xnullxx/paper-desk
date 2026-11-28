@@ -32,12 +32,13 @@ def daily(sym: str, max_age_h: float = 12.0) -> dict[date, tuple]:
     if hit and _time.time() - hit[0] < 600:
         return hit[1]
     DAILY.mkdir(parents=True, exist_ok=True)
-    f = DAILY / f"{sym}.pkl"
+    f = DAILY / f"{config.file_sym(sym)}.pkl"
     data = pickle.loads(f.read_bytes()) if f.exists() else None
     if data is None or _time.time() - f.stat().st_mtime > max_age_h * 3600:
         try:
             data = _fetch_daily(sym)
-            f.write_bytes(pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL))
+            from .noise import _write_atomic
+            _write_atomic(f, pickle.dumps(data, protocol=pickle.HIGHEST_PROTOCOL))
         except Exception as e:  # noqa: BLE001
             log.warning("Velas diarias de %s no disponibles (%s)", sym, e)
             data = data or {}
@@ -51,8 +52,13 @@ def _fetch_daily(sym: str) -> dict[date, tuple]:
     from alpaca.data.requests import StockBarsRequest
     from alpaca.data.timeframe import TimeFrame
 
-    client = StockHistoricalDataClient(config.ALPACA_API_KEY, config.ALPACA_SECRET_KEY)
     end = datetime.now(config.ET) - timedelta(minutes=16)
+    if config.is_crypto(sym):  # velas diarias de 24 h (día UTC)
+        from .noise import crypto_bars
+        raw = crypto_bars(sym, TimeFrame.Day, datetime(2015, 1, 1, tzinfo=config.ET), end).get(sym, [])
+        return {b.timestamp.date(): (float(b.open), float(b.high), float(b.low), float(b.close), float(b.volume))
+                for b in raw}
+    client = StockHistoricalDataClient(config.ALPACA_API_KEY, config.ALPACA_SECRET_KEY)
     raw = []
     for feed in (DataFeed.SIP, DataFeed.IEX):
         try:

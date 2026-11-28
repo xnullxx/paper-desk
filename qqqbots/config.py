@@ -31,12 +31,14 @@ ALPACA_PAPER = env("ALPACA_PAPER", "true").lower() != "false"
 ALPACA_DATA_FEED = env("ALPACA_DATA_FEED", "iex")
 TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
+FRED_API_KEY = env("FRED_API_KEY")  # opcional: calendario oficial del IPC y del empleo
 DASHBOARD_HOST = env("DASHBOARD_HOST", "127.0.0.1")
 DASHBOARD_PORT = int(env("DASHBOARD_PORT", "8050"))
 
 # Claves que se pueden poner desde el panel (Ajustes → Conexiones). VERSION sube con cada cambio: el programa en
 # marcha la vigila y vuelve a conectar con las claves nuevas sin reiniciar.
-PANEL_KEYS = ("ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+PANEL_KEYS = ("ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
+              "FRED_API_KEY")
 VERSION = 0
 
 
@@ -79,17 +81,29 @@ def save_env(values: dict[str, str]) -> None:
 
 def reload() -> None:
     """Vuelve a leer las claves del entorno (tras save_env)."""
-    global ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_PAPER, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, VERSION
+    global ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_PAPER, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, FRED_API_KEY, VERSION
     ALPACA_API_KEY = env("ALPACA_API_KEY")
     ALPACA_SECRET_KEY = env("ALPACA_SECRET_KEY")
     ALPACA_PAPER = env("ALPACA_PAPER", "true").lower() != "false"
     TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
     TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
+    FRED_API_KEY = env("FRED_API_KEY")
     VERSION += 1
 
 # ----------------------------------------------------------------------------- órdenes con fracciones de ETF
 SHARES_MIN_ORDER = 1.0      # Alpaca: mínimo 1 $ por orden fraccionada
 SHARES_FRACTION = 4         # decimales de las fracciones (0,0412 acciones)
+CRYPTO_FEE = 0.0025         # cripto en Alpaca: comisión (taker, nivel 1) que se descuenta en cada compra y venta
+
+
+def is_crypto(sym: str | None) -> bool:
+    """Las criptomonedas de Alpaca van con barra: BTC/USD. Se operan solo en el horario de la bolsa de EE. UU."""
+    return bool(sym) and "/" in sym
+
+
+def file_sym(sym: str) -> str:
+    """Nombre de archivo seguro para un símbolo (BTC/USD -> BTC-USD)."""
+    return sym.replace("/", "-")
 ENTRY_STEPS = (0.0, 0.34, 0.67, 1.0)  # compra paciente: precio medio y, por pasos, hasta el ask
 ENTRY_STEP_WAIT = 2.5       # segundos por paso; si nada entra, no se opera
 

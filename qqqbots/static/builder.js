@@ -5,6 +5,7 @@ const OP_GROUPS = [
   ["Zona de ruido y rangos", ["zone_high", "zone_low", "or_high", "or_low"]],
   ["Días anteriores", ["pd_high", "pd_low", "nd_high", "nd_low", "d_sma", "d_vol", "d_atr", "d_atr_px"]],
   ["Otros mercados", ["mkt_trend", "mkt_vol"]],
+  ["Pre-apertura (4:00–9:15)", ["pre_high", "pre_low", "pre_chg", "pre_vol_rel"]],
   ["Cambios y volumen", ["chg_open", "chg_n", "gap", "relvol"]],
   ["Tiempo", ["time", "weekday"]],
   ["Operación abierta (solo para cerrar)", ["pos_gain", "pos_minutes"]],
@@ -101,6 +102,9 @@ function rulesText(r) {
   if (lim.length) lines.push(`Límites: ${lim.join(", ")}.`);
   const f = r.filters || {}, skip = [];
   if (f.skip_fomc) skip.push("los días de reunión de la Fed");
+  if (f.skip_earnings) skip.push("los días de resultados");
+  if (f.skip_cpi) skip.push("los días del IPC");
+  if (f.skip_nfp) skip.push("los días del informe de empleo");
   if (f.skip_dates && f.skip_dates.length) skip.push(`${f.skip_dates.length} fecha(s) elegidas`);
   if (skip.length) lines.push(`No abre operaciones ${skip.join(" ni ")}.`);
   return lines.map((x) => `<li>${x}</li>`).join("");
@@ -335,7 +339,10 @@ function renderCbEditor() {
 
     <div class="cfgroup" data-rules-only><h3>Días sin operar</h3>
       ${togRow("No abrir operaciones los días de reunión de la Fed", `Esos días el mercado suele dar bandazos a las 14:00 con el anuncio de tipos. Calendario oficial ${cat.fomc.from.slice(0, 4)}–${cat.fomc.to.slice(0, 4)} (${cat.fomc.n} reuniones).`, "rules.filters.skip_fomc", (r.filters || {}).skip_fomc)}
-      <div class="cfrow"><div class="cflab"><b>Otras fechas</b><div class="muted small">Por ejemplo, días de datos de inflación o de empleo. Una fecha por línea (AAAA-MM-DD).</div></div>
+      ${(cat.underlyings[r.und] || {}).group === "Acciones" ? togRow("No abrir operaciones el día que reacciona a sus resultados", `Si la empresa publica después del cierre, es la sesión siguiente; si publica antes de abrir, ese mismo día. Fechas de Yahoo Finance${cat.events.earnings[r.und] ? ` (${cat.events.earnings[r.und]} fechas de ${esc(r.und)})` : " (todavía sin descargar: Ajustes → Conexiones)"}.`, "rules.filters.skip_earnings", (r.filters || {}).skip_earnings) : ""}
+      ${togRow("No abrir operaciones los días del IPC (inflación)", cat.events.cpi ? `Fechas oficiales de publicación (FRED): ${cat.events.cpi} días.` : "Necesita la clave gratuita de FRED (Ajustes → Conexiones); sin ella no hay fechas y el filtro no hace nada.", "rules.filters.skip_cpi", (r.filters || {}).skip_cpi)}
+      ${togRow("No abrir operaciones los días del informe de empleo", cat.events.nfp ? `Fechas oficiales de publicación (FRED): ${cat.events.nfp} días.` : "Necesita la clave gratuita de FRED (Ajustes → Conexiones).", "rules.filters.skip_nfp", (r.filters || {}).skip_nfp)}
+      <div class="cfrow"><div class="cflab"><b>Otras fechas</b><div class="muted small">Cualquier día que quieras evitar. Una fecha por línea (AAAA-MM-DD).</div></div>
         <div class="cfctl"><textarea class="txt dates" rows="3" data-cb-dates placeholder="2026-12-10">${esc(((r.filters || {}).skip_dates || []).join("\n"))}</textarea></div></div>
     </div>
 
@@ -437,7 +444,7 @@ $("#crEditor").addEventListener("change", (e) => {
   } else if (t.dataset.cbDates !== undefined) {
     const ok = [], bad = [];
     for (const x of t.value.split(/[\s,;]+/).filter(Boolean)) (/^\d{4}-\d{2}-\d{2}$/.test(x) && !isNaN(Date.parse(x)) ? ok : bad).push(x);
-    d.rules.filters = d.rules.filters || { skip_fomc: false, skip_dates: [] };
+    d.rules.filters = d.rules.filters || { skip_fomc: false, skip_dates: [], skip_earnings: false, skip_cpi: false, skip_nfp: false };
     d.rules.filters.skip_dates = [...new Set(ok)].sort();
     if (bad.length) toast(`No entiendo estas fechas (usa AAAA-MM-DD): ${bad.join(", ")}`);
   } else return;
