@@ -16,6 +16,7 @@ from datetime import datetime, time, timedelta
 from . import config
 from . import custom_rules as CR
 from .noise_live import NoiseTrader, label_of
+from .telegram import msg_sold as tg_msg_sold
 
 log = logging.getLogger("qqqbots")
 _LOCK = threading.Lock()
@@ -123,6 +124,88 @@ class CustomTrader(NoiseTrader):
     def _trade_labels(self, side: str, label: str) -> tuple[str, str]:
         return self.name, f"Regla {'de compra' if side == 'CALL' else 'a la baja'} ({label})"
 
+    # ------------------------------------------------------------------ salidas finas (stop por ATR, a precio de compra, venta parcial)
+    def _daily_ctx(self, rules: dict, day):
+        try:
+            dd = CR.daily_data(rules) if any(CR.daily_needs(rules)) else None
+        except Exception as e:  # noqa: BLE001
+            log.warning("%s: velas diarias no disponibles (%s)", self.name, e)
+            dd = None
+        return CR.DailyCtx(day, dd.get("und"), self.prev_close, dd.get("mkt")) if dd else None
+
+    def _entry_stop_pct(self, cfg) -> float:
+        rules = self.rules
+        return CR.entry_stop_pct(rules, self._daily_ctx(rules, self.day) if rules["protect"].get("stop_mode") == "atr" else None)
+
+    def _tick_reason(self, p: dict, now: datetime, close_t: datetime) -> str | None:
+        rules = self.rules
+        was_be = bool(p.get("be"))
+        r = CR.exit_check(CR.Protect(rules), rules, p, p["bid"], (now - p["time"]).total_seconds() / 60,
+                          (close_t - now).total_seconds() / 60)
+        if r == "PARTIAL":
+            self._partial(rules, now)
+            return None
+        if p.get("be") and not was_be and not r:
+            self._replace_server_stop(now)  # stop movido a precio de compra: también en Alpaca
+        return r
+
+    def _cancel_server_stop(self, p: dict) -> bool:
+        """Quita el stop de Alpaca antes de vender una parte o moverlo. False si no se pudo (se reintenta)."""
+        if not p.get("stop_order") or p.get("virtual"):
+            return True
+        try:
+            st = self.broker.cancel_stop(p["stop_order"])
+        except Exception:  # noqa: BLE001
+            return False
+        if st["status"] == "filled":
+            return False  # ya vendió todo: lo detecta on_tick en la siguiente vuelta
+        p["stop_order"] = None
+        self.store.set_meta(f"stop_{p['id']}", "")
+        return True
+
+    def _replace_server_stop(self, now: datetime) -> None:
+        p = self.position
+        if p and p.get("stop_order") and self._cancel_server_stop(p):
+            self._place_server_stop(self.cfg, now)
+
+    def _partial(self, rules: dict, now: datetime) -> None:
+        """Vende una parte con ganancia: la operación se parte en dos (la vendida, cerrada, y el resto, abierta)."""
+        p = self.position
+        pr = rules["protect"]
+        part = CR.partial_qty(p["qty"], pr["partial_frac"], p["bid"])
+        if not part:
+            p["partial_done"] = True
+            return
+        if not self._cancel_server_stop(p):
+            return
+        bid, ask = p["bid"], p["ask"] or p["bid"]
+        try:
+            fill = self.ob.sell(p["etf"], part, bid, ask, urgent=True) if not p.get("virtual") else (bid, "virtual")
+        except Exception as e:  # noqa: BLE001
+            log.warning("%s: venta parcial de %s falló: %s", self.name, p["etf"], e)
+            fill = None
+        if not fill:
+            self._place_server_stop(self.cfg, now)
+            return
+        price, order_id = fill
+        old = self.store.trade(p["id"])
+        rest = round(p["qty"] - part, 4)
+        self.store.close_trade(p["id"], {"qty": part, "sell_time": now.isoformat(), "sell_price": price,
+                                         "held_s": (now - p["time"]).total_seconds(), "exit_reason": "Partial take profit",
+                                         "pnl": round((price - p["buy"]) * part, 2), "pnl_pct": price / p["buy"] - 1,
+                                         "und_sell": self.last_und or None, "sell_order": order_id})
+        keep = {k: old[k] for k in ("bot", "side", "strategy", "signal", "signal_key", "kind", "marker", "contract",
+                                    "strike", "expiry", "buy_time", "buy_price", "und_buy", "vwap", "buy_order", "day",
+                                    "spread_buy", "slip_buy")}
+        new_id = self.store.open_trade({**keep, "qty": rest})
+        p.update(id=new_id, qty=rest, partial_done=True)
+        if pr.get("be_after_partial"):
+            p["be"] = True
+        log.info("%s PARTIAL SELL %s× %s @ %.2f", self.name, part, p["etf"], price)
+        self.tg.send(tg_msg_sold(self.store.trade(old["id"]), now))
+        self._place_server_stop(self.cfg, now)
+        self.publish_status(now)
+
     # ------------------------------------------------------------------ señales de TradingView
     def process_commands(self, now: datetime, can_trade: bool = True) -> None:
         for c in self.store.pending_commands():
@@ -197,6 +280,18 @@ class CustomTrader(NoiseTrader):
         dctx = CR.DailyCtx(now.date(), dd.get("und"), self.prev_close, dd.get("mkt")) if dd else None
         ctx = CR.DayCtx(now.date(), c, h, l, v, [b.c for b in warm][-400:], op, self.prev_close, self.hist,
                         tf=rules.get("timeframe", 1), dctx=dctx)
+        pend = getattr(self, "pending", None)
+        if pend and pend.get("day") != now.date():
+            pend = self.pending = None
+        if pend and not self.position:  # entrada con retroceso pendiente: se mira en cada vela nueva
+            close_dt = datetime.combine(now.date(), time(9, 30), now.tzinfo) + timedelta(minutes=self.session_min)
+            if k_last > pend["until"] or close_dt - now <= timedelta(minutes=prot.close_before_min + 1):
+                self._log(now, pend["label"], pend["side"], "skipped: no pullback in time")
+                self.pending = None
+            elif CR.pullback_hit(rules, ctx, k_last, pend["side"], c[k_last]):
+                self.pending = None
+                if self.active:
+                    self._open(pend["side"], c[k_last], now, pend["label"] + " (retroceso)", prot)
         for m in CR.eval_minutes(rules, self.session_min):
             mark_t = datetime.combine(now.date(), time(9, 30), now.tzinfo) + timedelta(minutes=m)
             if m in self.done_marks or now < mark_t or (k_last < m - 1 and now < mark_t + timedelta(seconds=60)):
@@ -233,5 +328,10 @@ class CustomTrader(NoiseTrader):
                         self._log(now, label, arg, "entries closed (end of day)")
                     elif not self.active:
                         self._log(now, label, arg, "desk paused")
+                    elif (rules.get("entry") or {}).get("mode") == "pullback":
+                        if not getattr(self, "pending", None):
+                            self.pending = {"side": arg, "until": i + rules["entry"]["max_wait"], "label": label,
+                                            "day": now.date()}
+                            self._log(now, label, arg, f"waiting for pullback ({rules['entry']['max_wait']} min max)")
                     else:
                         self._open(arg, c[i], now, label, prot)

@@ -34,7 +34,8 @@ const REASON = { "End of day": "al cierre del día", "Emergency stop": "por el s
   "Manual close": "a mano", "Reconciled (no position at broker)": "(ajuste: no estaba en Alpaca)" };
 const reasonShort = { "End of day": "Cierre del día", "Emergency stop": "Stop de pérdida", "Stop loss": "Stop de pérdida", "Take profit": "Objetivo de ganancia",
   "Trailing stop": "Stop que sigue al precio", "Time limit": "Tiempo máximo", "Back in zone": "Volvió a la zona", "VWAP cross": "Cruzó el VWAP",
-  "Reverse": "Se dio la vuelta", "Rule exit": "Regla de cierre", "Manual close": "Cierre manual", "Signal": "Señal de TradingView" };
+  "Reverse": "Se dio la vuelta", "Rule exit": "Regla de cierre", "Manual close": "Cierre manual", "Signal": "Señal de TradingView",
+  "Breakeven stop": "Stop a precio de compra", "Partial take profit": "Venta parcial" };
 
 async function api(path, opts) {
   const r = await fetch(path, opts);

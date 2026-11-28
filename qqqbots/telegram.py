@@ -92,7 +92,8 @@ DAYS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
 REASONS = {"End of day": "cierre del día", "Stop loss": "stop de pérdida", "Emergency stop": "stop de pérdida",
            "Take profit": "objetivo de ganancia", "Trailing stop": "stop que sigue al precio", "Time limit": "tiempo máximo",
            "Back in zone": "volvió a la zona", "VWAP cross": "cruzó el VWAP", "Reverse": "se dio la vuelta",
-           "Rule exit": "regla de cierre", "Manual close": "cierre manual", "Signal": "señal de TradingView"}
+           "Rule exit": "regla de cierre", "Manual close": "cierre manual", "Signal": "señal de TradingView",
+           "Breakeven stop": "stop a precio de compra", "Partial take profit": "venta parcial con ganancia"}
 
 
 def fmt_time(t: datetime) -> str:

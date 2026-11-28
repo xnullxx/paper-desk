@@ -183,14 +183,13 @@ def _overlays(s, meta: dict, d: date) -> list[dict]:
     from . import custom_rules as CR
     r = CR.validate(meta["bot"]["rules"])
     want, seen = [], set()
-    for g in CR.GROUPS:
-        for c in r[g]["conds"]:
-            for o in (c["left"], c["right"]):
-                key = json.dumps(o, sort_keys=True)
-                if (CR.OPERANDS[o["kind"]]["unit"] == "price" and o["kind"] not in ("price", "zone_high", "zone_low")
-                        and key not in seen):
-                    seen.add(key)
-                    want.append(o)
+    for _, c in CR.rule_conds(r):
+        for o in (c["left"], c["right"]):
+            key = json.dumps(o, sort_keys=True)
+            if (CR.unit_of(o) == "price" and o["kind"] not in ("price", "zone_high", "zone_low") and not o.get("ago")
+                    and key not in seen):
+                seen.add(key)
+                want.append(o)
     if not want:
         return []
     days = [x for x in s.days() if x < d.isoformat()]

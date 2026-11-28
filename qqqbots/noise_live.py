@@ -364,6 +364,7 @@ class NoiseTrader:
         self.position = {"id": tid, "etf": sym, "side": side, "qty": filled, "buy": price, "time": now, "und": und,
                          "bid": bid, "ask": ask, "peak": bid, "virtual": self.virtual}
         self.trades_today += 1
+        self.position["stop_pct"] = self._entry_stop_pct(cfg)
         self._place_server_stop(cfg, now)
         self._log(now, label, side, "traded")
         log.info("%s BUY %s× %s @ %.2f (zona %s)", self.name, fmt_qty(filled), sym, price, self.last_zone)
@@ -390,10 +391,17 @@ class NoiseTrader:
             if st and st["status"] == "filled":
                 self._record_close(p, st["price"] or p["bid"], p["stop_order"], "Stop loss", now, p["bid"], p["ask"])
                 return
-        reason = R.tick_exit(self.cfg, p["buy"], p["bid"], p["peak"], (now - p["time"]).total_seconds() / 60,
-                             (close_t - now).total_seconds() / 60)
+        reason = self._tick_reason(p, now, close_t)
         if reason:
             self.close(reason, now)
+
+    def _tick_reason(self, p: dict, now: datetime, close_t: datetime) -> str | None:
+        """Motivo para vender ya (stops, objetivo, tiempo, cierre del día) o None. Los bots creados lo amplían."""
+        return R.tick_exit(self.cfg, p["buy"], p["bid"], p["peak"], (now - p["time"]).total_seconds() / 60,
+                           (close_t - now).total_seconds() / 60)
+
+    def _entry_stop_pct(self, cfg) -> float:
+        return cfg.stop_loss
 
     def close(self, reason: str, now: datetime) -> bool:
         p = self.position
@@ -449,10 +457,12 @@ class NoiseTrader:
         """Deja también el stop de pérdida puesto en Alpaca (si está activado): así se ejecuta aunque el programa
         o el ordenador se apaguen. Si Alpaca no lo acepta, avisa una vez y el programa sigue vigilándolo."""
         p = self.position
-        if not (p and cfg.stop_loss and not p.get("virtual") and self.server_stops() and hasattr(self.broker, "place_stop")):
+        sp = p.get("stop_pct", cfg.stop_loss) if p else 0
+        if not (p and (sp or p.get("be")) and not p.get("virtual") and self.server_stops() and hasattr(self.broker, "place_stop")):
             return
+        stop_px = max(p["buy"] * (1 - sp) if sp else 0.0, p["buy"] if p.get("be") else 0.0)
         try:
-            oid = self.broker.place_stop(p["etf"], p["qty"], p["buy"] * (1 - cfg.stop_loss))
+            oid = self.broker.place_stop(p["etf"], p["qty"], stop_px)
             p["stop_order"] = oid
             self.store.set_meta(f"stop_{p['id']}", oid)
         except Exception as e:  # noqa: BLE001

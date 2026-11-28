@@ -284,3 +284,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px 18px 8px; display: flex;
   .hours { justify-content: flex-start; }
   .tkpis .kpi { flex: 1; min-width: 120px; }
 }
+.num.xs { width: 48px; padding: 3px 4px; }
+.subgroup { flex: 1; border: 1px dashed var(--line); border-radius: 8px; padding: 6px 8px; background: rgba(255, 255, 255, .02); }
+.subgroup .rbhead { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.subgroup .cond { border-top: 0; }
+.operand.expr { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.exprbox { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 8px; }

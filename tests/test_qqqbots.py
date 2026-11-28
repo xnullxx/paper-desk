@@ -1137,5 +1137,169 @@ class TestStage2(unittest.TestCase):
             post["/api/v2/gallery/import"](body={"file": "../../.env"})
 
 
+class TestStage3(unittest.TestCase):
+    """Reglas más potentes: fórmulas, grupos, condiciones en el tiempo, salidas finas y entrada con retroceso."""
+
+    def ctx(self, c, d=None):
+        from datetime import date as _d
+
+        from qqqbots import custom_rules as CR
+        return CR.DayCtx(d or _d(2026, 3, 10), c, [x + 0.2 for x in c], [x - 0.2 for x in c], [10] * len(c), [], c[0], c[0], [])
+
+    def test_validate_new_structures(self):
+        from qqqbots import custom_rules as CR
+
+        r = CR.validate({
+            "long": {"enabled": True, "conds": [
+                {"left": {"kind": "price", "ago": 5}, "op": ">", "right": {"kind": "expr", "a": {"kind": "open"}, "op": "+", "m": 2,
+                                                                          "b": {"kind": "atr_px", "n": 10}}, "for_n": 3},
+                {"group": {"logic": "any", "conds": [
+                    {"left": {"kind": "price"}, "op": ">", "right": {"kind": "vwap"}},
+                    {"group": {"conds": []}}]}}]},
+            "protect": {"stop_mode": "atr", "stop_atr_mult": 50, "breakeven_at": 0.01, "partial_tp": 0.02, "partial_frac": 3},
+            "entry": {"mode": "pullback", "level": {"kind": "vwap"}, "max_wait": 999}})
+        c0, g = r["long"]["conds"]
+        self.assertEqual((c0["left"]["ago"], c0["for_n"], c0["right"]["m"], c0["right"]["b"]["n"]), (5, 3, 2.0, 10))
+        self.assertEqual(len(g["group"]["conds"]), 1)                          # sin grupos dentro de grupos
+        self.assertEqual((r["protect"]["stop_atr_mult"], r["protect"]["partial_frac"], r["entry"]["max_wait"]), (10.0, 0.9, 120))
+        t = CR.describe(r)
+        for x in ("hace 5 min", "durante 3 min", "× ATR diario", "precio de compra", "vuelva a"):
+            self.assertIn(x, t)
+        self.assertEqual(CR.problems(r), [])
+        self.assertEqual(CR.validate({"long": {"conds": [{"left": {"kind": "expr", "a": {"kind": "expr"}}}]}})
+                         ["long"]["conds"][0]["left"]["a"]["kind"], "price")  # sin fórmulas dentro de fórmulas
+
+    def test_formula_ago_group_and_for_n(self):
+        from qqqbots import custom_rules as CR
+
+        c = [100.0 + i for i in range(30)]
+        ctx = self.ctx(c)
+        f = ctx.series({"kind": "expr", "a": {"kind": "open"}, "op": "+", "m": 2, "b": {"kind": "number", "value": 3}})
+        self.assertEqual(f[0], 106.0)
+        self.assertEqual(CR._value(ctx, {"kind": "price", "ago": 5}, 10, None), 105.0)
+        up = {"left": {"kind": "price"}, "op": ">", "right": {"kind": "number", "value": 110}}
+        self.assertFalse(CR.cond_true(ctx, {**up, "for_n": 3}, 11))           # 111 sí, 110 y 109 no
+        self.assertTrue(CR.cond_true(ctx, {**up, "for_n": 3}, 13))
+        grp = {"group": {"logic": "any", "conds": [up, {"left": {"kind": "price"}, "op": "<", "right": {"kind": "number", "value": 101}}]}}
+        self.assertEqual([CR.cond_true(ctx, grp, i) for i in (0, 5, 20)], [True, False, True])
+
+    def test_exit_check(self):
+        from qqqbots import custom_rules as CR
+
+        r = CR.validate({"protect": {"stop_loss": 0.05, "breakeven_at": 0.02, "partial_tp": 0.04, "partial_frac": 0.5}})
+        prot = CR.Protect(r)
+        pos = {"buy": 100.0, "peak": 100.0, "stop_pct": 0.05}
+        self.assertIsNone(CR.exit_check(prot, r, pos, 101.0, 5, 200))
+        self.assertIsNone(CR.exit_check(prot, r, pos, 102.5, 6, 200))
+        self.assertTrue(pos["be"])                                            # stop ya a precio de compra
+        self.assertEqual(CR.exit_check(prot, r, pos, 104.5, 7, 200), "PARTIAL")
+        pos["partial_done"] = True
+        self.assertEqual(CR.exit_check(prot, r, pos, 99.9, 8, 200), "Breakeven stop")
+        self.assertEqual(CR.exit_check(prot, r, {"buy": 100.0, "peak": 100.0, "stop_pct": 0.05}, 94.9, 1, 200), "Stop loss")
+        self.assertEqual(CR.partial_qty(1.5, 0.5, 100), 0.75)
+        self.assertEqual(CR.partial_qty(0.015, 0.5, 100), 0.0)                # una parte quedaría por debajo de 1 $
+
+    def test_atr_stop_from_daily(self):
+        from datetime import date as _d
+
+        from qqqbots import custom_rules as CR
+        from qqqbots.market import DailySeries
+
+        bars = {_d(2026, 2, 1) + timedelta(days=i): (100, 101, 99, 100, 1e6) for i in range(30)}   # se mueve un 2 % al día
+        dctx = CR.DailyCtx(_d(2026, 3, 10), DailySeries(bars), 100.0)
+        r = CR.validate({"leverage": 3, "protect": {"stop_mode": "atr", "stop_atr_mult": 1.5, "stop_loss": 0.04}})
+        self.assertAlmostEqual(CR.entry_stop_pct(r, dctx), 0.09)              # 1,5 × 2 % × 3
+        self.assertEqual(CR.entry_stop_pct(r, None), 0.04)                    # sin datos: el % de reserva
+
+    def test_sim_partial_breakeven_and_pullback(self):
+        from qqqbots import custom_rules as CR
+
+        up = {"left": {"kind": "chg_open"}, "op": ">", "right": {"kind": "number", "value": 0.5}}
+        base = {"eval": {"mode": "every", "every_min": 1}, "entry_start": "09:31", "long": {"enabled": True, "conds": [up]},
+                "short": {"enabled": False, "conds": []}, "limits": {"max_trades_day": 1}}
+        # sube 1,2 % y vuelve a la apertura: vende la mitad al +4 % del ETF y el resto sale a precio de compra
+        qqq, etf, d = TestNoise()._days(lambda k: 100 + 0.02 * k if k < 60 else max(100.0, 101.2 - 0.02 * (k - 60)))
+        r = CR.validate({**base, "protect": {"stop_loss": 0.05, "partial_tp": 0.004, "partial_frac": 0.5, "be_after_partial": True}})
+        res = CR.simulate(qqq, etf, r, d, d, compound=False)
+        reasons = [t["reason"] for t in res["trades"]]
+        self.assertEqual(reasons, ["Partial take profit", "Breakeven stop"])
+        self.assertAlmostEqual(res["trades"][0]["qty"], res["trades"][1]["qty"], places=3)
+        # con retroceso: la señal llega pero solo entra si el precio vuelve a la apertura + 0,3 en 10 min
+        lvl = {"kind": "expr", "a": {"kind": "open"}, "op": "+", "m": 1, "b": {"kind": "number", "value": 0.3}}
+        r2 = CR.validate({**base, "entry": {"mode": "pullback", "level": lvl, "max_wait": 10}})
+        tr = {}
+        res2 = CR.simulate(qqq, etf, r2, d, d, compound=False, trace=tr)
+        self.assertEqual(res2["trades"], [])                                  # nunca volvió: no entra
+        self.assertTrue(any(a[0] == "expired" for c in tr["checks"] for a in c["acts"]))
+        qqq3, etf3, d3 = TestNoise()._days(lambda k: 100 + 0.02 * k if k < 40 else max(100.3, 100.8 - 0.1 * (k - 40)))
+        res3 = CR.simulate(qqq3, etf3, r2, d3, d3, compound=False)
+        self.assertEqual(len(res3["trades"]), 1)
+        self.assertGreater(res3["trades"][0]["k"], 40)                        # entró en el retroceso, no en la señal
+
+    def test_variants_with_groups_and_formula(self):
+        from qqqbots import custom_rules as CR
+
+        r = CR.validate({"long": {"enabled": True, "conds": [
+            {"group": {"logic": "any", "conds": [{"left": {"kind": "price"}, "op": ">", "right": {"kind": "ema", "n": 20}}]}},
+            {"left": {"kind": "price"}, "op": ">", "right": {"kind": "expr", "a": {"kind": "open"}, "op": "+", "m": 2, "b": {"kind": "atr_px", "n": 14}}}]}})
+        var = CR.variants(r, max_params=10)
+        labels = {v[0] for v in var}
+        self.assertTrue(any("EMA 20" in x for x in labels))
+        self.assertTrue(any("multiplicador" in x for x in labels))
+        ema = next(v for v in var if "EMA 20" in v[0] and v[1] == "+25 %")[2]
+        self.assertEqual(ema["long"]["conds"][0]["group"]["conds"][0]["right"]["n"], 25)
+
+    def test_live_partial_and_pullback(self):
+        from qqqbots import custom_bots as CB
+        from qqqbots import custom_rules as CR
+        from qqqbots.telegram import Telegram
+
+        live = TestNoiseLive()
+        live.setUp()
+        up = {"left": {"kind": "chg_open"}, "op": ">", "right": {"kind": "number", "value": 0.2}}
+        b = CB.create("Parcial", "blank", "QQQ")
+        CB.update(b["id"], active=True, rules=CR.validate({
+            "eval": {"mode": "every", "every_min": 1}, "entry_start": "09:31", "long": {"enabled": True, "conds": [up]},
+            "protect": {"stop_loss": 0.05, "partial_tp": 0.02, "partial_frac": 0.5, "be_after_partial": True}}))
+        s = Store(b["id"])
+        s.set_meta("desk", "{}")
+        br = FakeEtfBroker()
+        ct = CB.CustomTrader(s, br, Telegram(token="", store=None), b["id"], history_loader=lambda t, *a: live.hist,
+                             session_fn=lambda d: 390)
+        ct.start_day(live.today)
+        ct.on_bars([], live.bars(4, lambda k: 100 + 0.1 * k), live.at(9, 35))
+        self.assertIsNotNone(ct.position)
+        q0 = ct.position["qty"]
+        br.q["TQQQ"] = (51.2, 51.22)                                          # +2,4 %: venta parcial
+        ct.on_tick(live.at(9, 40), live.at(16, 0, 0))
+        self.assertAlmostEqual(ct.position["qty"], round(q0 - CR.partial_qty(q0, 0.5, 51.2), 4))
+        self.assertTrue(ct.position["be"])
+        rows = s.trades()
+        self.assertEqual([t["status"] for t in rows], ["closed", "open"])
+        self.assertEqual(rows[0]["exit_reason"], "Partial take profit")
+        br.q["TQQQ"] = (49.9, 49.92)                                          # vuelve a la compra: stop a precio de compra
+        ct.on_tick(live.at(9, 50), live.at(16, 0, 0))
+        self.assertIsNone(ct.position)
+        self.assertEqual(s.trades()[-1]["exit_reason"], "Breakeven stop")
+        # retroceso en vivo: espera y entra cuando el precio vuelve al nivel
+        b2 = CB.create("Retroceso", "blank", "QQQ")
+        lvl = {"kind": "expr", "a": {"kind": "open"}, "op": "+", "m": 1, "b": {"kind": "number", "value": 0.2}}
+        CB.update(b2["id"], active=True, rules=CR.validate({
+            "eval": {"mode": "every", "every_min": 1}, "entry_start": "09:31", "long": {"enabled": True, "conds": [up]},
+            "entry": {"mode": "pullback", "level": lvl, "max_wait": 10}}))
+        s2 = Store(b2["id"])
+        s2.set_meta("desk", "{}")
+        ct2 = CB.CustomTrader(s2, FakeEtfBroker(), Telegram(token="", store=None), b2["id"],
+                              history_loader=lambda t, *a: live.hist, session_fn=lambda d: 390)
+        ct2.start_day(live.today)
+        path = lambda k: 100 + 0.1 * k if k <= 4 else 100.4 - 0.05 * (k - 4)  # noqa: E731
+        ct2.on_bars([], live.bars(4, path), live.at(9, 35))
+        self.assertIsNone(ct2.position)
+        self.assertIsNotNone(ct2.pending)
+        ct2.on_bars([], live.bars(8, path), live.at(9, 39))
+        self.assertIsNotNone(ct2.position)                                    # 100,2 tocado en el minuto 8
+        self.assertIsNone(ct2.pending)
+
+
 if __name__ == "__main__":
     unittest.main()

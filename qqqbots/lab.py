@@ -40,7 +40,8 @@ def report(res: dict, capital: float, compound: bool, start, end, und: str, etfs
     return out
 
 
-ACT_TEXT = {"open": "abre", "close": "cierra", "hold": "mantiene la operación", "inside": "dentro de la zona: no hace nada"}
+ACT_TEXT = {"open": "abre", "close": "cierra", "hold": "mantiene la operación", "inside": "dentro de la zona: no hace nada",
+            "filled": "el precio volvió al nivel: ENTRA", "expired": "no hubo retroceso a tiempo: no entra"}
 
 
 def act_text(acts: list) -> str:
@@ -102,13 +103,14 @@ def ctx_lines(ctx, rules: dict, day) -> list:
     from . import custom_rules as CR
     colors = ["#facc15", "#a78bfa", "#34d399", "#fb923c", "#e879f9", "#60a5fa"]
     want, seen = [], set()
-    for g in CR.GROUPS:
-        for c in rules[g]["conds"]:
-            for o in (c["left"], c["right"]):
-                key = _json.dumps(o, sort_keys=True)
-                if CR.OPERANDS[o["kind"]]["unit"] == "price" and o["kind"] != "price" and key not in seen:
-                    seen.add(key)
-                    want.append(o)
+    ops = [o for _, c in CR.rule_conds(rules) for o in (c["left"], c["right"])]
+    if (rules.get("entry") or {}).get("mode") == "pullback":
+        ops.append(rules["entry"]["level"])
+    for o in ops:
+        key = _json.dumps(o, sort_keys=True)
+        if CR.unit_of(o) == "price" and o["kind"] != "price" and not o.get("ago") and key not in seen:
+            seen.add(key)
+            want.append(o)
     base = datetime.combine(day, time(9, 30))
     out = []
     for i, o in enumerate(want[:6]):

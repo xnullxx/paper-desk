@@ -90,6 +90,8 @@ OPERANDS = {
                              {"name": "signal", "label": "señal", "default": 9, "min": 2, "max": 50}]},
     "atr_pct": {"label": "ATR (tamaño medio de las velas)", "unit": "%", "help": "Rango medio de las últimas N velas, en % del precio.",
                 "params": [{"name": "n", "label": "velas", "default": 14, "min": 2, "max": 100}]},
+    "atr_px": {"label": "ATR en $ (velas)", "unit": "dist", "help": "Rango medio de las últimas N velas en dólares: úsalo en una fórmula (por ejemplo, apertura + 2 × ATR).",
+               "params": [{"name": "n", "label": "velas", "default": 14, "min": 2, "max": 100}]},
     "pd_high": {"label": "Máximo de ayer", "unit": "price"},
     "pd_low": {"label": "Mínimo de ayer", "unit": "price"},
     "nd_high": {"label": "Máximo de los últimos días", "unit": "price", "help": "El precio más alto de los N días anteriores.",
@@ -102,6 +104,8 @@ OPERANDS = {
               "params": [{"name": "n", "label": "días", "default": 20, "min": 5, "max": 120}]},
     "d_atr": {"label": "ATR diario", "unit": "%", "help": "Rango medio de los N días anteriores, en % del precio.",
               "params": [{"name": "n", "label": "días", "default": 14, "min": 2, "max": 100}]},
+    "d_atr_px": {"label": "ATR diario en $", "unit": "dist", "help": "Rango medio de los N días anteriores en dólares: úsalo en una fórmula (por ejemplo, máximo de ayer − 0,5 × ATR diario).",
+                 "params": [{"name": "n", "label": "días", "default": 14, "min": 2, "max": 100}]},
     "mkt_trend": {"label": "Tendencia del mercado", "unit": "%", "help": "Cuánto está el cierre de ayer de otro mercado por encima (+) o por debajo (−) de su media de N días, en %.",
                   "params": [{"name": "sym", "label": "de", "type": "choice", "options": MARKET_SYMS, "default": "SPY"},
                              {"name": "n", "label": "días", "default": 50, "min": 5, "max": 250}]},
@@ -118,14 +122,16 @@ OPERANDS = {
     "pos_gain": {"label": "Ganancia de la operación abierta", "unit": "%", "help": "Del ETF, desde la compra. Solo tiene sentido en las reglas de cierre."},
     "pos_minutes": {"label": "Minutos en la operación", "unit": "min", "help": "Solo tiene sentido en las reglas de cierre."},
     "number": {"label": "Un valor fijo", "unit": "number"},
+    "expr": {"label": "Fórmula (A ± n × B)", "unit": "expr", "help": "Combina dos cosas: A + n×B, A − n×B, A × n×B o A ÷ n×B. Por ejemplo: apertura + 2 × ATR en $."},
 }
+EXPR_OPS = {"+": "+", "-": "−", "*": "×", "/": "÷"}
 OPS = {">": "es mayor que", "<": "es menor que", ">=": "es mayor o igual que", "<=": "es menor o igual que",
        "crosses_above": "cruza hacia arriba", "crosses_below": "cruza hacia abajo"}
 GROUPS = {"long": "Comprar (apostar a que sube) cuando", "short": "Apostar a la baja cuando",
           "exit_long": "Cerrar la compra cuando", "exit_short": "Cerrar la apuesta a la baja cuando"}
 POSITION_ONLY = {"pos_gain", "pos_minutes"}
-BAR_KINDS = {"ema", "sma", "rsi", "bb_upper", "bb_lower", "macd", "macd_signal", "macd_hist", "atr_pct"}  # usan las velas del bot (1/5/15 min)
-DAY_KINDS = {"pd_high", "pd_low", "nd_high", "nd_low", "d_sma", "d_vol", "d_atr"}  # días anteriores del propio índice
+BAR_KINDS = {"ema", "sma", "rsi", "bb_upper", "bb_lower", "macd", "macd_signal", "macd_hist", "atr_pct", "atr_px"}  # usan las velas del bot (1/5/15 min)
+DAY_KINDS = {"pd_high", "pd_low", "nd_high", "nd_low", "d_sma", "d_vol", "d_atr", "d_atr_px"}  # días anteriores del propio índice
 MKT_KINDS = {"mkt_trend", "mkt_vol"}  # días anteriores de otro mercado
 
 
@@ -138,7 +144,10 @@ def default_rules() -> dict:
         "short": {"enabled": True, "logic": "all", "conds": []},
         "exit_long": {"enabled": True, "logic": "any", "conds": []},
         "exit_short": {"enabled": True, "logic": "any", "conds": []},
-        "protect": {"stop_loss": 0.05, "take_profit": 0.0, "trailing": 0.0, "max_hold_min": 0, "close_before_min": 5},
+        "protect": {"stop_loss": 0.05, "take_profit": 0.0, "trailing": 0.0, "max_hold_min": 0, "close_before_min": 5,
+                    "stop_mode": "pct", "stop_atr_mult": 2.0, "breakeven_at": 0.0, "partial_tp": 0.0,
+                    "partial_frac": 0.5, "be_after_partial": True},
+        "entry": {"mode": "market", "level": {"kind": "vwap"}, "max_wait": 15},
         "limits": {"max_trades_day": 0, "reenter_after_stop": True, "cooldown_min": 0, "size_pct": 1.0,
                    "size_mode": "fixed", "vol_target": 0.25, "vol_days": 20},
         "filters": {"skip_fomc": False, "skip_dates": []},
@@ -223,9 +232,17 @@ def _hhmm_ok(s: str, lo: int = 0, hi: int = 390) -> bool:
         return False
 
 
-def _clean_operand(o) -> dict:
-    if not isinstance(o, dict) or o.get("kind") not in OPERANDS:
+def _clean_operand(o, allow_expr: bool = True) -> dict:
+    if not isinstance(o, dict) or o.get("kind") not in OPERANDS or (o.get("kind") == "expr" and not allow_expr):
         return {"kind": "price"}
+    if o["kind"] == "expr":
+        try:
+            m = float(o.get("m", 1))
+        except (TypeError, ValueError):
+            m = 1.0
+        return {"kind": "expr", "a": _clean_operand(o.get("a") or {"kind": "open"}, False),
+                "op": o.get("op") if o.get("op") in EXPR_OPS else "+",
+                "b": _clean_operand(o.get("b") or {"kind": "atr_px"}, False), "m": round(min(1000.0, max(-1000.0, m)), 4)}
     spec = OPERANDS[o["kind"]]
     out = {"kind": o["kind"]}
     for p in spec.get("params", []):
@@ -243,7 +260,62 @@ def _clean_operand(o) -> dict:
             out["value"] = float(o.get("value", 0))
         except (TypeError, ValueError):
             out["value"] = 0.0
+    elif o["kind"] not in POSITION_ONLY:
+        try:
+            ago = int(o.get("ago", 0) or 0)
+        except (TypeError, ValueError):
+            ago = 0
+        if ago > 0:
+            out["ago"] = min(390, ago)  # el valor de hace N minutos
     return out
+
+
+def _clean_cond(c: dict, nested: bool = False) -> dict | None:
+    """Una condición simple, o (solo en el primer nivel) un grupo {"group": {"logic", "conds"}}."""
+    if not isinstance(c, dict):
+        return None
+    if "group" in c:
+        if nested or not isinstance(c["group"], dict):
+            return None
+        sub = [x for x in (_clean_cond(y, True) for y in (c["group"].get("conds") or [])[:8]) if x]
+        return {"group": {"logic": "all" if c["group"].get("logic") == "all" else "any", "conds": sub}} if sub else None
+    out = {"left": _clean_operand(c.get("left")), "op": c.get("op") if c.get("op") in OPS else ">",
+           "right": _clean_operand(c.get("right"))}
+    try:
+        n = int(c.get("for_n", 1) or 1)
+    except (TypeError, ValueError):
+        n = 1
+    if n > 1 and out["op"] in (">", "<", ">=", "<="):
+        out["for_n"] = min(120, n)  # tiene que cumplirse en cada uno de los últimos N minutos
+    return out
+
+
+def iter_conds(conds: list):
+    """Las condiciones simples de una lista (entrando en los grupos)."""
+    for c in conds:
+        if "group" in c:
+            yield from c["group"]["conds"]
+        else:
+            yield c
+
+
+def rule_conds(rules: dict):
+    """(grupo, condición simple) de todas las reglas."""
+    for g in GROUPS:
+        for c in iter_conds(rules[g]["conds"]):
+            yield g, c
+
+
+def iter_operands(c: dict):
+    for o in (c["left"], c["right"]):
+        yield o
+        if o["kind"] == "expr":
+            yield o["a"]
+            yield o["b"]
+
+
+def unit_of(o: dict) -> str:
+    return unit_of(o["a"]) if o["kind"] == "expr" else OPERANDS[o["kind"]]["unit"]
 
 
 def validate(d: dict) -> dict:
@@ -287,15 +359,20 @@ def validate(d: dict) -> dict:
         src = d.get(g) or {}
         r[g]["enabled"] = bool(src.get("enabled", base[g]["enabled"]))
         r[g]["logic"] = "any" if src.get("logic") == "any" else "all"
-        conds = []
-        for c in (src.get("conds") or [])[:12]:
-            if isinstance(c, dict):
-                conds.append({"left": _clean_operand(c.get("left")), "op": c.get("op") if c.get("op") in OPS else ">",
-                              "right": _clean_operand(c.get("right"))})
-        r[g]["conds"] = conds
+        r[g]["conds"] = [x for x in (_clean_cond(c) for c in (src.get("conds") or [])[:12]) if x]
     p, bp = d.get("protect") or {}, base["protect"]
     rng = {"stop_loss": (0, 0.5), "take_profit": (0, 2.0), "trailing": (0, 0.5), "max_hold_min": (0, 390),
-           "close_before_min": (1, 30)}
+           "close_before_min": (1, 30), "stop_atr_mult": (0.2, 10.0), "breakeven_at": (0, 2.0), "partial_tp": (0, 2.0),
+           "partial_frac": (0.1, 0.9)}
+    r["protect"]["stop_mode"] = "atr" if p.get("stop_mode") == "atr" else "pct"
+    r["protect"]["be_after_partial"] = bool(p.get("be_after_partial", True))
+    en = d.get("entry") or {}
+    r["entry"]["mode"] = "pullback" if en.get("mode") == "pullback" else "market"
+    r["entry"]["level"] = _clean_operand(en.get("level") or {"kind": "vwap"})
+    try:
+        r["entry"]["max_wait"] = min(120, max(1, int(en.get("max_wait", 15))))
+    except (TypeError, ValueError):
+        r["entry"]["max_wait"] = 15
     for k, (lo, hi) in rng.items():
         try:
             v = float(p.get(k, bp[k]))
@@ -338,13 +415,12 @@ def validate(d: dict) -> dict:
 def needed_history(rules: dict) -> int:
     """Días de historia que necesitan los indicadores (zona de ruido, volumen relativo)."""
     n = 1
-    for g in GROUPS:
-        for c in rules[g]["conds"]:
-            for o in (c["left"], c["right"]):
-                if o["kind"] in ("zone_high", "zone_low"):
-                    n = max(n, o["days"])
-                if o["kind"] == "relvol":
-                    n = max(n, 20)
+    for _, c in rule_conds(rules):
+        for o in iter_operands(c):
+            if o["kind"] in ("zone_high", "zone_low"):
+                n = max(n, o["days"])
+            if o["kind"] == "relvol":
+                n = max(n, 20)
     if rules["limits"].get("size_mode") == "vol":
         n = max(n, rules["limits"]["vol_days"] + 1)
     return n
@@ -353,13 +429,17 @@ def needed_history(rules: dict) -> int:
 def daily_needs(rules: dict) -> tuple[bool, set]:
     """¿Usa días anteriores del propio índice? ¿Y de qué otros mercados?"""
     own, mkt = False, set()
-    for g in GROUPS:
-        for c in rules[g]["conds"]:
-            for o in (c["left"], c["right"]):
-                if o["kind"] in DAY_KINDS:
-                    own = True
-                elif o["kind"] in MKT_KINDS:
-                    mkt.add(o["sym"])
+    ops = [o for _, c in rule_conds(rules) for o in iter_operands(c)]
+    lvl = (rules.get("entry") or {}).get("level")
+    if lvl and rules["entry"]["mode"] == "pullback":
+        ops += [lvl] + ([lvl["a"], lvl["b"]] if lvl["kind"] == "expr" else [])
+    for o in ops:
+        if o["kind"] in DAY_KINDS:
+            own = True
+        elif o["kind"] in MKT_KINDS:
+            mkt.add(o["sym"])
+    if rules["protect"].get("stop_mode") == "atr":
+        own = True
     return own, mkt
 
 
@@ -375,7 +455,20 @@ def eval_minutes(rules: dict, session_min: int = 390) -> list[int]:
 # ============================================================================= textos
 
 def operand_text(o: dict) -> str:
+    t = _operand_text(o)
+    return f"{t} (hace {o['ago']} min)" if o.get("ago") else t
+
+
+def _operand_text(o: dict) -> str:
     k = o["kind"]
+    if k == "expr":
+        b = operand_text(o["b"])
+        mb = b if o["m"] == 1 else f"{o['m']:g} × {b}"
+        return f"[{operand_text(o['a'])} {EXPR_OPS[o['op']]} {mb}]"
+    if k == "atr_px":
+        return f"ATR en $ ({o['n']} velas)"
+    if k == "d_atr_px":
+        return f"ATR diario en $ ({o['n']} días)"
     if k == "number":
         return f"{o['value']:g}"
     if k in ("ema", "sma"):
@@ -402,6 +495,9 @@ def operand_text(o: dict) -> str:
 
 
 def cond_text(c: dict) -> str:
+    if "group" in c:
+        j = " Y " if c["group"]["logic"] == "all" else " O "
+        return "(" + j.join(cond_text(x) for x in c["group"]["conds"]) + ")"
     right = c["right"]
     if c["left"]["kind"] == "time" and right["kind"] == "number":
         v = int(right["value"])
@@ -410,7 +506,7 @@ def cond_text(c: dict) -> str:
         rt = f"{right['value']:g} %"
     else:
         rt = operand_text(right)
-    return f"{operand_text(c['left'])} {OPS[c['op']]} {rt}"
+    return f"{operand_text(c['left'])} {OPS[c['op']]} {rt}" + (f" durante {c['for_n']} min" if c.get("for_n") else "")
 
 
 def describe(rules: dict) -> str:
@@ -442,7 +538,17 @@ def describe(rules: dict) -> str:
     p = rules["protect"]
     prot = [f"stop −{p['stop_loss'] * 100:g} %" if p["stop_loss"] else "", f"take profit +{p['take_profit'] * 100:g} %" if p["take_profit"] else "",
             f"trailing −{p['trailing'] * 100:g} %" if p["trailing"] else "", f"máx. {p['max_hold_min']} min" if p["max_hold_min"] else ""]
+    if p.get("stop_mode") == "atr":
+        prot[0] = f"stop a {p['stop_atr_mult']:g} × ATR diario"
+    if p.get("breakeven_at"):
+        prot.append(f"stop a precio de compra al ganar +{p['breakeven_at'] * 100:g} %")
+    if p.get("partial_tp"):
+        prot.append(f"vende el {p['partial_frac'] * 100:g} % al ganar +{p['partial_tp'] * 100:g} %"
+                    + (" y sube el stop a precio de compra" if p.get("be_after_partial") else ""))
     parts.append("Protección: " + ", ".join(x for x in prot if x) + ("; " if any(prot) else "") + f"vende {p['close_before_min']} min antes del cierre.")
+    en = rules.get("entry") or {}
+    if en.get("mode") == "pullback":
+        parts.append(f"Tras la señal espera hasta {en['max_wait']} min a que el precio vuelva a {operand_text(en['level'])} para entrar.")
     li, fi = rules["limits"], rules.get("filters") or {}
     if li.get("size_mode") == "vol":
         parts.append(f"Tamaño ajustado a una volatilidad del {li['vol_target'] * 100:g} % ({li['vol_days']} días).")
@@ -462,15 +568,15 @@ def problems(rules: dict) -> list[str]:
         return out
     if not any(rules[g]["enabled"] and rules[g]["conds"] for g in ("long", "short")):
         out.append("No hay ninguna regla para abrir operaciones: el bot nunca operará.")
-    for g in ("long", "short"):
-        for c in rules[g]["conds"]:
-            if c["left"]["kind"] in POSITION_ONLY or c["right"]["kind"] in POSITION_ONLY:
-                out.append(f"'{GROUPS[g]}' usa datos de la operación abierta: al abrir todavía no hay operación, así que nunca se cumplirá.")
-    for g in GROUPS:
-        for c in rules[g]["conds"]:
-            lu, ru = OPERANDS[c["left"]["kind"]]["unit"], OPERANDS[c["right"]["kind"]]["unit"]
-            if "number" not in (lu, ru) and lu != ru:
-                out.append(f"'{cond_text(c)}' compara cosas de distinto tipo ({lu} con {ru}).")
+    for g, c in rule_conds(rules):
+        if g in ("long", "short") and (c["left"]["kind"] in POSITION_ONLY or c["right"]["kind"] in POSITION_ONLY):
+            out.append(f"'{GROUPS[g]}' usa datos de la operación abierta: al abrir todavía no hay operación, así que nunca se cumplirá.")
+        lu, ru = unit_of(c["left"]), unit_of(c["right"])
+        if "number" not in (lu, ru) and lu != ru:
+            out.append(f"'{cond_text(c)}' compara cosas de distinto tipo ({lu} con {ru}).")
+    lvl = (rules.get("entry") or {}).get("level")
+    if (rules.get("entry") or {}).get("mode") == "pullback" and lvl and unit_of(lvl) != "price":
+        out.append("El nivel de la entrada con retroceso tiene que ser un precio (VWAP, media, apertura…).")
     return out
 
 
@@ -559,6 +665,23 @@ class DayCtx:
                     vv += self.v[i]
                 out.append(pv / vv if vv else self.op)
             return out
+        if k == "expr":
+            a, b, op, mm = self.series(o["a"]), self.series(o["b"]), o["op"], o["m"]
+            out = []
+            for i in range(m):
+                x = a[i] if i < len(a) else None
+                y = b[i] if i < len(b) else None
+                if x is None or y is None:
+                    out.append(None)
+                elif op == "+":
+                    out.append(x + mm * y)
+                elif op == "-":
+                    out.append(x - mm * y)
+                elif op == "*":
+                    out.append(x * mm * y)
+                else:
+                    out.append(x / (mm * y) if mm * y else None)
+            return out
         if k in DAY_KINDS or k in MKT_KINDS:
             return [self.dctx.value(o) if self.dctx else None] * m
         wc, bc, bh, bl = self._bars()
@@ -588,8 +711,9 @@ class DayCtx:
             sig = _ema(line, o["signal"])
             out = line if k == "macd" else sig if k == "macd_signal" else [a - b for a, b in zip(line, sig)]
             return self._to_minutes(out, w)
-        if k == "atr_pct":
+        if k in ("atr_pct", "atr_px"):
             n, out, atr, prev = o["n"], [], None, (wc[-1] if wc else None)
+            scale = (lambda a, c_: a / c_ * 100 if c_ else None) if k == "atr_pct" else (lambda a, c_: a)
             for j in range(len(bc)):
                 tr = bh[j] - bl[j] if prev is None else max(bh[j] - bl[j], abs(bh[j] - prev), abs(bl[j] - prev))
                 prev = bc[j]
@@ -598,10 +722,10 @@ class DayCtx:
                     out.append(None)
                 elif j == n - 1:
                     atr = (atr or 0.0) + tr / n
-                    out.append(atr / bc[j] * 100 if bc[j] else None)
+                    out.append(scale(atr, bc[j]))
                 else:
                     atr = (atr * (n - 1) + tr) / n
-                    out.append(atr / bc[j] * 100 if bc[j] else None)
+                    out.append(scale(atr, bc[j]))
             return self._to_minutes(out, 0)
         if k == "rsi":
             n, out, ag, al = o["n"], [], None, None
@@ -699,9 +823,12 @@ class DailyCtx:
         if k == "d_vol":
             v = realized_vol(s.c[max(0, i - n - 1):i], n)
             return v * 100 if v else None
-        if k == "d_atr":
+        if k in ("d_atr", "d_atr_px"):
             trs = [max(s.h[j] - s.l[j], abs(s.h[j] - s.c[j - 1]), abs(s.l[j] - s.c[j - 1])) for j in range(max(1, i - n), i)]
-            return sum(trs) / len(trs) / s.c[i - 1] * 100 if trs and s.c[i - 1] else None
+            if not trs or not s.c[i - 1]:
+                return None
+            atr = sum(trs) / len(trs)
+            return atr / s.c[i - 1] * 100 if k == "d_atr" else atr * scale
         return None
 
 
@@ -753,10 +880,20 @@ def _value(ctx: DayCtx, o: dict, i: int, pos: dict | None):
     if o["kind"] == "pos_minutes":
         return pos["minutes"] if pos else None
     s = ctx.series(o)
+    i -= o.get("ago", 0)
     return s[i] if 0 <= i < len(s) else None
 
 
 def cond_true(ctx: DayCtx, c: dict, i: int, pos: dict | None = None) -> bool:
+    if "group" in c:
+        res = (cond_true(ctx, x, i, pos) for x in c["group"]["conds"])
+        return all(res) if c["group"]["logic"] == "all" else any(res)
+    if c.get("for_n", 1) > 1:  # "durante N minutos": se cumple en cada uno de los últimos N
+        return all(_cond_now(ctx, c, i - j, pos) for j in range(c["for_n"])) if i - c["for_n"] + 1 >= 0 else False
+    return _cond_now(ctx, c, i, pos)
+
+
+def _cond_now(ctx: DayCtx, c: dict, i: int, pos: dict | None = None) -> bool:
     a, b = _value(ctx, c["left"], i, pos), _value(ctx, c["right"], i, pos)
     if a is None or b is None:
         return False
@@ -837,6 +974,59 @@ class Protect:
         self.allow_long = rules["long"]["enabled"] and bool(rules["long"]["conds"])
         self.allow_short = rules["short"]["enabled"] and bool(rules["short"]["conds"])
 
+    def without_stop(self):
+        """Las mismas protecciones sin el stop de pérdida (lo gestiona exit_check, con ATR y precio de compra)."""
+        import types
+        return types.SimpleNamespace(stop_loss=0.0, take_profit=self.take_profit, trailing=self.trailing,
+                                     max_hold_min=self.max_hold_min, close_before_min=self.close_before_min)
+
+
+# ============================================================================= salidas finas (simulación y vivo)
+
+def entry_stop_pct(rules: dict, dctx) -> float:
+    """Stop de la operación al abrir: el % fijo, o N × ATR diario del índice × apalancamiento (si hay datos)."""
+    p = rules["protect"]
+    if p.get("stop_mode") == "atr" and dctx is not None:
+        atr = dctx.value({"kind": "d_atr", "n": 14})
+        if atr:
+            return round(min(0.5, max(0.002, p["stop_atr_mult"] * atr / 100 * rules["leverage"])), 4)
+    return p["stop_loss"]
+
+
+def exit_check(prot, rules: dict, pos: dict, bid: float, held_min: float, mins_to_close: float) -> str | None:
+    """Salidas vigiladas en cada precio. Devuelve el motivo, "PARTIAL" (vender una parte) o None. Mueve el stop a
+    precio de compra (pos["be"]) cuando toca."""
+    p = rules["protect"]
+    if p.get("breakeven_at") and not pos.get("be") and bid >= pos["buy"] * (1 + p["breakeven_at"]):
+        pos["be"] = True
+    sp = pos.get("stop_pct", p["stop_loss"])
+    stop_px = pos["buy"] * (1 - sp) if sp else None
+    if pos.get("be"):
+        stop_px = max(stop_px or 0.0, pos["buy"])
+    if stop_px and bid <= stop_px:
+        return "Breakeven stop" if pos.get("be") and stop_px >= pos["buy"] else "Stop loss"
+    if p.get("partial_tp") and not pos.get("partial_done") and bid >= pos["buy"] * (1 + p["partial_tp"]):
+        return "PARTIAL"
+    return R.tick_exit(prot.without_stop(), pos["buy"], bid, pos["peak"], held_min, mins_to_close)
+
+
+def partial_qty(qty: float, frac: float, price: float) -> float:
+    """Acciones a vender en la venta parcial (0 si una de las dos partes quedaría por debajo de 1 $)."""
+    import math
+
+    from . import config
+    part = math.floor(qty * frac * 10 ** config.SHARES_FRACTION) / 10 ** config.SHARES_FRACTION
+    rest = round(qty - part, config.SHARES_FRACTION)
+    return part if part * price >= config.SHARES_MIN_ORDER and rest * price >= config.SHARES_MIN_ORDER else 0.0
+
+
+def pullback_hit(rules: dict, ctx, k: int, side: str, px: float) -> bool | None:
+    """Entrada con retroceso: ¿ha vuelto el precio al nivel? None si el nivel no existe todavía."""
+    lvl = _value(ctx, rules["entry"]["level"], k, None)
+    if lvl is None:
+        return None
+    return px <= lvl if side == "CALL" else px >= lvl
+
 
 # ============================================================================= simulación
 
@@ -904,11 +1094,42 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
         n = q.n
         checks = set(eval_minutes(rules, n))
         pos = None
+        pend = None  # entrada con retroceso pendiente: {"side", "until"}
         state = {"trades": 0, "stopped": False, "last_exit_min": None}
         day_pnl = 0.0
+        pullback = (rules.get("entry") or {}).get("mode") == "pullback"
 
         def eday(sym):
             return etf[sym].get(d) if sym else None
+
+        def do_open(side, k):
+            nonlocal pos
+            sym = bull if side == "CALL" else bear
+            e = eday(sym)
+            buy = costs.buy(sym, e, k, n) if e else None
+            if not buy:
+                return
+            qty = R.qty_for(cap, prot, buy, frac)
+            if qty:
+                pos = {"day": d.isoformat(), "side": side, "etf": sym, "k": k, "buy": buy, "qty": qty,
+                       "peak": buy - 2 * costs.half(sym, buy, k, n), "und": c[k], "stop_pct": entry_stop_pct(rules, dctx),
+                       "be": False, "partial_done": False}
+                state["trades"] += 1
+
+        def partial(k, bid):
+            nonlocal day_pnl
+            part = partial_qty(pos["qty"], rules["protect"]["partial_frac"], bid)
+            pos["partial_done"] = True
+            if rules["protect"].get("be_after_partial"):
+                pos["be"] = True
+            if not part:
+                return
+            sell = round(bid, 2)
+            pnl = part * (sell - pos["buy"])
+            day_pnl += pnl
+            trades.append({**pos, "qty": part, "sell": sell, "exit_k": k, "pnl": pnl, "pct": sell / pos["buy"] - 1,
+                           "reason": "Partial take profit"})
+            pos["qty"] = round(pos["qty"] - part, 4)
 
         def close(k, reason, bid=None):
             nonlocal pos, day_pnl
@@ -929,9 +1150,21 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                 if px:
                     bid = costs.bid(pos["etf"], px, k, n)
                     pos["peak"] = max(pos["peak"], bid)
-                    r = R.tick_exit(prot, pos["buy"], bid, pos["peak"], k - pos["k"], n - (k + 1))
-                    if r:
+                    r = exit_check(prot, rules, pos, bid, k - pos["k"], n - (k + 1))
+                    if r == "PARTIAL":
+                        partial(k, bid)
+                    elif r:
                         close(k, r, bid)
+            if pend and not pos:  # entrada con retroceso: ¿ha vuelto el precio al nivel?
+                if k > pend["until"] or n - (k + 1) <= prot.close_before_min:
+                    if trace is not None:
+                        trace["checks"].append({"k": k, "price": c[k], "acts": [("expired", pend["side"])]})
+                    pend = None
+                elif pullback_hit(rules, ctx, k, pend["side"], c[k]):
+                    if trace is not None:
+                        trace["checks"].append({"k": k, "price": c[k], "acts": [("filled", pend["side"])]})
+                    do_open(pend["side"], k)
+                    pend = None
             if (k + 1) not in checks or n - (k + 1) <= prot.close_before_min:
                 continue
             pinfo = None
@@ -946,17 +1179,12 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
             for act, arg in acts:
                 if act == "close" and pos:
                     close(k, arg)
-                elif act == "open":
-                    sym = bull if arg == "CALL" else bear
-                    e = eday(sym)
-                    buy = costs.buy(sym, e, k, n) if e else None
-                    if not buy:
-                        continue
-                    qty = R.qty_for(cap, prot, buy, frac)
-                    if qty:
-                        pos = {"day": d.isoformat(), "side": arg, "etf": sym, "k": k, "buy": buy, "qty": qty,
-                               "peak": buy - 2 * costs.half(sym, buy, k, n), "und": c[k]}
-                        state["trades"] += 1
+                elif act == "open" and not pos:
+                    if pullback:
+                        if not pend:
+                            pend = {"side": arg, "until": k + rules["entry"]["max_wait"]}
+                    else:
+                        do_open(arg, k)
         if pos:
             close(n - 1, "End of day")
         days_out.append({"day": d.isoformat(), "pnl": day_pnl})
@@ -1027,21 +1255,34 @@ def variants(rules: dict, max_params: int = 6) -> list[tuple[str, str, dict]]:
             path_set(r, v)
             out.append((label, tag, validate(r)))
 
+    def at(r, path):  # el operando de las reglas `r` en esa ruta (grupo, índices, lado, a/b)
+        x = r
+        for k in path:
+            x = x[k]
+        return x
+
     for g in ("long", "short", "exit_long", "exit_short"):
-        for ci, c in enumerate(rules[g]["conds"]):
-            for side in ("left", "right"):
-                o = c[side]
-                spec = OPERANDS[o["kind"]]
-                for p in spec.get("params", []):
-                    if p.get("type") == "choice":
-                        continue
-                    add(f"{operand_text(o)} · {p['label']}",
-                        lambda o=o, p=p: o[p["name"]],
-                        lambda r, v, g=g, ci=ci, side=side, p=p: r[g]["conds"][ci][side].__setitem__(p["name"], v),
-                        isinstance(p["default"], int), p["min"], p["max"])
-                if o["kind"] == "number" and c["left"]["kind"] not in ("time", "weekday") and side == "right" and o["value"]:
-                    add(f"valor de «{cond_text(c)}»", lambda o=o: o["value"],
-                        lambda r, v, g=g, ci=ci: r[g]["conds"][ci]["right"].__setitem__("value", v), False, -1e9, 1e9)
+        for ci, c0 in enumerate(rules[g]["conds"]):
+            simple = ([((g, "conds", ci), c0)] if "group" not in c0 else
+                      [((g, "conds", ci, "group", "conds", si), x) for si, x in enumerate(c0["group"]["conds"])])
+            for cpath, c in simple:
+                for side in ("left", "right"):
+                    o = c[side]
+                    targets = [(cpath + (side,), o)]
+                    if o["kind"] == "expr":
+                        targets = [(cpath + (side, "a"), o["a"]), (cpath + (side, "b"), o["b"])]
+                        add(f"multiplicador de {operand_text(o)}", lambda o=o: o["m"],
+                            lambda r, v, pth=cpath + (side,): at(r, pth).__setitem__("m", v), False, -1000, 1000)
+                    for opath, oo in targets:
+                        for p in OPERANDS[oo["kind"]].get("params", []):
+                            if p.get("type") == "choice":
+                                continue
+                            add(f"{operand_text(oo)} · {p['label']}", lambda oo=oo, p=p: oo[p["name"]],
+                                lambda r, v, pth=opath, p=p: at(r, pth).__setitem__(p["name"], v),
+                                isinstance(p["default"], int), p["min"], p["max"])
+                    if o["kind"] == "number" and c["left"]["kind"] not in ("time", "weekday") and side == "right" and o["value"]:
+                        add(f"valor de «{cond_text(c)}»", lambda o=o: o["value"],
+                            lambda r, v, pth=cpath + ("right",): at(r, pth).__setitem__("value", v), False, -1e9, 1e9)
     for key, label in (("stop_loss", "stop de pérdida"), ("take_profit", "take profit"), ("trailing", "trailing")):
         add(label, lambda key=key: rules["protect"][key],
             lambda r, v, key=key: r["protect"].__setitem__(key, v), False, 0, 2.0)
