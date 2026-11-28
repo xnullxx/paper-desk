@@ -53,7 +53,9 @@ class NoiseConfig:
     max_hold_min: int = 0               # 0 = sin límite; minutos como máximo en una operación
     close_before_min: int = 5           # vender N minutos antes del cierre (siempre cierra el día)
     # --- tamaño
-    size_pct: float = 1.0               # parte del capital que usa cada operación
+    size_pct: float = 1.0               # parte del capital que usa cada operación (máximo)
+    vol_target: float = 0.0             # 0 = no; 0.25 = ajustar el tamaño para que la posición se mueva ~25 % anual
+    vol_days: int = 20                  # días para medir la volatilidad del índice (si vol_target)
     leverage: int = 1                   # 1, 2 o 3 = ETFs del índice sin apalancar, 2x o 3x (según el índice)
 
     @classmethod
@@ -88,7 +90,8 @@ def validate(d: dict, pairs: dict) -> NoiseConfig:
         clean[k] = v
     rng = {"trend_ma": (0, 200), "gap_skip": (0, 0.2), "lookback": (5, 60), "band_mult": (0.3, 3.0),
            "max_trades_day": (0, 10), "stop_loss": (0, 0.5), "take_profit": (0, 2.0), "trailing": (0, 0.5),
-           "max_hold_min": (0, 390), "close_before_min": (1, 30), "size_pct": (0.05, 1.0)}
+           "max_hold_min": (0, 390), "close_before_min": (1, 30), "size_pct": (0.05, 1.0),
+           "vol_target": (0, 1.0), "vol_days": (5, 60)}
     for k, (lo, hi) in rng.items():
         clean[k] = min(hi, max(lo, clean[k]))
     if 0 < clean["trend_ma"] < 5:
@@ -96,6 +99,8 @@ def validate(d: dict, pairs: dict) -> NoiseConfig:
     clean["checks"] = sorted(set(clean["checks"]), key=minute_of) or base["checks"]
     if clean["leverage"] not in pairs:
         clean["leverage"] = max(pairs)
+    if pairs[clean["leverage"]][1] is None:  # sin ETF inverso (algunas acciones): solo compras
+        clean["allow_short"] = False
     if not (clean["allow_long"] or clean["allow_short"]):
         clean["allow_long"] = True
     return NoiseConfig.from_dict(clean)
@@ -168,8 +173,12 @@ SCHEMA = [
      "fields": [
          {"key": "size_pct", "type": "pct", "label": "Parte del capital en cada operación", "min": 5, "max": 100,
           "help": "100 % = todo el capital del bot en cada operación."},
+         {"key": "vol_target", "type": "pct", "label": "Ajustar el tamaño a la volatilidad", "min": 0, "max": 100, "off": 0,
+          "help": "0 = apagado. Con un objetivo (por ejemplo 25 %), los días en que el índice está muy movido usa menos capital y los días tranquilos más, sin pasar nunca de la parte del capital de arriba. Es lo que hace el estudio original."},
+         {"key": "vol_days", "type": "int", "label": "Días para medir la volatilidad", "unit": "días", "min": 5, "max": 60,
+          "help": "Solo si el ajuste por volatilidad está activo."},
          {"key": "leverage", "type": "choice", "label": "ETF", "options": "pairs",
-          "help": "3x se mueve el triple que el índice (más ganancia y más pérdida). 2x y 1x solo existen con suficiente liquidez para QQQ."},
+          "help": "3x se mueve el triple que el índice (más ganancia y más pérdida). No todos los índices tienen 2x o 1x."},
      ]},
 ]
 
@@ -205,6 +214,8 @@ def describe(cfg: NoiseConfig, bull: str, bear: str, und: str) -> str:
         extra.append(f"máx. {cfg.max_trades_day} operaciones/día")
     if cfg.size_pct < 1:
         extra.append(f"usa el {cfg.size_pct * 100:g} % del capital")
+    if cfg.vol_target:
+        extra.append(f"tamaño ajustado a una volatilidad del {cfg.vol_target * 100:g} % ({cfg.vol_days} días)")
     return (f"Comprueba a las {', '.join(cfg.checks)}; zona de {cfg.lookback} días ×{cfg.band_mult:g}; "
             + "; ".join(sides) + ". Salidas: " + (", ".join(exits) or "solo al cierre")
             + f"; vende {cfg.close_before_min} min antes del cierre." + (" " + "; ".join(extra) + "." if extra else ""))
@@ -279,22 +290,30 @@ def tick_exit(cfg: NoiseConfig, entry: float, bid: float, peak: float, held_min:
     return None
 
 
-def qty_for(capital: float, cfg: NoiseConfig, ask: float) -> float:
-    q = math.floor(capital * cfg.size_pct / ask * 10 ** config.SHARES_FRACTION) / 10 ** config.SHARES_FRACTION
+def qty_for(capital: float, cfg: NoiseConfig, ask: float, frac: float | None = None) -> float:
+    """Acciones (con fracciones) a comprar: `frac` del capital (por defecto cfg.size_pct)."""
+    use = cfg.size_pct if frac is None else frac
+    q = math.floor(capital * use / ask * 10 ** config.SHARES_FRACTION) / 10 ** config.SHARES_FRACTION
     return q if q * ask >= config.SHARES_MIN_ORDER else 0.0
 
 
 # ============================================================================= simulación con las mismas reglas
 
-def simulate(und: dict, etf: dict, bull: str, bear: str, start: date, end: date, cfg: NoiseConfig,
-             capital: float = 100.0, compound: bool = True, half: float = 0.01) -> dict:
+def simulate(und: dict, etf: dict, bull: str, bear: str | None, start: date, end: date, cfg: NoiseConfig,
+             capital: float = 100.0, compound: bool = True, costs=None) -> dict:
     """Repite días pasados minuto a minuto con las reglas de arriba (como el bot en vivo, pero con el cierre de
-    cada minuto). `und`/`etf` = {fecha: noise.Day}. Devuelve operaciones y capital por día."""
+    cada minuto). `und`/`etf` = {fecha: noise.Day}; `costs` = costs.Costs (por defecto el modelo "simple").
+    Devuelve operaciones, capital de los días con operaciones (equity) y resultado de TODOS los días (daily)."""
+    from .costs import Costs
+    from .market import vol_fraction
+
+    costs = costs or Costs("simple")
     dates = sorted(und)
-    trades, equity = [], []
+    trades, equity, daily = [], [], []
     realized = 0.0
+    warm = max(cfg.lookback, cfg.trend_ma, cfg.vol_days if cfg.vol_target else 0)
     for idx, d in enumerate(dates):
-        if not (start <= d <= end) or idx < max(cfg.lookback, cfg.trend_ma) + 1:
+        if not (start <= d <= end) or idx < warm + 1:
             continue
         q, prev = und[d], und[dates[idx - 1]]
         op, pc = q.open, prev.last
@@ -304,6 +323,10 @@ def simulate(und: dict, etf: dict, bull: str, bear: str, start: date, end: date,
         hist = [und[x] for x in dates[idx - cfg.lookback: idx]]
         prev_closes = [und[x].last for x in dates[max(0, idx - max(cfg.trend_ma, 1)): idx]]
         sides, _ = day_sides(cfg, op, pc, prev_closes)
+        if bear is None:
+            sides.discard("PUT")
+        frac = vol_fraction(cfg.size_pct, cfg.vol_target, cfg.leverage,
+                            [und[x].last for x in dates[max(0, idx - cfg.vol_days - 1): idx]], cfg.vol_days)
         n = q.n
         checks = set(cfg.marks(n))
         vwap, pv, vv = [], 0.0, 0.0
@@ -316,16 +339,15 @@ def simulate(und: dict, etf: dict, bull: str, bear: str, start: date, end: date,
         n_today, stopped = 0, False
         day_pnl = 0.0
 
-        def px_etf(sym: str, k: int):
-            e = etf[sym].get(d)
-            return e.close_at(k) if e else None
+        def eday(sym: str):
+            return etf[sym].get(d) if sym else None
 
-        def close(k: int, reason: str):
+        def close(k: int, reason: str, bid: float | None = None):
+            """Cierra: a `bid` si salta un stop vigilado en el minuto k; si no, como orden (con retraso)."""
             nonlocal pos, day_pnl, stopped
-            px = px_etf(pos["etf"], k)
-            if px is None:
+            sell = round(bid, 2) if bid is not None else costs.sell(pos["etf"], eday(pos["etf"]), k, n)
+            if sell is None:
                 return
-            sell = round(px - half, 2)
             pnl = pos["qty"] * (sell - pos["buy"])
             day_pnl += pnl
             trades.append({**pos, "sell": sell, "exit_k": k, "pnl": pnl, "pct": sell / pos["buy"] - 1, "reason": reason})
@@ -334,13 +356,14 @@ def simulate(und: dict, etf: dict, bull: str, bear: str, start: date, end: date,
 
         for k in range(n):
             if pos:
-                px = px_etf(pos["etf"], k)
+                e = eday(pos["etf"])
+                px = e.close_at(k) if e else None
                 if px:
-                    bid = px - half
+                    bid = costs.bid(pos["etf"], px, k, n)
                     pos["peak"] = max(pos["peak"], bid)
                     r = tick_exit(cfg, pos["buy"], bid, pos["peak"], k - pos["k"], n - (k + 1))
                     if r:
-                        close(k, r)
+                        close(k, r, bid)
             if (k + 1) not in checks or n - (k + 1) <= cfg.close_before_min:
                 continue
             px = q.close_at(k)
@@ -352,18 +375,44 @@ def simulate(und: dict, etf: dict, bull: str, bear: str, start: date, end: date,
                     close(k, arg)
                 elif act == "open":
                     sym = bull if arg == "CALL" else bear
-                    e = px_etf(sym, k)
-                    if not e:
+                    e = eday(sym)
+                    buy = costs.buy(sym, e, k, n) if e else None
+                    if not buy:
                         continue
-                    buy = round(e + half, 2)
-                    qty = qty_for(cap, cfg, buy)
+                    qty = qty_for(cap, cfg, buy, frac)
                     if qty:
                         pos = {"day": d.isoformat(), "side": arg, "etf": sym, "k": k, "buy": buy, "qty": qty,
-                               "peak": buy - 2 * half, "und": px}
+                               "peak": buy - 2 * costs.half(sym, buy, k, n), "und": px}
                         n_today += 1
         if pos:
             close(n - 1, "End of day")
+        daily.append({"day": d.isoformat(), "pnl": day_pnl})
         if day_pnl:
             realized += day_pnl
             equity.append({"day": d.isoformat(), "capital": round(capital + realized, 2), "pnl": round(day_pnl, 2)})
-    return {"trades": trades, "equity": equity, "realized": realized}
+    return {"trades": trades, "equity": equity, "daily": daily, "realized": realized}
+
+
+# ============================================================================= sensibilidad
+
+def variants(cfg: NoiseConfig) -> list[tuple[str, str, NoiseConfig]]:
+    """La misma configuración con cada número importante un 25 % más bajo y más alto (los que están activos)."""
+    from dataclasses import replace
+    fields_ = [("lookback", "días de la zona", True, 5, 60), ("band_mult", "ancho de la zona", False, 0.3, 3.0),
+               ("stop_loss", "stop de pérdida", False, 0, 0.5), ("take_profit", "take profit", False, 0, 2.0),
+               ("trailing", "trailing", False, 0, 0.5), ("trend_ma", "media de tendencia", True, 5, 200),
+               ("gap_skip", "hueco máximo", False, 0, 0.2), ("vol_target", "objetivo de volatilidad", False, 0, 1.0),
+               ("max_hold_min", "tiempo máximo", True, 0, 390)]
+    out = []
+    for key, label, is_int, lo, hi in fields_:
+        base = getattr(cfg, key)
+        if not base:
+            continue
+        for f, tag in ((0.75, "−25 %"), (1.25, "+25 %")):
+            v = int(round(base * f)) if is_int else round(base * f, 4)
+            if is_int and v == base:
+                v = base - 1 if f < 1 else base + 1
+            v = min(hi, max(lo, v))
+            if v != base:
+                out.append((label, tag, replace(cfg, **{key: v})))
+    return out

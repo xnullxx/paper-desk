@@ -467,11 +467,13 @@ async function renderAjustes() {
 
 // ------------------------------------------------------------------ EDITOR DE LA ESTRATEGIA DE UN BOT
 S.simPeriod = "1y";
+S.simCosts = "realista";
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 async function openEditor(mode) {
   const data = await api(`/api/v2/config/${mode}`);
   S.cfg = { mode, data, draft: JSON.parse(JSON.stringify(data.config)) };
   S.sim = null;
+  S.sens = null;
   $("#cfgEditor").hidden = false;
   renderEditor();
   $("#cfgEditor").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -518,10 +520,12 @@ function renderEditor() {
     <div class="simbox">
       <div class="cardhead"><h3>Probar en simulación</h3><div class="spacer"></div>
         <div class="seg">${[["3m", "3 meses"], ["6m", "6 meses"], ["1y", "1 año"], ["3y", "3 años"], ["10y", "10 años"]].map(([k, l]) => `<button class="${S.simPeriod === k ? "on" : ""}" data-cf-period="${k}">${l}</button>`).join("")}</div>
+        ${costsSeg(S.simCosts, "data-cf-costs")}
         <button class="btn primary" data-cf-sim>${dirty.length ? "Simular estos cambios" : "Simular"}</button></div>
-      <div class="muted small">Repite el pasado minuto a minuto con precios reales: la configuración de arriba (aunque no esté guardada) frente a la de por defecto, con el capital y la reinversión de este bot.</div>
+      <div class="muted small">Repite el pasado minuto a minuto con precios reales: la configuración de arriba (aunque no esté guardada) frente a la de por defecto, con el capital y la reinversión de este bot. Además la compara con comprar y mantener el índice y comprueba si aguanta en el tiempo.</div>
       <div id="simOut">${simHtml()}</div>
-    </div>`;
+    </div>
+    <div class="simbox">${sensBoxHtml(S.sens, "data-cf-sens")}</div>`;
   if (S.sim) drawSimChart();
 }
 function simHtml() {
@@ -530,7 +534,7 @@ function simHtml() {
   if (r.loading) return `<div class="muted" style="padding:14px 0">Simulando… (los periodos largos tardan unos segundos)</div>`;
   if (r.error) return `<div class="neg" style="padding:14px 0">${esc(r.error)}</div>`;
   const a = r.config, d = r.default;
-  const row = (l, f, better) => `<tr><td>${l}</td><td class="r mono">${f(a)}</td>${r.same ? "" : `<td class="r mono">${f(d)}</td>`}${r.same ? "" : `<td>${better(a, d)}</td>`}</tr>`;
+  const row = (l, f, better, tip) => `<tr><td${tip ? ` title="${esc(tip)}"` : ""}>${l}</td><td class="r mono">${f(a)}</td>${r.same ? "" : `<td class="r mono">${f(d)}</td>`}${r.same ? "" : `<td>${better(a, d)}</td>`}</tr>`;
   const cmp = (x, y, hi = true) => (x == null || y == null || x === y ? "" : (hi ? x > y : x < y) ? `<span class="pos">mejor</span>` : `<span class="neg">peor</span>`);
   const reasons = Object.entries(a.reasons || {}).sort((x, y) => y[1].n - x[1].n).map(([k, v]) => `${reasonShort[k] || k}: ${v.n} (${money(v.pnl)})`).join(" · ");
   const dY = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
@@ -542,11 +546,15 @@ function simHtml() {
     ${row("Factor de beneficio", (x) => (x.pf != null ? x.pf.toFixed(2) : "—"), (x, y) => cmp(x.pf, y.pf))}
     ${row("Peor caída desde un máximo", (x) => pct(x.max_dd_pct), (x, y) => cmp(x.max_dd_pct, y.max_dd_pct))}
     ${row("Meses en positivo", (x) => `${x.months_pos} de ${x.months}`, (x, y) => cmp(x.months_pos / (x.months || 1), y.months_pos / (y.months || 1)))}
+    ${metricRows(row, cmp)}
     </table>
+    ${benchHtml(a, r.capital)}
     <div id="simChart" class="smallchart"></div>
-    <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:#8a93a8"></i>por defecto</span>`}</div>
+    <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:#8a93a8"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
     <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>
-    <div class="muted small simwarn">Ojo: que una configuración haya ganado más en el pasado no garantiza que lo haga en el futuro. Cuantas más combinaciones pruebes, más fácil es dar con una que solo tuvo suerte: fíate más de los periodos largos (3–10 años) que de los cortos. Supone 1 centavo de coste en cada compra y venta.</div>`;
+    <h4 class="labh">¿Aguanta fuera del periodo en que se diseñó? (tu configuración, toda la historia)</h4>
+    ${validationHtml(r.validation)}
+    <div class="muted small simwarn">Ojo: que una configuración haya ganado más en el pasado no garantiza que lo haga en el futuro. Cuantas más combinaciones pruebes, más fácil es dar con una que solo tuvo suerte: fíate más de los periodos largos (3–10 años), de la comprobación en el tiempo y de la prueba de sensibilidad. ${costsNote(r.costs)}</div>`;
 }
 function drawSimChart() {
   const r = S.sim;
@@ -555,10 +563,11 @@ function drawSimChart() {
   const a = ch.addLineSeries({ color: "#38bdf8", lineWidth: 2 });
   a.setData(r.config.equity.map((e) => ({ time: e.day, value: e.capital })));
   if (!r.same) ch.addLineSeries({ color: "#8a93a8", lineWidth: 2, lineStyle: 2 }).setData(r.default.equity.map((e) => ({ time: e.day, value: e.capital })));
+  addBenchLine(ch, r.config);
   ch.timeScale().fitContent();
 }
 $("#cfgEditor").addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-cf-bool],[data-cf-hour],[data-cf-choice],[data-cf-def],[data-cf-close],[data-cf-save],[data-cf-discard],[data-cf-reset],[data-cf-period],[data-cf-sim]");
+  const el = e.target.closest("[data-cf-bool],[data-cf-hour],[data-cf-choice],[data-cf-def],[data-cf-close],[data-cf-save],[data-cf-discard],[data-cf-reset],[data-cf-period],[data-cf-sim],[data-cf-costs],[data-cf-sens]");
   if (!el || !S.cfg) return;
   e.preventDefault();
   const ds = el.dataset, dr = S.cfg.draft;
@@ -584,11 +593,17 @@ $("#cfgEditor").addEventListener("click", async (e) => {
     toast("Configuración por defecto restablecida.");
     refresh(true);
   } else if (ds.cfPeriod) { S.simPeriod = ds.cfPeriod; }
+  else if (ds.cfCosts) { S.simCosts = ds.cfCosts; }
   else if (ds.cfSim !== undefined) {
     S.sim = { loading: true };
     renderEditor();
-    try { S.sim = await post(`/api/v2/simulate/${S.cfg.mode}`, { config: dr, period: S.simPeriod }); }
+    try { S.sim = await post(`/api/v2/simulate/${S.cfg.mode}`, { config: dr, period: S.simPeriod, costs: S.simCosts }); }
     catch (err) { S.sim = { error: "No se pudo simular: " + err.message }; }
+  } else if (ds.cfSens !== undefined) {
+    S.sens = { loading: true };
+    renderEditor();
+    try { S.sens = await post(`/api/v2/simulate/${S.cfg.mode}/sensitivity`, { config: dr, period: "3y", costs: S.simCosts }); }
+    catch (err) { S.sens = { error: "No se pudo probar: " + err.message }; }
   }
   renderEditor();
 });

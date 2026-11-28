@@ -128,7 +128,7 @@ class NoiseTrader:
             self.session_min = self.session_fn(today)
         except Exception:  # noqa: BLE001
             self.session_min = 390
-        need = max(cfg.lookback, cfg.trend_ma, 20)
+        need = max(cfg.lookback, cfg.trend_ma, cfg.vol_days + 1 if cfg.vol_target else 0, 20)
         try:
             days = [d for d in self.load_history(today, int(need * 1.6) + 15) if d.d < today]
         except TypeError:  # cargadores de prueba con un solo argumento
@@ -175,6 +175,8 @@ class NoiseTrader:
         op = today_bars[0].o
         if self.sides is None:
             self.sides, self.day_note = R.day_sides(cfg, op, self.prev_close, self.prev_closes)
+            if self.etfs[1] is None:  # sin ETF inverso: solo compras
+                self.sides.discard("PUT")
         if not self.zones:
             self._plan_zones(op, now.date(), cfg)
         kmin = lambda b: (b.t.hour - 9) * 60 + b.t.minute - 30  # noqa: E731
@@ -256,14 +258,21 @@ class NoiseTrader:
         return "Noise breakout", f"Noise breakout {label}"
 
     def _open(self, side: str, und: float, now: datetime, label: str, cfg: R.NoiseConfig) -> None:
+        from .market import vol_fraction
+
         bull, bear = self.etfs
         sym = bull if side == "CALL" else bear
+        if not sym:
+            self._log(now, label, side, "skipped: no inverse ETF for this market")
+            return
         q = self.broker.quote(sym)
         if not q:
             self._log(now, label, side, f"no quote for {sym}")
             return
         bid, ask = q
-        qty = R.qty_for(self.capital, cfg, ask)
+        frac = vol_fraction(cfg.size_pct, getattr(cfg, "vol_target", 0.0), cfg.leverage, self.prev_closes,
+                            getattr(cfg, "vol_days", 20))
+        qty = R.qty_for(self.capital, cfg, ask, frac)
         if not qty:
             self._log(now, label, side, f"blocked: capital ${self.capital:.2f} below $1 order")
             return

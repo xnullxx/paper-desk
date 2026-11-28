@@ -1,8 +1,10 @@
 // Paper Desk — constructor de bots con reglas propias (usa las utilidades de app.js: $, S, esc, api, post, usd, money, pct…)
 const OP_GROUPS = [
   ["Precio", ["price", "open", "prev_close", "day_high", "day_low"]],
-  ["Medias e indicadores", ["vwap", "ema", "sma", "rsi"]],
+  ["Medias e indicadores", ["vwap", "ema", "sma", "rsi", "bb_upper", "bb_lower", "macd", "macd_signal", "macd_hist", "atr_pct"]],
   ["Zona de ruido y rangos", ["zone_high", "zone_low", "or_high", "or_low"]],
+  ["Días anteriores", ["pd_high", "pd_low", "nd_high", "nd_low", "d_sma", "d_vol", "d_atr"]],
+  ["Otros mercados", ["mkt_trend", "mkt_vol"]],
   ["Cambios y volumen", ["chg_open", "chg_n", "gap", "relvol"]],
   ["Tiempo", ["time", "weekday"]],
   ["Operación abierta (solo para cerrar)", ["pos_gain", "pos_minutes"]],
@@ -16,6 +18,7 @@ const GROUP_HELP = {
   exit_short: () => "Se comprueba con la apuesta a la baja abierta.",
 };
 S.cbPeriod = "1y";
+S.cbCosts = "realista";
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const minToHHMM = (v) => `${Math.floor(v / 60)}:${String(Math.round(v) % 60).padStart(2, "0")}`;
 
@@ -38,21 +41,33 @@ function opText(o, leftKind) {
   if (o.kind === "zone_high" || o.kind === "zone_low") return `${cat.label.toLowerCase()} (${o.days} días ×${o.mult})`;
   if (o.kind === "or_high" || o.kind === "or_low") return `${o.kind === "or_high" ? "máximo" : "mínimo"} de los primeros ${o.n} min`;
   if (o.kind === "chg_n" || o.kind === "relvol") return `${cat.label.toLowerCase()} (${o.n} min)`;
+  if (o.kind === "bb_upper" || o.kind === "bb_lower") return `Bollinger ${o.kind === "bb_upper" ? "superior" : "inferior"} (${o.n}, ${o.k})`;
+  if (o.kind.startsWith("macd")) return `${cat.label} ${o.fast}/${o.slow}/${o.signal}`;
+  if (o.kind === "atr_pct") return `ATR ${o.n} velas`;
+  if (["nd_high", "nd_low", "d_sma", "d_vol", "d_atr"].includes(o.kind)) return `${cat.label.toLowerCase()} (${o.n} días)`;
+  if (o.kind === "mkt_trend" || o.kind === "mkt_vol") return `${cat.label.toLowerCase()} de ${o.sym} (${o.n} días)`;
   return cat.label.toLowerCase();
+}
+function undOptions(selected) {  // <option>s de los mercados, agrupados (índices, sectores, oro y bonos, acciones)
+  const groups = {};
+  for (const [k, u] of Object.entries(S.cat.underlyings)) (groups[u.group || ""] = groups[u.group || ""] || []).push([k, u]);
+  return Object.entries(groups).map(([g, items]) => `<optgroup label="${esc(g)}">${items.map(([k, u]) =>
+    `<option value="${k}" ${selected === k ? "selected" : ""}>${esc(u.label)}</option>`).join("")}</optgroup>`).join("");
 }
 const condText = (c) => `${opText(c.left)} ${S.cat.ops[c.op]} ${opText(c.right, c.left.kind)}`;
 function rulesText(r) {
   const pair = (S.cat.underlyings[r.und].pairs.find((p) => p.value === r.leverage) || {}).label || "";
-  const [bull, bear] = pair.replace(/^\dx · /, "").split(" / ");
+  const [bull, bear] = pair.replace(/^\dx · /, "").replace(" (solo compras)", "").split(" / ");
   const ev = r.eval.mode === "times" ? `a las ${r.eval.times.join(", ")}` : `cada ${r.eval.every_min} min`;
-  const lines = [`Mira ${r.und} ${ev}; solo abre operaciones de ${r.entry_start} a ${r.entry_end}.`];
+  const tf = r.timeframe || 1;
+  const lines = [`Mira ${r.und} ${ev}${tf > 1 ? ` (velas de ${tf} min)` : ""}; solo abre operaciones de ${r.entry_start} a ${r.entry_end}.`];
   const grp = (g, verb) => {
     const x = r[g];
     if (!x.enabled || !x.conds.length) return;
     lines.push(`${verb} si ${x.conds.map(condText).join(x.logic === "all" ? " <b>Y</b> " : " <b>O</b> ")}.`);
   };
   grp("long", `Compra <b>${bull}</b>`);
-  grp("short", `Compra <b>${bear}</b> (apuesta a la baja)`);
+  if (bear && !/solo compras/.test(pair)) grp("short", `Compra <b>${bear}</b> (apuesta a la baja)`);
   grp("exit_long", "Cierra la compra");
   grp("exit_short", "Cierra la apuesta a la baja");
   const p = r.protect, prot = [];
@@ -66,8 +81,13 @@ function rulesText(r) {
   if (l.max_trades_day) lim.push(`máximo ${l.max_trades_day} ${l.max_trades_day === 1 ? "operación" : "operaciones"} al día`);
   if (!l.reenter_after_stop) lim.push("no vuelve a entrar el día que salta un stop");
   if (l.cooldown_min) lim.push(`espera ${l.cooldown_min} min tras cerrar`);
-  if (l.size_pct < 1) lim.push(`usa el ${Math.round(l.size_pct * 100)} % del capital`);
+  if (l.size_pct < 1) lim.push(`usa como máximo el ${Math.round(l.size_pct * 100)} % del capital`);
+  if (l.size_mode === "vol") lim.push(`tamaño ajustado a una volatilidad del ${Math.round(l.vol_target * 100)} % (${l.vol_days} días)`);
   if (lim.length) lines.push(`Límites: ${lim.join(", ")}.`);
+  const f = r.filters || {}, skip = [];
+  if (f.skip_fomc) skip.push("los días de reunión de la Fed");
+  if (f.skip_dates && f.skip_dates.length) skip.push(`${f.skip_dates.length} fecha(s) elegidas`);
+  if (skip.length) lines.push(`No abre operaciones ${skip.join(" ni ")}.`);
   return lines.map((x) => `<li>${x}</li>`).join("");
 }
 
@@ -110,12 +130,27 @@ async function renderCrear() {
       <div class="cardhead"><h2>Crear un bot nuevo</h2></div>
       <div class="newrow">
         <label>Nombre <input class="txt" id="cbNewName" maxlength="40" placeholder="Por ejemplo: Mi ruptura"></label>
-        <label>Índice que vigila <select class="sel" id="cbNewUnd">${Object.entries(S.cat.underlyings).map(([k, u]) => `<option value="${k}">${esc(u.label)}</option>`).join("")}</select></label>
+        <label>Mercado que vigila <select class="sel" id="cbNewUnd">${undOptions("QQQ")}</select></label>
       </div>
       <div class="muted small" style="margin:10px 0 6px">Empezar desde:</div>
       <div class="tplgrid">${tpl}</div>
       <div class="cfgfoot"><span class="muted small">Se crea apagado: podrás editarlo y simularlo antes de activarlo.</span><div class="spacer"></div><button class="btn primary" id="cbCreate">Crear y editar</button></div>
+    </section>
+    <section class="card">
+      <div class="cardhead"><h2>Importar un bot</h2><span class="muted small">Desde un archivo <span class="mono">.paperdesk.json</span> exportado con el botón «Exportar» (tuyo o de otra persona).</span></div>
+      <div class="newrow"><input type="file" id="cbImportFile" accept=".json,application/json"><button class="btn" id="cbImport">Importar</button></div>
+      <div class="muted small">Se crea apagado. Revisa sus reglas y simúlalo antes de activarlo.</div>
     </section>`;
+  $("#cbImport").onclick = async () => {
+    const f = $("#cbImportFile").files[0];
+    if (!f) return toast("Elige primero el archivo del bot.");
+    try {
+      const doc = JSON.parse(await f.text());
+      const b = await post("/api/v2/import-bot", { bot: doc });
+      toast(`Importado: ${b.name} (apagado).`);
+      openCb(b);
+    } catch (err) { toast("No se pudo importar: " + err.message); }
+  };
   $("#cbCreate").onclick = async () => {
     const tpl = (document.querySelector("input[name=tpl]:checked") || {}).value || "blank";
     const b = await post("/api/v2/custom", { name: $("#cbNewName").value, template: tpl, und: $("#cbNewUnd").value });
@@ -125,6 +160,7 @@ async function renderCrear() {
 function openCb(b) {
   S.cb = { id: b.id, data: b, draft: { name: b.name, color: b.color, rules: clone(b.rules), capital: b.capital, compound: b.compound } };
   S.cbSim = null;
+  S.cbSens = null;
   history.replaceState(null, "", `#crear/${b.id}`);
   renderCrear();
   window.scrollTo(0, 0);
@@ -134,7 +170,9 @@ function openCb(b) {
 function operandCtl(path, o, leftKind) {
   const opts = OP_GROUPS.map(([g, keys]) => `<optgroup label="${esc(g)}">${keys.map((k) => `<option value="${k}" ${o.kind === k ? "selected" : ""}>${esc(S.cat.operands[k].label)}</option>`).join("")}</optgroup>`).join("");
   const spec = S.cat.operands[o.kind];
-  let params = (spec.params || []).map((p) => `<label class="pm">${esc(p.label)} <input class="num sm" type="number" data-cb-set="${path}.${p.name}" data-num="1" min="${p.min}" max="${p.max}" step="${p.step || 1}" value="${o[p.name]}"></label>`).join("");
+  let params = (spec.params || []).map((p) => p.type === "choice"
+    ? `<label class="pm">${esc(p.label)} <select class="sel sm" data-cb-set="${path}.${p.name}">${p.options.map((x) => `<option ${o[p.name] === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>`
+    : `<label class="pm">${esc(p.label)} <input class="num sm" type="number" data-cb-set="${path}.${p.name}" data-num="1" min="${p.min}" max="${p.max}" step="${p.step || 1}" value="${o[p.name]}"></label>`).join("");
   if (o.kind === "number") {
     if (leftKind === "time") params = `<input class="num" type="time" step="60" min="09:30" max="16:00" data-cb-time="${path}.value" value="${minToHHMM(o.value).padStart(5, "0")}">`;
     else if (leftKind === "weekday") params = `<select class="sel" data-cb-set="${path}.value" data-num="1">${[1, 2, 3, 4, 5].map((d) => `<option value="${d}" ${o.value === d ? "selected" : ""}>${WEEKDAYS[d]}</option>`).join("")}</select>`;
@@ -155,6 +193,10 @@ function condRow(g, i, c, logic) {
 }
 function ruleBlock(g, r, bull, bear) {
   const x = r[g];
+  if (!bear && (g === "short" || g === "exit_short")) {
+    return g === "short" ? `<div class="ruleblock off"><div class="rbhead"><h3>${esc(S.cat.groups[g])}…</h3></div>
+      <div class="muted small">Este mercado no tiene ETF inverso con este apalancamiento: este bot solo puede comprar.</div></div>` : "";
+  }
   return `<div class="ruleblock ${x.enabled ? "" : "off"}">
     <div class="rbhead"><span class="tog ${x.enabled ? "on" : ""}" data-cb-toggle="rules.${g}.enabled"><span class="sw"></span></span>
       <h3>${esc(S.cat.groups[g])}…</h3><div class="spacer"></div>
@@ -173,18 +215,22 @@ function renderCbEditor() {
   const saved = { name: data.name, color: data.color, rules: data.rules, capital: data.capital, compound: data.compound };
   const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
   const pairs = cat.underlyings[r.und].pairs;
-  const pair = (pairs.find((p) => p.value === r.leverage) || pairs[0]).label.replace(/^\dx · /, "").split(" / ");
+  const cur = pairs.find((p) => p.value === r.leverage) || pairs[0];
+  const pair = cur.label.replace(/^\dx · /, "").replace(" (solo compras)", "").split(" / ");
+  if (!cur.short) pair[1] = null;
+  const tf = r.timeframe || 1;
   $("#crEditor").innerHTML = `
     <div class="cardhead"><a href="#crear" class="btn ghost small" data-cb-back>← Tus bots</a><h2 style="color:${draft.color}">${esc(draft.name)}</h2>
       ${data.active ? `<span class="badge live">activo en paper</span>` : `<span class="badge">apagado</span>`}${verdictChip(data)}<div class="spacer"></div>
+      <a class="btn ghost" href="/api/v2/custom/${data.id}/export" title="Descarga el bot (sus reglas) en un archivo para guardarlo o compartirlo">Exportar</a>
       <button class="btn ${data.active ? "" : "primary"}" data-cb-act="${data.id}" data-on="${!data.active}">${data.active ? "Apagar" : "Activar en paper"}</button></div>
 
     <div class="cfgroup"><h3>Datos del bot</h3>
       <div class="cfrow"><div class="cflab"><b>Nombre</b></div><div class="cfctl"><input class="txt" maxlength="40" data-cb-set="name" value="${esc(draft.name)}"></div></div>
       <div class="cfrow"><div class="cflab"><b>Color</b></div><div class="cfctl swatches">${cat.palette.map((c) => `<button class="swatch ${draft.color === c ? "on" : ""}" style="background:${c}" data-cb-val="color" data-v="${c}"></button>`).join("")}</div></div>
-      <div class="cfrow"><div class="cflab"><b>Índice que vigila</b><div class="muted small">Las reglas miran este índice; las compras se hacen con su ETF.</div></div>
-        <div class="cfctl"><select class="sel" data-cb-set="rules.und" ${data.open_position ? "disabled" : ""}>${Object.entries(cat.underlyings).map(([k, u]) => `<option value="${k}" ${r.und === k ? "selected" : ""}>${esc(u.label)}</option>`).join("")}</select></div></div>
-      <div class="cfrow"><div class="cflab"><b>ETF</b><div class="muted small">3x se mueve el triple que el índice: más ganancia y más pérdida.</div></div>
+      <div class="cfrow"><div class="cflab"><b>Mercado que vigila</b><div class="muted small">Las reglas miran este índice, sector o acción; las compras se hacen con su ETF.</div></div>
+        <div class="cfctl"><select class="sel" data-cb-set="rules.und" ${data.open_position ? "disabled" : ""}>${undOptions(r.und)}</select></div></div>
+      <div class="cfrow"><div class="cflab"><b>ETF</b><div class="muted small">3x se mueve el triple que el mercado: más ganancia y más pérdida. «Solo compras» = no hay ETF inverso.</div></div>
         <div class="cfctl"><div class="seg">${pairs.map((p) => `<button class="${r.leverage === p.value ? "on" : ""}" data-cb-val="rules.leverage" data-v="${p.value}" data-num="1">${esc(p.label)}</button>`).join("")}</div></div></div>
       <div class="cfrow"><div class="cflab"><b>Capital inicial</b><div class="muted small">Dinero propio de este bot en la cuenta paper.</div></div>
         <div class="cfctl"><span class="numwrap"><input class="num" type="number" min="10" max="100000" step="10" data-cb-set="capital" data-num="1" value="${draft.capital}"><span class="muted">$</span></span></div></div>
@@ -192,10 +238,12 @@ function renderCbEditor() {
     </div>
 
     <div class="cfgroup"><h3>Cuándo mira el mercado</h3>
-      <div class="cfrow"><div class="cflab"><b>Comprobar las reglas</b><div class="muted small">Con el cierre de cada vela de 1 minuto del índice (hora de Nueva York).</div></div>
+      <div class="cfrow"><div class="cflab"><b>Velas de los indicadores</b><div class="muted small">EMA, SMA, RSI, Bollinger, MACD y ATR se calculan con velas de este tamaño. Con 5 o 15 min decide al cerrar cada vela.</div></div>
+        <div class="cfctl"><div class="seg">${cat.timeframes.map((n) => `<button class="${tf === n ? "on" : ""}" data-cb-val="rules.timeframe" data-v="${n}" data-num="1">${n} min</button>`).join("")}</div></div></div>
+      <div class="cfrow"><div class="cflab"><b>Comprobar las reglas</b><div class="muted small">Con el cierre de cada vela (hora de Nueva York).</div></div>
         <div class="cfctl"><div class="seg">${[["every", "cada X minutos"], ["times", "a horas concretas"]].map(([k, l]) => `<button class="${r.eval.mode === k ? "on" : ""}" data-cb-val="rules.eval.mode" data-v="${k}">${l}</button>`).join("")}</div></div></div>
       ${r.eval.mode === "every"
-        ? `<div class="cfrow"><div class="cflab"><b>Cada</b></div><div class="cfctl"><div class="seg">${cat.every.map((n) => `<button class="${r.eval.every_min === n ? "on" : ""}" data-cb-val="rules.eval.every_min" data-v="${n}" data-num="1">${n} min</button>`).join("")}</div></div></div>`
+        ? `<div class="cfrow"><div class="cflab"><b>Cada</b></div><div class="cfctl"><div class="seg">${cat.every.filter((n) => n % tf === 0).map((n) => `<button class="${r.eval.every_min === n ? "on" : ""}" data-cb-val="rules.eval.every_min" data-v="${n}" data-num="1">${n} min</button>`).join("")}</div></div></div>`
         : `<div class="cfrow"><div class="cflab"><b>Horas</b></div><div class="cfctl"><div class="hours">${cat.check_times.map((t) => `<button class="hchip ${r.eval.times.includes(t) ? "on" : ""}" data-cb-hour="${t}">${t}</button>`).join("")}</div></div></div>`}
       <div class="cfrow"><div class="cflab"><b>Horario para abrir operaciones</b><div class="muted small">Fuera de este horario no abre nada nuevo (cerrar sí puede).</div></div>
         <div class="cfctl"><input class="num" type="time" step="60" min="09:31" max="15:59" data-cb-hhmm="rules.entry_start" value="${r.entry_start}"> a <input class="num" type="time" step="60" min="09:32" max="15:59" data-cb-hhmm="rules.entry_end" value="${r.entry_end}"></div></div>
@@ -217,7 +265,17 @@ function renderCbEditor() {
       ${numRow("Máximo de operaciones al día", "0 = sin límite.", "rules.limits.max_trades_day", r.limits.max_trades_day, "", 0, 20)}
       ${togRow("Volver a entrar el mismo día tras un stop", "Si salta el stop de pérdida, puede abrir otra operación más tarde ese día.", "rules.limits.reenter_after_stop", r.limits.reenter_after_stop)}
       ${numRow("Pausa después de cerrar", "Minutos sin abrir nada tras cerrar una operación. 0 = sin pausa.", "rules.limits.cooldown_min", r.limits.cooldown_min, "min", 0, 390)}
-      ${numRow("Parte del capital en cada operación", "100 % = todo el capital del bot.", "rules.limits.size_pct", r.limits.size_pct, "%", 5, 100, 5, true)}
+      ${numRow("Parte del capital en cada operación", "100 % = todo el capital del bot. Con el ajuste por volatilidad, es el máximo.", "rules.limits.size_pct", r.limits.size_pct, "%", 5, 100, 5, true)}
+      <div class="cfrow"><div class="cflab"><b>Tamaño de la posición</b><div class="muted small">Ajustado a la volatilidad: los días en que el mercado está muy movido usa menos dinero y los tranquilos más, para que el riesgo sea parecido cada día.</div></div>
+        <div class="cfctl"><div class="seg">${[["fixed", "fijo"], ["vol", "según la volatilidad"]].map(([k, l]) => `<button class="${r.limits.size_mode === k ? "on" : ""}" data-cb-val="rules.limits.size_mode" data-v="${k}">${l}</button>`).join("")}</div></div></div>
+      ${r.limits.size_mode === "vol" ? numRow("Volatilidad objetivo (anual)", "Cuánto quieres que se mueva la posición al año. 20–30 % es moderado.", "rules.limits.vol_target", r.limits.vol_target, "%", 2, 100, 1, true)
+        + numRow("Días para medir la volatilidad", "", "rules.limits.vol_days", r.limits.vol_days, "días", 5, 60) : ""}
+    </div>
+
+    <div class="cfgroup"><h3>Días sin operar</h3>
+      ${togRow("No abrir operaciones los días de reunión de la Fed", `Esos días el mercado suele dar bandazos a las 14:00 con el anuncio de tipos. Calendario oficial ${cat.fomc.from.slice(0, 4)}–${cat.fomc.to.slice(0, 4)} (${cat.fomc.n} reuniones).`, "rules.filters.skip_fomc", (r.filters || {}).skip_fomc)}
+      <div class="cfrow"><div class="cflab"><b>Otras fechas</b><div class="muted small">Por ejemplo, días de datos de inflación o de empleo. Una fecha por línea (AAAA-MM-DD).</div></div>
+        <div class="cfctl"><textarea class="txt dates" rows="3" data-cb-dates placeholder="2026-12-10">${esc(((r.filters || {}).skip_dates || []).join("\n"))}</textarea></div></div>
     </div>
 
     <div class="cfgroup"><h3>Resumen de lo que hará</h3><ul class="rulelist">${rulesText(r)}</ul>
@@ -230,10 +288,12 @@ function renderCbEditor() {
     <div class="simbox">
       <div class="cardhead"><h3>Probar en simulación</h3><div class="spacer"></div>
         <div class="seg">${[["3m", "3 meses"], ["6m", "6 meses"], ["1y", "1 año"], ["3y", "3 años"], ["10y", "10 años"]].map(([k, l]) => `<button class="${S.cbPeriod === k ? "on" : ""}" data-cb-period="${k}">${l}</button>`).join("")}</div>
+        ${costsSeg(S.cbCosts, "data-cb-costs")}
         <button class="btn primary" data-cb-sim>Simular</button></div>
-      <div class="muted small">Repite el pasado minuto a minuto con precios reales y exactamente estas reglas (aunque no estén guardadas). Además hace la <b>comprobación</b>: mira si las reglas ganan en los años antiguos y también en los 2 últimos.</div>
+      <div class="muted small">Repite el pasado minuto a minuto con precios reales y exactamente estas reglas (aunque no estén guardadas), la compara con comprar y mantener el mercado y hace la <b>comprobación</b>: si las reglas ganan en los años antiguos y en los 2 últimos, y en cuántos semestres. La primera vez con un mercado nuevo descarga años de datos (puede tardar unos minutos).</div>
       <div id="cbSimOut">${cbSimHtml()}</div>
-    </div>`;
+    </div>
+    <div class="simbox">${sensBoxHtml(S.cbSens, "data-cb-sens")}</div>`;
   if (S.cbSim && S.cbSim.result) drawCbChart();
 }
 function cbSimHtml() {
@@ -243,12 +303,9 @@ function cbSimHtml() {
   if (s.error) return `<div class="neg" style="padding:14px 0">${esc(s.error)}</div>`;
   const a = s.result, v = s.validation;
   const dY = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
-  const vc = v.verdict === "pasa" ? "pos" : v.verdict === "no pasa" ? "neg" : "warnc";
   const reasons = Object.entries(a.reasons || {}).sort((x, y) => y[1].n - x[1].n).map(([k, x]) => `${reasonShort[k] || (k === "Rule exit" ? "Regla de cierre" : k)}: ${x.n} (${money(x.pnl)})`).join(" · ");
-  return `<div class="verdict ${vc}"><b>${v.verdict === "pasa" ? "✓ Pasa la comprobación" : v.verdict === "no pasa" ? "✗ No pasa la comprobación" : "Pocos datos"}</b> · ${esc(v.why)}
-      <table class="tbl"><tr><th>Tramo</th><th class="r">Operaciones</th><th class="r">Resultado ($100 fijos)</th><th class="r">Factor de beneficio</th></tr>
-      <tr><td>Años antiguos (${dY(v.old.from)} → ${dY(v.old.to)})</td><td class="r mono">${v.old.n}</td><td class="r mono ${cls(v.old.pnl)}">${money(v.old.pnl)}</td><td class="r mono">${v.old.pf ?? "—"}</td></tr>
-      <tr><td>2 últimos años (${dY(v.recent.from)} → ${dY(v.recent.to)})</td><td class="r mono">${v.recent.n}</td><td class="r mono ${cls(v.recent.pnl)}">${money(v.recent.pnl)}</td><td class="r mono">${v.recent.pf ?? "—"}</td></tr></table></div>
+  const row = (l, f, _b, tip) => `<tr><td${tip ? ` title="${esc(tip)}"` : ""}>${l}</td><td class="r mono">${f(a)}</td></tr>`;
+  return `${validationHtml(v)}
     <table class="tbl simtbl"><tr><th>${dY(a.from)} → ${dY(a.to)} · ${a.etfs} · capital ${usd(s.capital)} ${s.compound ? "reinvirtiendo" : "fijo"}</th><th class="r"></th></tr>
       <tr><td>Resultado</td><td class="r mono ${cls(a.pnl)}">${money(a.pnl)} (${pct(a.pct)})</td></tr>
       <tr><td>Capital final</td><td class="r mono">${usd(a.final)}</td></tr>
@@ -256,16 +313,20 @@ function cbSimHtml() {
       <tr><td>Ganadoras</td><td class="r mono">${a.win_rate != null ? Math.round(a.win_rate * 100) + " %" : "—"}</td></tr>
       <tr><td>Factor de beneficio</td><td class="r mono">${a.pf != null ? a.pf.toFixed(2) : "—"}</td></tr>
       <tr><td>Peor caída desde un máximo</td><td class="r mono">${pct(a.max_dd_pct)}</td></tr>
-      <tr><td>Meses en positivo</td><td class="r mono">${a.months_pos} de ${a.months}</td></tr></table>
+      <tr><td>Meses en positivo</td><td class="r mono">${a.months_pos} de ${a.months}</td></tr>
+      ${metricRows(row, () => "")}</table>
+    ${benchHtml(a, s.capital)}
     <div id="cbSimChart" class="smallchart"></div>
+    ${a.benchmark ? `<div class="legend small"><span><i style="background:${S.cb.draft.color}"></i>este bot</span><span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span></div>` : ""}
     <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>
-    <div class="muted small simwarn">Que unas reglas hayan ganado en el pasado no garantiza que lo hagan en el futuro. Cuantas más pruebas hagas, más fácil es encontrar unas que solo tuvieron suerte: por eso la comprobación mira por separado los 2 últimos años. Supone 1 centavo de coste en cada compra y venta.</div>`;
+    <div class="muted small simwarn">Que unas reglas hayan ganado en el pasado no garantiza que lo hagan en el futuro. Cuantas más pruebas hagas, más fácil es encontrar unas que solo tuvieron suerte: por eso la comprobación mira por separado los 2 últimos años y cada semestre, y la prueba de sensibilidad retoca los números. ${costsNote(s.costs)}</div>`;
 }
 function drawCbChart() {
   const el = $("#cbSimChart");
   if (!el) return;
   const ch = C.createChart(el, { ...chartOpts(220), timeScale: { borderColor: "#232a3b" }, width: el.clientWidth });
   ch.addLineSeries({ color: S.cb.draft.color, lineWidth: 2 }).setData(S.cbSim.result.equity.map((e) => ({ time: e.day, value: e.capital })));
+  addBenchLine(ch, S.cbSim.result);
   ch.timeScale().fitContent();
 }
 
@@ -297,22 +358,36 @@ $("#crEditor").addEventListener("change", (e) => {
     if (t.dataset.pct) v = Math.round(v * 100) / 10000;
     setAt(d, t.dataset.cbSet, v);
     if (t.dataset.cbSet === "rules.und") d.rules.leverage = S.cat.underlyings[v].pairs[0].value;
+    if (t.dataset.cbSet === "rules.und" && !S.cat.underlyings[v].pairs[0].short) { d.rules.short.enabled = false; d.rules.exit_short.enabled = false; }
     if (/\.left$/.test(t.dataset.cbSet)) fixRight(getAt(d, t.dataset.cbSet.replace(/\.left$/, "")));
   } else if (t.dataset.cbTime) {
     const [h, m] = t.value.split(":").map(Number);
     if (!isNaN(h)) setAt(d, t.dataset.cbTime, h * 60 + m);
   } else if (t.dataset.cbHhmm) {
     if (/^\d\d:\d\d$/.test(t.value)) setAt(d, t.dataset.cbHhmm, t.value);
+  } else if (t.dataset.cbDates !== undefined) {
+    const ok = [], bad = [];
+    for (const x of t.value.split(/[\s,;]+/).filter(Boolean)) (/^\d{4}-\d{2}-\d{2}$/.test(x) && !isNaN(Date.parse(x)) ? ok : bad).push(x);
+    d.rules.filters = d.rules.filters || { skip_fomc: false, skip_dates: [] };
+    d.rules.filters.skip_dates = [...new Set(ok)].sort();
+    if (bad.length) toast(`No entiendo estas fechas (usa AAAA-MM-DD): ${bad.join(", ")}`);
   } else return;
   renderCbEditor();
 });
 $("#crEditor").addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-cb-toggle],[data-cb-val],[data-cb-hour],[data-cb-addcond],[data-cb-delcond],[data-cb-save],[data-cb-discard],[data-cb-period],[data-cb-sim],[data-cb-back]");
+  const el = e.target.closest("[data-cb-toggle],[data-cb-val],[data-cb-hour],[data-cb-addcond],[data-cb-delcond],[data-cb-save],[data-cb-discard],[data-cb-period],[data-cb-sim],[data-cb-back],[data-cb-costs],[data-cb-sens]");
   if (!el || !S.cb) return;
   e.preventDefault();
   const ds = el.dataset, d = S.cb.draft;
   if (ds.cbToggle) setAt(d, ds.cbToggle, !getAt(d, ds.cbToggle));
-  else if (ds.cbVal) setAt(d, ds.cbVal, ds.num ? +ds.v : ds.v);
+  else if (ds.cbVal) {
+    setAt(d, ds.cbVal, ds.num ? +ds.v : ds.v);
+    if (ds.cbVal === "rules.timeframe" && d.rules.eval.every_min % d.rules.timeframe) d.rules.eval.every_min = d.rules.timeframe;
+    if (ds.cbVal === "rules.leverage") {
+      const p = S.cat.underlyings[d.rules.und].pairs.find((x) => x.value === +ds.v);
+      if (p && !p.short) { d.rules.short.enabled = false; d.rules.exit_short.enabled = false; }
+    }
+  }
   else if (ds.cbHour) {
     const set = new Set(d.rules.eval.times);
     set.has(ds.cbHour) ? set.delete(ds.cbHour) : set.add(ds.cbHour);
@@ -337,10 +412,16 @@ $("#crEditor").addEventListener("click", async (e) => {
     } catch (err) { toast("No se pudo guardar: " + err.message); }
     return;
   } else if (ds.cbPeriod) S.cbPeriod = ds.cbPeriod;
-  else if (ds.cbSim !== undefined) {
+  else if (ds.cbCosts) S.cbCosts = ds.cbCosts;
+  else if (ds.cbSens !== undefined) {
+    S.cbSens = { loading: true };
+    renderCbEditor();
+    try { S.cbSens = await post(`/api/v2/custom/${S.cb.id}/sensitivity`, { rules: d.rules, period: "3y", costs: S.cbCosts }); }
+    catch (err) { S.cbSens = { error: "No se pudo probar: " + err.message }; }
+  } else if (ds.cbSim !== undefined) {
     S.cbSim = { loading: true };
     renderCbEditor();
-    try { S.cbSim = await post(`/api/v2/custom/${S.cb.id}/simulate`, { rules: d.rules, period: S.cbPeriod, capital: d.capital, compound: d.compound }); }
+    try { S.cbSim = await post(`/api/v2/custom/${S.cb.id}/simulate`, { rules: d.rules, period: S.cbPeriod, capital: d.capital, compound: d.compound, costs: S.cbCosts }); }
     catch (err) { S.cbSim = { error: "No se pudo simular: " + err.message }; }
     if (S.cbSim.saved_rules) S.cb.data = await api(`/api/v2/custom/${S.cb.id}`);
   } else if (ds.cbBack !== undefined) { S.cb = null; history.replaceState(null, "", "#crear"); return renderCrear(); }

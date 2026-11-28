@@ -144,7 +144,14 @@ class CustomTrader(NoiseTrader):
                 x = last if last is not None else today_bars[0].o
                 c.append(x), h.append(x), l.append(x), v.append(0.0)
         op = today_bars[0].o
-        ctx = CR.DayCtx(now.date(), c, h, l, v, [b.c for b in warm][-400:], op, self.prev_close, self.hist)
+        try:  # días anteriores (velas diarias en caché) si las reglas los usan
+            dd = CR.daily_data(rules) if any(CR.daily_needs(rules)) else None
+        except Exception as e:  # noqa: BLE001
+            log.warning("%s: velas diarias no disponibles (%s)", self.name, e)
+            dd = None
+        dctx = CR.DailyCtx(now.date(), dd.get("und"), self.prev_close, dd.get("mkt")) if dd else None
+        ctx = CR.DayCtx(now.date(), c, h, l, v, [b.c for b in warm][-400:], op, self.prev_close, self.hist,
+                        tf=rules.get("timeframe", 1), dctx=dctx)
         for m in CR.eval_minutes(rules, self.session_min):
             mark_t = datetime.combine(now.date(), time(9, 30), now.tzinfo) + timedelta(minutes=m)
             if m in self.done_marks or now < mark_t or (k_last < m - 1 and now < mark_t + timedelta(seconds=60)):

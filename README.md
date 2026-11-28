@@ -59,8 +59,11 @@ Todo funciona sobre la **cuenta paper de Alpaca**, que es gratuita y usa dinero 
 | | |
 |---|---|
 | 🧱 **Crear bots sin código** | Reglas por bloques del tipo *"SI el precio cruza hacia arriba el VWAP Y son más de las 10:00, ENTONCES compra"*. |
-| 📈 **Simular con datos reales** | Repite el pasado minuto a minuto (desde 2017) con exactamente tus reglas y te dice cuánto habría ganado o perdido. |
-| 🔍 **Comprobar si la estrategia aguanta** | Mide por separado los años antiguos y los 2 últimos años para detectar reglas que solo funcionaron por casualidad. |
+| 🌎 **20 mercados** | Índices (QQQ, SPY, IWM, DIA), sectores (semiconductores, tecnología, financieras, energía, biotecnología, China), oro, bonos y 8 acciones grandes, con sus ETFs 1x, 2x o 3x. |
+| 📈 **Simular con datos reales** | Repite el pasado minuto a minuto (desde 2017) con exactamente tus reglas, con costes simples, realistas o pesimistas. |
+| 📊 **Métricas de verdad** | Ratio de Sharpe y de Sortino, rentabilidad y volatilidad anual, peor caída… y la comparación con **comprar y mantener** el índice. |
+| 🔍 **Comprobar si la estrategia aguanta** | Años antiguos frente a los 2 últimos, resultado de cada semestre y **prueba de sensibilidad** para detectar reglas que solo funcionaron por casualidad. |
+| 🔁 **Compartir bots** | Exporta un bot a un archivo `.paperdesk.json` e impórtalo en otro ordenador. |
 | 🤖 **Operar en vivo (paper)** | Los bots compran y venden solos en tu cuenta paper de Alpaca, con stops vigilados cada ~2 segundos. |
 | 💰 **Capital propio por bot** | Cada bot tiene su dinero (por ejemplo $100) y puede reinvertir lo ganado cada día. |
 | 🖥️ **Panel web en español** | Resumen, detalle de cada bot con gráfico, historial mes a mes, ajustes y conexiones. |
@@ -111,17 +114,30 @@ configura desde el panel: horas de comprobación, días de historia, ancho de la
 
 **Bots creados por ti.** Con el creador de bots eliges:
 
-- **Índice y ETFs**: QQQ, SPY, IWM, DIA o SOXX, con sus ETFs 1x, 2x o 3x cuando existen.
+- **Mercado y ETFs**: índices (QQQ, SPY, IWM, DIA), sectores y países (SOXX, XLK, XLF, XLE, XBI, FXI), oro (GLD),
+  bonos (TLT) y acciones (NVDA, TSLA, AAPL, MSFT, AMZN, META, GOOGL, AMD), con sus ETFs 1x, 2x o 3x cuando existen.
+  Los que no tienen ETF inverso solo pueden comprar.
 - **Cuándo comprar** y **cuándo apostar a la baja**: condiciones del tipo `[indicador] [comparación] [indicador o
-  valor]`, unidas con "Y" o con "O". Indicadores disponibles: precio, apertura, cierre de ayer, máximo y mínimo del
-  día, VWAP, medias EMA y SMA, techo y suelo de la zona de ruido, rango de apertura, RSI, cambio desde la apertura,
-  cambio en los últimos minutos, hueco de apertura, volumen relativo, hora, día de la semana, ganancia y minutos de la
-  operación abierta.
+  valor]`, unidas con "Y" o con "O". Indicadores disponibles:
+  - *Del día*: precio, apertura, cierre de ayer, máximo y mínimo del día, VWAP, rango de apertura, techo y suelo de la
+    zona de ruido, cambio desde la apertura o en los últimos minutos, hueco de apertura, volumen relativo, hora y día.
+  - *Técnicos*: medias EMA y SMA, RSI, bandas de Bollinger, MACD (línea, señal e histograma) y ATR.
+  - *Días anteriores*: máximo y mínimo de ayer, máximo y mínimo de los últimos N días, media de N días, volatilidad
+    y ATR diario.
+  - *Otros mercados*: tendencia (frente a su media de N días) y volatilidad de SPY, QQQ, IWM, DIA, SOXX, TLT o GLD.
+    Por ejemplo, "solo comprar si el S&P 500 está por encima de su media de 50 días" o "no operar si la volatilidad
+    del mercado pasa del 30 %" (un VIX aproximado).
+  - *De la operación abierta*: ganancia y minutos dentro.
+- **Velas de 1, 5 o 15 minutos** para los indicadores técnicos.
 - **Cuándo cerrar** cada operación (con sus propias condiciones).
 - **Cada cuánto decide**: cada N minutos o a horas fijas, y entre qué horas puede abrir operaciones.
 - **Protecciones**: stop de pérdida, objetivo de ganancia, stop que sigue al precio, tiempo máximo en la operación
   y minutos antes del cierre en los que vende siempre.
-- **Límites**: operaciones por día, pausa tras cerrar, volver a entrar o no tras un stop, y qué parte del capital usa.
+- **Límites y tamaño**: operaciones por día, pausa tras cerrar, volver a entrar o no tras un stop, qué parte del
+  capital usa y, si quieres, **tamaño según la volatilidad**: los días muy movidos usa menos dinero y los tranquilos
+  más, para que el riesgo sea parecido cada día (como en el estudio original).
+- **Días sin operar**: los días de reunión de la Fed (calendario oficial 2017–2027 incluido) y las fechas que
+  elijas, por ejemplo días de datos de inflación o de empleo.
 
 Hay plantillas para empezar (zona de ruido, ruptura del rango de apertura, cruce del VWAP, cruce de medias y RSI
 extremo). Todos los indicadores se calculan **solo con datos pasados**, así que la simulación y el bot en vivo
@@ -132,13 +148,26 @@ deciden exactamente igual.
 Antes de activar un bot puedes simularlo en el último mes, 3 meses, 6 meses, 1 año, 3 años o 10 años. La simulación:
 
 - Repite cada día minuto a minuto con las mismas reglas que usará el bot en vivo.
-- Compra y vende con un céntimo de horquilla en contra en cada orden.
+- Calcula los costes con el modelo que elijas:
+  - **Simple**: un céntimo en contra en cada compra y venta, al momento.
+  - **Realista** (por defecto): horquilla según la liquidez del ETF, su precio y la hora (más cara al abrir y al
+    cerrar), y la orden se ejecuta en el minuto siguiente a la decisión, como en vivo.
+  - **Pesimista**: el doble de horquilla y algo de deslizamiento.
 - Puede reinvertir lo ganado cada día o mantener el capital fijo.
-- Te muestra el capital día a día, cada operación, el porcentaje de aciertos y la peor caída.
+- Te muestra el capital día a día, cada operación, el porcentaje de aciertos, la peor caída, el **ratio de Sharpe y de
+  Sortino**, la rentabilidad y la volatilidad anual, los días con operaciones y el mejor y el peor día.
+- Lo compara con **comprar y mantener** el índice en el mismo periodo (también dibujado en el gráfico): si la
+  estrategia gana menos que no hacer nada, te lo dice.
 
-Además hace una **comprobación** que separa los datos en dos tramos: los años antiguos y los 2 últimos años. La
-estrategia **"pasa"** solo si gana en los dos tramos con más ganancias que pérdidas. Si gana en uno y pierde en el
-otro, probablemente fue suerte o dejó de funcionar. Si opera muy poco, el veredicto es "pocos datos".
+Después viene la **comprobación**, con toda la historia disponible y capital fijo:
+
+1. **Años antiguos frente a los 2 últimos.** La estrategia **"pasa"** solo si gana en los dos tramos con más
+   ganancias que pérdidas. Si gana en uno y pierde en el otro, probablemente fue suerte o dejó de funcionar.
+2. **En el tiempo**: el resultado de cada semestre en un gráfico de barras. **"Constante"** si gana en la mayoría de
+   semestres y la ganancia está repartida; **"irregular"** o **"inestable"** si depende de unos pocos.
+3. **Prueba de sensibilidad** (botón aparte): vuelve a simular cambiando cada número importante (días, medias,
+   stops…) un 25 % arriba y abajo. **"Robusta"** si sigue ganando con todos los retoques; **"frágil"** si el resultado
+   se hunde con cambios pequeños, que es la señal típica de una estrategia ajustada a la suerte del pasado.
 
 ### 4. La ejecución en vivo
 
@@ -262,7 +291,11 @@ Arriba a la derecha está **Cerrar todo**, que vende todas las posiciones abiert
 1. Ve a **Crear bots**, ponle un nombre y elige un índice y una plantilla (o "En blanco").
 2. Ajusta las reglas: cuándo comprar, cuándo apostar a la baja, cuándo cerrar y las protecciones.
 3. Pulsa **Simular** y mira el resultado y la **comprobación**.
-4. Si te convence, pulsa **Activar en paper**. El programa lo pone en marcha en menos de un minuto.
+4. Pulsa **Probar** en la prueba de sensibilidad para ver si aguanta retoques.
+5. Si te convence, pulsa **Activar en paper**. El programa lo pone en marcha en menos de un minuto.
+
+Para compartir un bot, pulsa **Exportar** en su editor: se descarga un archivo `.paperdesk.json` con sus reglas
+(nunca con claves ni dinero). En **Crear bots → Importar un bot** se carga ese archivo, y el bot se crea apagado.
 
 ### Telegram
 
@@ -352,7 +385,10 @@ York). Si lo cierras, los bots no operan, y una posición abierta no se venderá
 céntimo de horquilla; en vivo hay retrasos y precios algo distintos. Además, ajustar demasiado las reglas al pasado
 hace que dejen de funcionar en el futuro. Por eso existe la comprobación.
 
-**¿Puedo añadir otro índice?** Sí: está en `UNDERLYINGS` de [`qqqbots/custom_rules.py`](qqqbots/custom_rules.py).
+**¿La primera simulación de un mercado tarda mucho?** Sí: la primera vez descarga varios años de velas de 1 minuto
+del mercado y de sus ETFs (unos minutos). Después quedan en la caché y tarda segundos.
+
+**¿Puedo añadir otro mercado?** Sí: está en `UNDERLYINGS` de [`qqqbots/custom_rules.py`](qqqbots/custom_rules.py).
 ¡Es una buena primera contribución!
 
 ---

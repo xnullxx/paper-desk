@@ -20,12 +20,33 @@ from . import noise_rules as R
 # ============================================================================= índices y ETFs disponibles
 
 UNDERLYINGS = {
-    "QQQ": {"label": "Nasdaq-100 (QQQ)", "pairs": {3: ("TQQQ", "SQQQ"), 2: ("QLD", "QID"), 1: ("QQQ", "PSQ")}},
-    "SPY": {"label": "S&P 500 (SPY)", "pairs": {3: ("SPXL", "SPXS"), 2: ("SSO", "SDS"), 1: ("SPY", "SH")}},
-    "SOXX": {"label": "Semiconductores (SOXX)", "pairs": {3: ("SOXL", "SOXS")}},
-    "IWM": {"label": "Small caps (IWM)", "pairs": {3: ("TNA", "TZA"), 2: ("UWM", "TWM"), 1: ("IWM", "RWM")}},
-    "DIA": {"label": "Dow Jones (DIA)", "pairs": {3: ("UDOW", "SDOW"), 2: ("DDM", "DXD"), 1: ("DIA", "DOG")}},
+    # Índices
+    "QQQ": {"label": "Nasdaq-100 (QQQ)", "group": "Índices", "pairs": {3: ("TQQQ", "SQQQ"), 2: ("QLD", "QID"), 1: ("QQQ", "PSQ")}},
+    "SPY": {"label": "S&P 500 (SPY)", "group": "Índices", "pairs": {3: ("SPXL", "SPXS"), 2: ("SSO", "SDS"), 1: ("SPY", "SH")}},
+    "IWM": {"label": "Small caps (IWM)", "group": "Índices", "pairs": {3: ("TNA", "TZA"), 2: ("UWM", "TWM"), 1: ("IWM", "RWM")}},
+    "DIA": {"label": "Dow Jones (DIA)", "group": "Índices", "pairs": {3: ("UDOW", "SDOW"), 2: ("DDM", "DXD"), 1: ("DIA", "DOG")}},
+    # Sectores y países
+    "SOXX": {"label": "Semiconductores (SOXX)", "group": "Sectores y países", "pairs": {3: ("SOXL", "SOXS")}},
+    "XLK": {"label": "Tecnología (XLK)", "group": "Sectores y países", "pairs": {3: ("TECL", "TECS"), 1: ("XLK", None)}},
+    "XLF": {"label": "Financieras (XLF)", "group": "Sectores y países", "pairs": {3: ("FAS", "FAZ"), 1: ("XLF", None)}},
+    "XLE": {"label": "Energía (XLE)", "group": "Sectores y países", "pairs": {2: ("ERX", "ERY"), 1: ("XLE", None)}},
+    "XBI": {"label": "Biotecnología (XBI)", "group": "Sectores y países", "pairs": {3: ("LABU", "LABD"), 1: ("XBI", None)}},
+    "FXI": {"label": "China (FXI)", "group": "Sectores y países", "pairs": {3: ("YINN", "YANG"), 1: ("FXI", None)}},
+    # Materias primas y bonos
+    "GLD": {"label": "Oro (GLD)", "group": "Oro y bonos", "pairs": {2: ("UGL", "GLL"), 1: ("GLD", None)}},
+    "TLT": {"label": "Bonos a 20 años (TLT)", "group": "Oro y bonos", "pairs": {3: ("TMF", "TMV"), 1: ("TLT", "TBF")}},
+    # Acciones (con sus ETFs apalancados; algunas no tienen ETF inverso: solo compras)
+    "NVDA": {"label": "Nvidia (NVDA)", "group": "Acciones", "pairs": {2: ("NVDL", "NVD"), 1: ("NVDA", "NVDD")}},
+    "TSLA": {"label": "Tesla (TSLA)", "group": "Acciones", "pairs": {2: ("TSLL", "TSLQ"), 1: ("TSLA", "TSLS")}},
+    "AAPL": {"label": "Apple (AAPL)", "group": "Acciones", "pairs": {2: ("AAPU", None), 1: ("AAPL", "AAPD")}},
+    "MSFT": {"label": "Microsoft (MSFT)", "group": "Acciones", "pairs": {2: ("MSFU", None), 1: ("MSFT", "MSFD")}},
+    "AMZN": {"label": "Amazon (AMZN)", "group": "Acciones", "pairs": {2: ("AMZU", None), 1: ("AMZN", None)}},
+    "META": {"label": "Meta (META)", "group": "Acciones", "pairs": {2: ("METU", None), 1: ("META", None)}},
+    "GOOGL": {"label": "Alphabet (GOOGL)", "group": "Acciones", "pairs": {2: ("GGLL", None), 1: ("GOOGL", None)}},
+    "AMD": {"label": "AMD (AMD)", "group": "Acciones", "pairs": {2: ("AMDL", None), 1: ("AMD", None)}},
 }
+MARKET_SYMS = ["SPY", "QQQ", "IWM", "DIA", "SOXX", "TLT", "GLD"]  # referencias para los filtros de mercado
+TIMEFRAMES = (1, 5, 15)
 
 # ============================================================================= catálogo de operandos (panel)
 # unit: "price" = nivel de precio del índice (se puede comparar con el precio y dibujar en el gráfico)
@@ -49,6 +70,44 @@ OPERANDS = {
     "or_low": {"label": "Mínimo de los primeros minutos", "unit": "price", "params": [{"name": "n", "label": "minutos", "default": 15, "min": 1, "max": 120}]},
     "rsi": {"label": "RSI", "unit": "0-100", "help": "Fuerza relativa: más de 70 = muy subido, menos de 30 = muy bajado.",
             "params": [{"name": "n", "label": "velas", "default": 14, "min": 2, "max": 100}]},
+    "bb_upper": {"label": "Banda de Bollinger superior", "unit": "price", "help": "Media de N velas + K desviaciones típicas.",
+                 "params": [{"name": "n", "label": "velas", "default": 20, "min": 2, "max": 200},
+                            {"name": "k", "label": "desv. ×", "default": 2.0, "min": 0.5, "max": 4, "step": 0.1}]},
+    "bb_lower": {"label": "Banda de Bollinger inferior", "unit": "price", "help": "Media de N velas − K desviaciones típicas.",
+                 "params": [{"name": "n", "label": "velas", "default": 20, "min": 2, "max": 200},
+                            {"name": "k", "label": "desv. ×", "default": 2.0, "min": 0.5, "max": 4, "step": 0.1}]},
+    "macd": {"label": "MACD (línea)", "unit": "macd", "help": "EMA rápida − EMA lenta. Compárala con su señal o con 0.",
+             "params": [{"name": "fast", "label": "rápida", "default": 12, "min": 2, "max": 100},
+                        {"name": "slow", "label": "lenta", "default": 26, "min": 3, "max": 200},
+                        {"name": "signal", "label": "señal", "default": 9, "min": 2, "max": 50}]},
+    "macd_signal": {"label": "MACD (señal)", "unit": "macd", "help": "Media de la línea MACD.",
+                    "params": [{"name": "fast", "label": "rápida", "default": 12, "min": 2, "max": 100},
+                               {"name": "slow", "label": "lenta", "default": 26, "min": 3, "max": 200},
+                               {"name": "signal", "label": "señal", "default": 9, "min": 2, "max": 50}]},
+    "macd_hist": {"label": "MACD (histograma)", "unit": "macd", "help": "Línea − señal: positivo = impulso al alza.",
+                  "params": [{"name": "fast", "label": "rápida", "default": 12, "min": 2, "max": 100},
+                             {"name": "slow", "label": "lenta", "default": 26, "min": 3, "max": 200},
+                             {"name": "signal", "label": "señal", "default": 9, "min": 2, "max": 50}]},
+    "atr_pct": {"label": "ATR (tamaño medio de las velas)", "unit": "%", "help": "Rango medio de las últimas N velas, en % del precio.",
+                "params": [{"name": "n", "label": "velas", "default": 14, "min": 2, "max": 100}]},
+    "pd_high": {"label": "Máximo de ayer", "unit": "price"},
+    "pd_low": {"label": "Mínimo de ayer", "unit": "price"},
+    "nd_high": {"label": "Máximo de los últimos días", "unit": "price", "help": "El precio más alto de los N días anteriores.",
+                "params": [{"name": "n", "label": "días", "default": 20, "min": 2, "max": 250}]},
+    "nd_low": {"label": "Mínimo de los últimos días", "unit": "price", "help": "El precio más bajo de los N días anteriores.",
+               "params": [{"name": "n", "label": "días", "default": 20, "min": 2, "max": 250}]},
+    "d_sma": {"label": "Media de los últimos días (cierres)", "unit": "price", "help": "Media de los cierres de los N días anteriores: precio por encima = tendencia al alza.",
+              "params": [{"name": "n", "label": "días", "default": 50, "min": 2, "max": 250}]},
+    "d_vol": {"label": "Volatilidad del índice (anual)", "unit": "%", "help": "Cuánto se ha movido el índice los N días anteriores, en % anual (20 = tranquilo, 40 = muy movido).",
+              "params": [{"name": "n", "label": "días", "default": 20, "min": 5, "max": 120}]},
+    "d_atr": {"label": "ATR diario", "unit": "%", "help": "Rango medio de los N días anteriores, en % del precio.",
+              "params": [{"name": "n", "label": "días", "default": 14, "min": 2, "max": 100}]},
+    "mkt_trend": {"label": "Tendencia del mercado", "unit": "%", "help": "Cuánto está el cierre de ayer de otro mercado por encima (+) o por debajo (−) de su media de N días, en %.",
+                  "params": [{"name": "sym", "label": "de", "type": "choice", "options": MARKET_SYMS, "default": "SPY"},
+                             {"name": "n", "label": "días", "default": 50, "min": 5, "max": 250}]},
+    "mkt_vol": {"label": "Volatilidad del mercado (anual)", "unit": "%", "help": "Volatilidad de otro mercado los N días anteriores, en % anual. Con SPY funciona como un VIX aproximado.",
+                "params": [{"name": "sym", "label": "de", "type": "choice", "options": MARKET_SYMS, "default": "SPY"},
+                           {"name": "n", "label": "días", "default": 20, "min": 5, "max": 120}]},
     "chg_open": {"label": "Cambio desde la apertura", "unit": "%"},
     "chg_n": {"label": "Cambio en los últimos minutos", "unit": "%", "params": [{"name": "n", "label": "minutos", "default": 15, "min": 1, "max": 390}]},
     "gap": {"label": "Hueco de apertura", "unit": "%", "help": "Apertura de hoy frente al cierre de ayer."},
@@ -65,11 +124,14 @@ OPS = {">": "es mayor que", "<": "es menor que", ">=": "es mayor o igual que", "
 GROUPS = {"long": "Comprar (apostar a que sube) cuando", "short": "Apostar a la baja cuando",
           "exit_long": "Cerrar la compra cuando", "exit_short": "Cerrar la apuesta a la baja cuando"}
 POSITION_ONLY = {"pos_gain", "pos_minutes"}
+BAR_KINDS = {"ema", "sma", "rsi", "bb_upper", "bb_lower", "macd", "macd_signal", "macd_hist", "atr_pct"}  # usan las velas del bot (1/5/15 min)
+DAY_KINDS = {"pd_high", "pd_low", "nd_high", "nd_low", "d_sma", "d_vol", "d_atr"}  # días anteriores del propio índice
+MKT_KINDS = {"mkt_trend", "mkt_vol"}  # días anteriores de otro mercado
 
 
 def default_rules() -> dict:
     return {
-        "und": "QQQ", "leverage": 3,
+        "und": "QQQ", "leverage": 3, "timeframe": 1,
         "eval": {"mode": "every", "every_min": 5, "times": ["10:00", "11:00", "12:00", "13:00", "14:00", "15:00"]},
         "entry_start": "09:45", "entry_end": "15:30",
         "long": {"enabled": True, "logic": "all", "conds": []},
@@ -77,7 +139,9 @@ def default_rules() -> dict:
         "exit_long": {"enabled": True, "logic": "any", "conds": []},
         "exit_short": {"enabled": True, "logic": "any", "conds": []},
         "protect": {"stop_loss": 0.05, "take_profit": 0.0, "trailing": 0.0, "max_hold_min": 0, "close_before_min": 5},
-        "limits": {"max_trades_day": 0, "reenter_after_stop": True, "cooldown_min": 0, "size_pct": 1.0},
+        "limits": {"max_trades_day": 0, "reenter_after_stop": True, "cooldown_min": 0, "size_pct": 1.0,
+                   "size_mode": "fixed", "vol_target": 0.25, "vol_days": 20},
+        "filters": {"skip_fomc": False, "skip_dates": []},
     }
 
 
@@ -165,6 +229,9 @@ def _clean_operand(o) -> dict:
     spec = OPERANDS[o["kind"]]
     out = {"kind": o["kind"]}
     for p in spec.get("params", []):
+        if p.get("type") == "choice":
+            out[p["name"]] = o.get(p["name"]) if o.get(p["name"]) in p["options"] else p["default"]
+            continue
         try:
             v = float(o.get(p["name"], p["default"]))
         except (TypeError, ValueError):
@@ -191,6 +258,11 @@ def validate(d: dict) -> dict:
     except (TypeError, ValueError):
         lev = 3
     r["leverage"] = lev if lev in pairs else max(pairs)
+    try:
+        tf = int(d.get("timeframe", 1))
+    except (TypeError, ValueError):
+        tf = 1
+    r["timeframe"] = tf if tf in TIMEFRAMES else 1
     ev = d.get("eval") or {}
     r["eval"]["mode"] = "times" if ev.get("mode") == "times" else "every"
     try:
@@ -199,6 +271,8 @@ def validate(d: dict) -> dict:
         r["eval"]["every_min"] = 5
     if r["eval"]["every_min"] not in (1, 2, 5, 10, 15, 30, 60):
         r["eval"]["every_min"] = 5
+    if r["eval"]["every_min"] % r["timeframe"]:  # con velas de 5/15 min se decide al cerrar cada vela
+        r["eval"]["every_min"] = r["timeframe"]
     times = [t for t in (ev.get("times") or []) if t in R.CHECK_TIMES]
     r["eval"]["times"] = sorted(set(times), key=R.minute_of) or base["eval"]["times"]
     for k in ("entry_start", "entry_end"):
@@ -237,6 +311,26 @@ def validate(d: dict) -> dict:
         v = min(hi, max(lo, v))
         r["limits"][k] = int(round(v)) if isinstance(bl[k], int) else round(v, 4)
     r["limits"]["reenter_after_stop"] = bool(li.get("reenter_after_stop", bl["reenter_after_stop"]))
+    r["limits"]["size_mode"] = "vol" if li.get("size_mode") == "vol" else "fixed"
+    for k, (lo, hi) in {"vol_target": (0.02, 1.0), "vol_days": (5, 60)}.items():
+        try:
+            v = float(li.get(k, bl[k]))
+        except (TypeError, ValueError):
+            v = bl[k]
+        v = min(hi, max(lo, v))
+        r["limits"][k] = int(round(v)) if isinstance(bl[k], int) else round(v, 4)
+    fi = d.get("filters") or {}
+    r["filters"]["skip_fomc"] = bool(fi.get("skip_fomc", False))
+    dates = []
+    for x in (fi.get("skip_dates") or [])[:300]:
+        try:
+            dates.append(date.fromisoformat(str(x).strip()).isoformat())
+        except ValueError:
+            pass
+    r["filters"]["skip_dates"] = sorted(set(dates))
+    if pairs[r["leverage"]][1] is None:  # este mercado no tiene ETF inverso con ese apalancamiento: solo compras
+        r["short"]["enabled"] = False
+        r["exit_short"]["enabled"] = False
     return r
 
 
@@ -250,7 +344,22 @@ def needed_history(rules: dict) -> int:
                     n = max(n, o["days"])
                 if o["kind"] == "relvol":
                     n = max(n, 20)
+    if rules["limits"].get("size_mode") == "vol":
+        n = max(n, rules["limits"]["vol_days"] + 1)
     return n
+
+
+def daily_needs(rules: dict) -> tuple[bool, set]:
+    """¿Usa días anteriores del propio índice? ¿Y de qué otros mercados?"""
+    own, mkt = False, set()
+    for g in GROUPS:
+        for c in rules[g]["conds"]:
+            for o in (c["left"], c["right"]):
+                if o["kind"] in DAY_KINDS:
+                    own = True
+                elif o["kind"] in MKT_KINDS:
+                    mkt.add(o["sym"])
+    return own, mkt
 
 
 def eval_minutes(rules: dict, session_min: int = 390) -> list[int]:
@@ -278,6 +387,16 @@ def operand_text(o: dict) -> str:
         return f"{'máximo' if k == 'or_high' else 'mínimo'} de los primeros {o['n']} min"
     if k in ("chg_n", "relvol"):
         return f"{OPERANDS[k]['label'].lower()} ({o['n']} min)"
+    if k in ("bb_upper", "bb_lower"):
+        return f"Bollinger {'superior' if k == 'bb_upper' else 'inferior'} ({o['n']}, {o['k']:g})"
+    if k in ("macd", "macd_signal", "macd_hist"):
+        return f"{OPERANDS[k]['label']} {o['fast']}/{o['slow']}/{o['signal']}"
+    if k == "atr_pct":
+        return f"ATR {o['n']} velas"
+    if k in ("nd_high", "nd_low", "d_sma", "d_vol", "d_atr"):
+        return f"{OPERANDS[k]['label'].lower()} ({o['n']} días)"
+    if k in MKT_KINDS:
+        return f"{OPERANDS[k]['label'].lower()} {o['sym']} ({o['n']} días)"
     return OPERANDS[k]["label"].lower()
 
 
@@ -286,7 +405,7 @@ def cond_text(c: dict) -> str:
     if c["left"]["kind"] == "time" and right["kind"] == "number":
         v = int(right["value"])
         rt = f"las {v // 60}:{v % 60:02d}"
-    elif c["left"]["kind"] in ("chg_open", "chg_n", "gap", "pos_gain") and right["kind"] == "number":
+    elif OPERANDS[c["left"]["kind"]]["unit"] == "%" and right["kind"] == "number":
         rt = f"{right['value']:g} %"
     else:
         rt = operand_text(right)
@@ -297,9 +416,13 @@ def describe(rules: dict) -> str:
     bull, bear = UNDERLYINGS[rules["und"]]["pairs"][rules["leverage"]]
     ev = rules["eval"]
     when = f"a las {', '.join(ev['times'])}" if ev["mode"] == "times" else f"cada {ev['every_min']} min"
-    parts = [f"Mira {rules['und']} {when} (entradas de {rules['entry_start']} a {rules['entry_end']})."]
+    tf = rules.get("timeframe", 1)
+    parts = [f"Mira {rules['und']} {when}{f' con velas de {tf} min' if tf > 1 else ''} "
+             f"(entradas de {rules['entry_start']} a {rules['entry_end']})."]
     for g, etf in (("long", bull), ("short", bear)):
         grp = rules[g]
+        if etf is None:
+            continue
         if grp["enabled"] and grp["conds"]:
             j = " Y " if grp["logic"] == "all" else " O "
             parts.append(f"{'Compra' if g == 'long' else 'Apuesta a la baja con'} {etf} si {j.join(cond_text(c) for c in grp['conds'])}.")
@@ -312,6 +435,15 @@ def describe(rules: dict) -> str:
     prot = [f"stop −{p['stop_loss'] * 100:g} %" if p["stop_loss"] else "", f"take profit +{p['take_profit'] * 100:g} %" if p["take_profit"] else "",
             f"trailing −{p['trailing'] * 100:g} %" if p["trailing"] else "", f"máx. {p['max_hold_min']} min" if p["max_hold_min"] else ""]
     parts.append("Protección: " + ", ".join(x for x in prot if x) + ("; " if any(prot) else "") + f"vende {p['close_before_min']} min antes del cierre.")
+    li, fi = rules["limits"], rules.get("filters") or {}
+    if li.get("size_mode") == "vol":
+        parts.append(f"Tamaño ajustado a una volatilidad del {li['vol_target'] * 100:g} % ({li['vol_days']} días).")
+    skip = (["los días de reunión de la Fed"] if fi.get("skip_fomc") else []) + (
+        [f"{len(fi['skip_dates'])} fecha(s) elegidas"] if fi.get("skip_dates") else [])
+    if skip:
+        parts.append("No abre operaciones " + " ni ".join(skip) + ".")
+    if bear is None:
+        parts.append("Este mercado no tiene ETF inverso con este apalancamiento: solo compras.")
     return " ".join(parts)
 
 
@@ -338,11 +470,37 @@ class DayCtx:
     """Series minuto a minuto del índice para un día. c/h/l/v: listas por minuto desde las 9:30 (ya rellenadas);
     warm_c: cierres de 1 min anteriores (para medias y RSI); hist: días anteriores (noise.Day) para zona y volumen."""
 
-    def __init__(self, day: date, c, h, l, v, warm_c, op: float, pc: float, hist: list):
+    def __init__(self, day: date, c, h, l, v, warm_c, op: float, pc: float, hist: list, tf: int = 1, dctx=None):
         self.day, self.c, self.h, self.l, self.v = day, c, h, l, v
         self.warm_c, self.op, self.pc, self.hist = warm_c or [], op, pc, hist or []
         self.m = len(c)
+        self.tf = tf if tf in TIMEFRAMES else 1
+        self.dctx = dctx  # DailyCtx: días anteriores del índice y de otros mercados (o None)
         self._cache: dict = {}
+
+    # velas de `tf` minutos: una vela está completa al cerrar su último minuto
+    def _bars(self):
+        if "_bars" not in self._cache:
+            tf, m = self.tf, self.m
+            if tf == 1:
+                self._cache["_bars"] = (list(self.warm_c), list(self.c), list(self.h), list(self.l))
+            else:
+                nb = m // tf
+                bc = [self.c[(j + 1) * tf - 1] for j in range(nb)]
+                bh = [max(self.h[j * tf:(j + 1) * tf]) for j in range(nb)]
+                bl = [min(self.l[j * tf:(j + 1) * tf]) for j in range(nb)]
+                w = self.warm_c[len(self.warm_c) % tf:]
+                wc = w[tf - 1::tf]
+                self._cache["_bars"] = (wc, bc, bh, bl)
+        return self._cache["_bars"]
+
+    def _to_minutes(self, s: list, w: int) -> list:
+        """Serie por vela (con `w` velas de calentamiento delante) -> valor por minuto (el de la última vela cerrada)."""
+        out = []
+        for i in range(self.m):
+            b = (i + 1) // self.tf - 1 + w
+            out.append(s[b] if 0 <= b < len(s) else None)
+        return out
 
     def series(self, o: dict) -> list:
         key = json.dumps(o, sort_keys=True)
@@ -391,22 +549,50 @@ class DayCtx:
                     vv += self.v[i]
                 out.append(pv / vv if vv else self.op)
             return out
-        full = list(self.warm_c) + list(c)
-        w = len(self.warm_c)
+        if k in DAY_KINDS or k in MKT_KINDS:
+            return [self.dctx.value(o) if self.dctx else None] * m
+        wc, bc, bh, bl = self._bars()
+        full = list(wc) + list(bc)
+        w = len(wc)
         if k == "ema":
-            n, a, e, out = o["n"], 2 / (o["n"] + 1), None, []
-            for x in full:
-                e = x if e is None else e + a * (x - e)
-                out.append(e)
-            return out[w:] if len(full) >= n else [None] * m
+            n = o["n"]
+            out = _ema(full, n)
+            return self._to_minutes(out, w) if len(full) >= n else [None] * m
         if k == "sma":
-            n, out, s = o["n"], [], 0.0
-            for i, x in enumerate(full):
-                s += x
-                if i >= n:
-                    s -= full[i - n]
-                out.append(s / n if i >= n - 1 else None)
-            return out[w:]
+            return self._to_minutes(_sma(full, o["n"]), w)
+        if k in ("bb_upper", "bb_lower"):
+            n, kk, out = o["n"], o["k"], []
+            for i in range(len(full)):
+                if i < n - 1:
+                    out.append(None)
+                    continue
+                win = full[i - n + 1: i + 1]
+                mu = sum(win) / n
+                sd = (sum((x - mu) ** 2 for x in win) / n) ** 0.5
+                out.append(mu + kk * sd if k == "bb_upper" else mu - kk * sd)
+            return self._to_minutes(out, w)
+        if k in ("macd", "macd_signal", "macd_hist"):
+            if len(full) < o["slow"]:
+                return [None] * m
+            line = [a - b for a, b in zip(_ema(full, o["fast"]), _ema(full, o["slow"]))]
+            sig = _ema(line, o["signal"])
+            out = line if k == "macd" else sig if k == "macd_signal" else [a - b for a, b in zip(line, sig)]
+            return self._to_minutes(out, w)
+        if k == "atr_pct":
+            n, out, atr, prev = o["n"], [], None, (wc[-1] if wc else None)
+            for j in range(len(bc)):
+                tr = bh[j] - bl[j] if prev is None else max(bh[j] - bl[j], abs(bh[j] - prev), abs(bl[j] - prev))
+                prev = bc[j]
+                if j < n - 1:
+                    atr = (atr or 0.0) + tr / n
+                    out.append(None)
+                elif j == n - 1:
+                    atr = (atr or 0.0) + tr / n
+                    out.append(atr / bc[j] * 100 if bc[j] else None)
+                else:
+                    atr = (atr * (n - 1) + tr) / n
+                    out.append(atr / bc[j] * 100 if bc[j] else None)
+            return self._to_minutes(out, 0)
         if k == "rsi":
             n, out, ag, al = o["n"], [], None, None
             for i in range(len(full)):
@@ -423,7 +609,7 @@ class DayCtx:
                     ag = (ag * (n - 1) + g) / n
                     al = (al * (n - 1) + lo) / n
                     out.append(100.0 if al == 0 else 100 - 100 / (1 + ag / al))
-            return out[w:]
+            return self._to_minutes(out, w)
         if k in ("zone_high", "zone_low"):
             return _LazyZone(self, o)
         if k == "relvol":
@@ -438,6 +624,75 @@ class DayCtx:
                 out.append(cur / avg if avg > 0 else None)
             return out
         return [None] * m
+
+
+def _ema(xs: list, n: int) -> list:
+    a, e, out = 2 / (n + 1), None, []
+    for x in xs:
+        e = x if e is None else e + a * (x - e)
+        out.append(e)
+    return out
+
+
+def _sma(xs: list, n: int) -> list:
+    out, s = [], 0.0
+    for i, x in enumerate(xs):
+        s += x
+        if i >= n:
+            s -= xs[i - n]
+        out.append(s / n if i >= n - 1 else None)
+    return out
+
+
+class DailyCtx:
+    """Valores de días anteriores (fijos durante el día) del propio índice y de otros mercados. Las velas diarias
+    están ajustadas; los niveles de precio se reescalan al precio sin ajustar de ayer (`raw_pc`)."""
+
+    def __init__(self, day: date, und, raw_pc: float | None, mkt: dict | None = None):
+        self.day, self.und, self.raw_pc, self.mkt = day, und, raw_pc, mkt or {}
+
+    def value(self, o: dict):
+        from .market import realized_vol
+        k = o["kind"]
+        if k in MKT_KINDS:
+            s = self.mkt.get(o["sym"])
+            if not s:
+                return None
+            i, n = s.before(self.day), o["n"]
+            if k == "mkt_trend":
+                if i < n:
+                    return None
+                ma = sum(s.c[i - n:i]) / n
+                return (s.c[i - 1] / ma - 1) * 100 if ma else None
+            v = realized_vol(s.c[max(0, i - n - 1):i], n)
+            return v * 100 if v else None
+        s = self.und
+        if not s:
+            return None
+        i = s.before(self.day)
+        if not i:
+            return None
+        scale = self.raw_pc / s.c[i - 1] if self.raw_pc and s.c[i - 1] else 1.0
+        n = o.get("n", 1)
+        if k == "pd_high":
+            return s.h[i - 1] * scale
+        if k == "pd_low":
+            return s.l[i - 1] * scale
+        if i < n:
+            return None
+        if k == "nd_high":
+            return max(s.h[i - n:i]) * scale
+        if k == "nd_low":
+            return min(s.l[i - n:i]) * scale
+        if k == "d_sma":
+            return sum(s.c[i - n:i]) / n * scale
+        if k == "d_vol":
+            v = realized_vol(s.c[max(0, i - n - 1):i], n)
+            return v * 100 if v else None
+        if k == "d_atr":
+            trs = [max(s.h[j] - s.l[j], abs(s.h[j] - s.c[j - 1]), abs(s.l[j] - s.c[j - 1])) for j in range(max(1, i - n), i)]
+            return sum(trs) / len(trs) / s.c[i - 1] * 100 if trs and s.c[i - 1] else None
+        return None
 
 
 class _LazyZone:
@@ -539,6 +794,13 @@ def decide(rules: dict, ctx: DayCtx, i: int, pos: dict | None, state: dict) -> l
     if lg and sh:
         return out + [("skip", "se cumplen a la vez las de comprar y las de apostar a la baja")]
     side = "CALL" if lg else "PUT"
+    fi = rules.get("filters") or {}
+    if fi.get("skip_fomc") or fi.get("skip_dates"):
+        from .market import fomc_days
+        if fi.get("skip_fomc") and ctx.day in fomc_days():
+            return out + [("skip", "hoy hay reunión de la Fed")]
+        if ctx.day.isoformat() in fi.get("skip_dates", []):
+            return out + [("skip", "fecha marcada para no operar")]
     lim = rules["limits"]
     if lim["max_trades_day"] and state["trades"] >= lim["max_trades_day"]:
         return out + [("skip", f"ya hizo {state['trades']} operaciones hoy (máximo {lim['max_trades_day']})")]
@@ -557,6 +819,8 @@ class Protect:
         self.stop_loss, self.take_profit, self.trailing = p["stop_loss"], p["take_profit"], p["trailing"]
         self.max_hold_min, self.close_before_min = p["max_hold_min"], p["close_before_min"]
         self.size_pct, self.leverage = li["size_pct"], rules["leverage"]
+        self.vol_target = li["vol_target"] if li.get("size_mode") == "vol" else 0.0
+        self.vol_days = li.get("vol_days", 20)
         self.lookback, self.trend_ma = needed_history(rules), 0
         ev = rules["eval"]
         self.checks = ev["times"] if ev["mode"] == "times" else []
@@ -581,14 +845,35 @@ def day_arrays(q) -> tuple[list, list, list, list]:
     return c, h, l, v
 
 
+def daily_data(rules: dict, loader=None) -> dict:
+    """Velas diarias que necesitan las reglas: {"und": DailySeries, "mkt": {sym: DailySeries}} (vacío si no hacen falta).
+    `loader(sym)` -> {fecha: (o, h, l, c, v)}; por defecto market.daily (caché en disco)."""
+    from . import market
+    loader = loader or market.daily
+    own, mkt = daily_needs(rules)
+    out = {"und": None, "mkt": {}}
+    if own:
+        out["und"] = market.DailySeries(loader(rules["und"]))
+    for sym in mkt:
+        out["mkt"][sym] = market.DailySeries(loader(sym))
+    return out
+
+
 def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital: float = 100.0,
-             compound: bool = True, half: float = 0.01) -> dict:
-    """Repite días pasados minuto a minuto con estas reglas (como el bot en vivo, con el cierre de cada minuto)."""
+             compound: bool = True, costs=None, daily: dict | None = None) -> dict:
+    """Repite días pasados minuto a minuto con estas reglas (como el bot en vivo, con el cierre de cada minuto).
+    `costs` = costs.Costs (por defecto "simple"); `daily` = daily_data(rules) si las reglas miran días anteriores."""
+    from .costs import Costs
+    from .market import vol_fraction
+
+    costs = costs or Costs("simple")
+    daily = daily or {}
     bull, bear = UNDERLYINGS[rules["und"]]["pairs"][rules["leverage"]]
     prot = Protect(rules)
     nh = needed_history(rules)
+    tf = rules.get("timeframe", 1)
     dates = sorted(und)
-    trades, equity, realized = [], [], 0.0
+    trades, equity, days_out, realized = [], [], [], 0.0
     for idx, d in enumerate(dates):
         if not (start <= d <= end) or idx < nh + 1:
             continue
@@ -597,25 +882,26 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
         if not op or not pc:
             continue
         cap = capital + realized if compound else capital
+        frac = vol_fraction(prot.size_pct, prot.vol_target, prot.leverage,
+                            [und[x].last for x in dates[max(0, idx - prot.vol_days - 1): idx]], prot.vol_days)
         c, h, l, v = day_arrays(q)
         warm = day_arrays(prev)[0][-400:]
-        ctx = DayCtx(d, c, h, l, v, warm, op, pc, [und[x] for x in dates[max(0, idx - 60): idx]])
+        dctx = DailyCtx(d, daily.get("und"), pc, daily.get("mkt")) if daily else None
+        ctx = DayCtx(d, c, h, l, v, warm, op, pc, [und[x] for x in dates[max(0, idx - 60): idx]], tf=tf, dctx=dctx)
         n = q.n
         checks = set(eval_minutes(rules, n))
         pos = None
         state = {"trades": 0, "stopped": False, "last_exit_min": None}
         day_pnl = 0.0
 
-        def px_etf(sym, k):
-            e = etf[sym].get(d)
-            return e.close_at(k) if e else None
+        def eday(sym):
+            return etf[sym].get(d) if sym else None
 
-        def close(k, reason):
+        def close(k, reason, bid=None):
             nonlocal pos, day_pnl
-            px = px_etf(pos["etf"], k)
-            if px is None:
+            sell = round(bid, 2) if bid is not None else costs.sell(pos["etf"], eday(pos["etf"]), k, n)
+            if sell is None:
                 return
-            sell = round(px - half, 2)
             pnl = pos["qty"] * (sell - pos["buy"])
             day_pnl += pnl
             trades.append({**pos, "sell": sell, "exit_k": k, "pnl": pnl, "pct": sell / pos["buy"] - 1, "reason": reason})
@@ -625,54 +911,55 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
 
         for k in range(n):
             if pos:
-                px = px_etf(pos["etf"], k)
+                e = eday(pos["etf"])
+                px = e.close_at(k) if e else None
                 if px:
-                    bid = px - half
+                    bid = costs.bid(pos["etf"], px, k, n)
                     pos["peak"] = max(pos["peak"], bid)
                     r = R.tick_exit(prot, pos["buy"], bid, pos["peak"], k - pos["k"], n - (k + 1))
                     if r:
-                        close(k, r)
+                        close(k, r, bid)
             if (k + 1) not in checks or n - (k + 1) <= prot.close_before_min:
                 continue
             pinfo = None
             if pos:
-                e = px_etf(pos["etf"], k)
-                pinfo = {"side": pos["side"], "gain_pct": ((e - half) / pos["buy"] - 1) if e else 0.0, "minutes": k - pos["k"]}
+                e = eday(pos["etf"])
+                px = e.close_at(k) if e else None
+                pinfo = {"side": pos["side"], "gain_pct": (costs.bid(pos["etf"], px, k, n) / pos["buy"] - 1) if px else 0.0,
+                         "minutes": k - pos["k"]}
             for act, arg in decide(rules, ctx, k, pinfo, state):
                 if act == "close" and pos:
                     close(k, arg)
                 elif act == "open":
                     sym = bull if arg == "CALL" else bear
-                    e = px_etf(sym, k)
-                    if not e:
+                    e = eday(sym)
+                    buy = costs.buy(sym, e, k, n) if e else None
+                    if not buy:
                         continue
-                    buy = round(e + half, 2)
-                    qty = R.qty_for(cap, prot, buy)
+                    qty = R.qty_for(cap, prot, buy, frac)
                     if qty:
                         pos = {"day": d.isoformat(), "side": arg, "etf": sym, "k": k, "buy": buy, "qty": qty,
-                               "peak": buy - 2 * half, "und": c[k]}
+                               "peak": buy - 2 * costs.half(sym, buy, k, n), "und": c[k]}
                         state["trades"] += 1
         if pos:
             close(n - 1, "End of day")
+        days_out.append({"day": d.isoformat(), "pnl": day_pnl})
         if day_pnl:
             realized += day_pnl
             equity.append({"day": d.isoformat(), "capital": round(capital + realized, 2), "pnl": round(day_pnl, 2)})
-    return {"trades": trades, "equity": equity, "realized": realized}
+    return {"trades": trades, "equity": equity, "daily": days_out, "realized": realized}
 
 
-def validation(und: dict, etf: dict, rules: dict, capital: float = 100.0) -> dict:
-    """¿Las reglas aguantan fuera del periodo en el que se diseñaron? Se miden por separado los años antiguos y los
-    2 últimos años (capital fijo para comparar). Pasa si ganan en los dos tramos con factor de beneficio > 1."""
-    dates = sorted(und)
-    end = dates[-1]
-    split = date(end.year - 2, end.month, min(end.day, 28))
+def split_check(trades: list, daily: list, end: date) -> dict:
+    """Años antiguos frente a los 2 últimos (capital fijo). Pasa si gana en los dos con factor de beneficio > 1."""
+    split = date(end.year - 2, end.month, min(end.day, 28)).isoformat()
     out = {}
-    for name, (a, b) in (("old", (dates[0], split)), ("recent", (split, end))):
-        res = simulate(und, etf, rules, a, b, capital=capital, compound=False)
-        pnls = [t["pnl"] for t in res["trades"]]
+    for name, sel in (("old", lambda x: x < split), ("recent", lambda x: x >= split)):
+        dd = [x["day"] for x in daily if sel(x["day"])]
+        pnls = [t["pnl"] for t in trades if sel(t["day"])]
         gp, gl = sum(p for p in pnls if p > 0), -sum(p for p in pnls if p < 0)
-        out[name] = {"from": a.isoformat(), "to": b.isoformat(), "n": len(pnls), "pnl": round(res["realized"], 2),
-                     "pf": round(gp / gl, 2) if gl else (99.0 if gp else None)}
+        out[name] = {"from": dd[0] if dd else split, "to": dd[-1] if dd else split, "n": len(pnls),
+                     "pnl": round(sum(pnls), 2), "pf": round(gp / gl, 2) if gl else (99.0 if gp else None)}
     o, r = out["old"], out["recent"]
     if o["n"] < 20 or r["n"] < 10:
         verdict, why = "pocos datos", "Hace muy pocas operaciones para juzgarla (menos de 20 en los años antiguos o de 10 en los 2 últimos)."
@@ -686,3 +973,60 @@ def validation(und: dict, etf: dict, rules: dict, capital: float = 100.0) -> dic
         verdict, why = "no pasa", "Pierde en los dos tramos."
     return {**out, "verdict": verdict, "why": why}
 
+
+def validation(und: dict, etf: dict, rules: dict, capital: float = 100.0, costs=None, daily: dict | None = None) -> dict:
+    """¿Las reglas aguantan fuera del periodo en el que se diseñaron? Una simulación de toda la historia con capital
+    fijo, medida por separado en los años antiguos y los 2 últimos, y en tramos de 6 meses."""
+    from .metrics import window_verdict, windows
+    dates = sorted(und)
+    res = simulate(und, etf, rules, dates[0], dates[-1], capital=capital, compound=False, costs=costs, daily=daily)
+    out = split_check(res["trades"], res["daily"], dates[-1])
+    w = windows(res["daily"], res["trades"])
+    wv, wwhy = window_verdict(w)
+    return {**out, "windows": {**w, "verdict": wv, "why": wwhy}}
+
+
+# ============================================================================= sensibilidad
+
+def variants(rules: dict, max_params: int = 6) -> list[tuple[str, str, dict]]:
+    """Versiones de las reglas con cada número importante un 25 % más bajo y más alto: (parámetro, cambio, reglas).
+    Si el resultado cambia mucho con estos retoques, la estrategia es frágil (ajustada a la suerte del pasado)."""
+    out, seen = [], 0
+
+    def add(label, path_get, path_set, is_int, lo, hi):
+        nonlocal seen
+        base = path_get()
+        if not base or seen >= max_params:
+            return
+        seen += 1
+        for f, tag in ((0.75, "−25 %"), (1.25, "+25 %")):
+            v = base * f
+            v = int(round(v)) if is_int else round(v, 4)
+            if is_int and v == base:
+                v = base - 1 if f < 1 else base + 1
+            v = min(hi, max(lo, v))
+            if v == base:
+                continue
+            r = copy.deepcopy(rules)
+            path_set(r, v)
+            out.append((label, tag, validate(r)))
+
+    for g in ("long", "short", "exit_long", "exit_short"):
+        for ci, c in enumerate(rules[g]["conds"]):
+            for side in ("left", "right"):
+                o = c[side]
+                spec = OPERANDS[o["kind"]]
+                for p in spec.get("params", []):
+                    if p.get("type") == "choice":
+                        continue
+                    add(f"{operand_text(o)} · {p['label']}",
+                        lambda o=o, p=p: o[p["name"]],
+                        lambda r, v, g=g, ci=ci, side=side, p=p: r[g]["conds"][ci][side].__setitem__(p["name"], v),
+                        isinstance(p["default"], int), p["min"], p["max"])
+                if o["kind"] == "number" and c["left"]["kind"] not in ("time", "weekday") and side == "right" and o["value"]:
+                    add(f"valor de «{cond_text(c)}»", lambda o=o: o["value"],
+                        lambda r, v, g=g, ci=ci: r[g]["conds"][ci]["right"].__setitem__("value", v), False, -1e9, 1e9)
+    for key, label in (("stop_loss", "stop de pérdida"), ("take_profit", "take profit"), ("trailing", "trailing")):
+        add(label, lambda key=key: rules["protect"][key],
+            lambda r, v, key=key: r["protect"].__setitem__(key, v), False, 0, 2.0)
+    return out

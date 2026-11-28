@@ -94,6 +94,10 @@ chat de `TELEGRAM_CHAT_ID`):
 | `noise_rules.py` | Configuración y reglas de zona de ruido; las mismas para el bot en vivo y la simulación |
 | `custom_rules.py` / `custom_bots.py` | Reglas, simulación y comprobación de los bots creados; su registro y bot en vivo |
 | `noise.py` | Velas de 1 min con caché en disco, calendario del mercado, historia reciente |
+| `market.py` | Velas diarias ajustadas (caché), volatilidad, tamaño por volatilidad, días de la Fed, comprar y mantener |
+| `costs.py` | Modelos de costes de la simulación (simple, realista, pesimista) |
+| `metrics.py`, `lab.py` | Sharpe, Sortino, tramos de 6 meses, informe de la simulación y prueba de sensibilidad |
+| `data/fomc.json` | Fechas de decisión de la Fed 2017–2027 (federalreserve.gov) |
 | `broker_alpaca.py` | Órdenes de fracciones (límite paciente, venta urgente) y precios en Alpaca |
 | `store.py` | Una base SQLite por bot: capital, operaciones, velas, decisiones, estado, avisos |
 | `telegram.py` | Avisos y comandos |

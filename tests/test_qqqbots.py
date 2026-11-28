@@ -691,5 +691,159 @@ class TestStrategies(unittest.TestCase):
         self.assertEqual(R.load(s, {"lookback": 33}).lookback, 21)                   # lo guardado manda
 
 
+class TestLab(unittest.TestCase):
+    """Simulación más exigente (costes, métricas, tramos, sensibilidad) y creador de bots ampliado."""
+
+    def day(self, prices, d=None):
+        from datetime import date as _d
+
+        from qqqbots.noise import Day
+        x = Day(d or _d(2026, 3, 2), len(prices))
+        for k, px in enumerate(prices):
+            x.o[k] = px - 0.01
+            x.h[k], x.l[k], x.c[k], x.v[k] = px + 0.02, px - 0.02, px, 1000
+        return x
+
+    def test_costs_models(self):
+        from qqqbots.costs import Costs
+
+        d = self.day([50.0 + 0.1 * k for k in range(390)])
+        simple, real, pes = Costs("simple"), Costs("realista"), Costs("pesimista")
+        self.assertEqual(simple.buy("TQQQ", d, 100, 390), 60.01)                  # cierre del minuto + 1 céntimo
+        self.assertEqual(real.fill(d, 100, 390), (60.09, 101))                     # apertura del minuto siguiente
+        self.assertLess(real.half("TQQQ", 60, 200, 390), real.half("TQQQ", 60, 2, 390))     # más cara al abrir
+        self.assertLess(real.half("TQQQ", 60, 200, 390), real.half("LABU", 60, 200, 390))   # menos líquido = más caro
+        self.assertGreater(pes.half("TQQQ", 60, 200, 390), real.half("TQQQ", 60, 200, 390))
+        self.assertEqual(real.fill(d, 389, 390), (d.c[389], 389))                  # al cierre no hay minuto siguiente
+
+    def test_noise_sim_daily_and_costs(self):
+        from qqqbots import noise_rules as R
+        from qqqbots.costs import Costs
+
+        qqq, etf, d = TestNoise()._days(lambda k: 100 + 0.01 * k)
+        a = R.simulate(qqq, etf, "TQQQ", "SQQQ", d, d, test_cfg(lookback=14, stop_loss=0), compound=False)
+        b = R.simulate(qqq, etf, "TQQQ", "SQQQ", d, d, test_cfg(lookback=14, stop_loss=0), compound=False,
+                       costs=Costs("pesimista"))
+        self.assertEqual([x["day"] for x in a["daily"]], [d.isoformat()])
+        self.assertLess(b["realized"], a["realized"])                              # costes mayores, menos ganancia
+        nob = R.simulate(qqq, etf, "TQQQ", None, d, d, test_cfg(lookback=14, stop_loss=0), compound=False)
+        self.assertEqual(len(nob["trades"]), 1)                                    # sin ETF inverso no falla
+
+    def test_metrics_and_windows(self):
+        from qqqbots.metrics import performance, window_verdict, windows
+
+        daily = [{"day": f"2024-{m:02d}-{dd:02d}", "pnl": (1.0 if dd % 2 else -0.5)} for m in range(1, 13) for dd in range(1, 22)]
+        trades = [{"day": x["day"], "pnl": x["pnl"]} for x in daily]
+        m = performance(daily, trades, 100, False)
+        self.assertGreater(m["sharpe"], 0)
+        self.assertEqual(m["exposure"], 1.0)
+        w = windows(daily, trades)
+        self.assertEqual((w["total"], w["pos"]), (2, 2))
+        self.assertEqual(window_verdict(w)[0], "constante")
+
+    def test_new_indicators_timeframe_and_daily(self):
+        from datetime import date as _d
+
+        from qqqbots import custom_rules as CR
+        from qqqbots.market import DailySeries
+
+        c = [100 + 0.05 * i + (0.3 if i % 7 == 0 else 0) for i in range(60)]
+        ctx = CR.DayCtx(_d(2026, 3, 10), c, [x + 0.1 for x in c], [x - 0.1 for x in c], [10] * 60, [100] * 200, 100, 99,
+                        [], tf=5)
+        ema = ctx.series({"kind": "ema", "n": 3})
+        self.assertEqual(ema[3], 100.0)                                             # antes de la 1ª vela: la de ayer
+        cold = CR.DayCtx(_d(2026, 3, 10), c, c, c, [10] * 60, [], 100, 99, [], tf=5)
+        self.assertIsNone(cold.series({"kind": "sma", "n": 2})[8])                  # sin ayer: 2 velas al min 9
+        self.assertIsNotNone(cold.series({"kind": "sma", "n": 2})[9])
+        self.assertEqual(ema[5], ema[8])                                            # constante dentro de cada vela
+        self.assertNotEqual(ema[8], ema[9])
+        for o in ({"kind": "bb_upper", "n": 5, "k": 2.0}, {"kind": "macd_hist", "fast": 3, "slow": 6, "signal": 3},
+                  {"kind": "atr_pct", "n": 3}):
+            self.assertIsNotNone(ctx.series(o)[-1], o)
+        bars = {_d(2026, 3, 2) + timedelta(days=i): (50 + i, 51 + i, 49 + i, 50.5 + i, 1e6) for i in range(8)}
+        und = DailySeries(bars)
+        dctx = CR.DailyCtx(_d(2026, 3, 10), und, 2 * 57.5, {"SPY": und})                # precio sin ajustar = el doble
+        self.assertAlmostEqual(dctx.value({"kind": "pd_high"}), 58 * 2)
+        self.assertAlmostEqual(dctx.value({"kind": "nd_low", "n": 3}), 54 * 2)
+        self.assertGreater(dctx.value({"kind": "mkt_trend", "sym": "SPY", "n": 5}), 0)   # sube: por encima de su media
+        self.assertIsNone(dctx.value({"kind": "d_sma", "n": 50}))                        # sin días suficientes
+
+    def test_validate_new_fields_and_markets(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots import noise_rules as R
+
+        r = CR.validate({"und": "AAPL", "leverage": 2, "timeframe": 15, "eval": {"mode": "every", "every_min": 5},
+                         "short": {"enabled": True, "conds": [{"left": {"kind": "price"}, "op": "<", "right": {"kind": "vwap"}}]},
+                         "filters": {"skip_fomc": 1, "skip_dates": ["2026-12-10", "mañana", "2026-12-10"]},
+                         "limits": {"size_mode": "vol", "vol_target": 5, "vol_days": 1}})
+        self.assertFalse(r["short"]["enabled"])                                     # AAPU no tiene inverso 2x
+        self.assertEqual((r["timeframe"], r["eval"]["every_min"]), (15, 15))
+        self.assertEqual(r["filters"], {"skip_fomc": True, "skip_dates": ["2026-12-10"]})
+        self.assertEqual((r["limits"]["vol_target"], r["limits"]["vol_days"]), (1.0, 5))
+        self.assertIn("solo compras", CR.describe(r))
+        self.assertEqual(CR.validate({"left": 1, "long": {"conds": [{"left": {"kind": "mkt_vol", "sym": "XXX"}}]}})
+                         ["long"]["conds"][0]["left"]["sym"], "SPY")
+        cfg = R.validate({"allow_short": True, "leverage": 1}, CR.UNDERLYINGS["GLD"]["pairs"])
+        self.assertFalse(cfg.allow_short)
+
+    def test_fomc_filter_and_vol_sizing(self):
+        from datetime import date as _d
+
+        from qqqbots import custom_rules as CR
+        from qqqbots.market import fomc_days, realized_vol, vol_fraction
+
+        self.assertIn(_d(2026, 12, 9), fomc_days())
+        r = CR.validate({"eval": {"mode": "every", "every_min": 1}, "entry_start": "09:31",
+                         "long": {"enabled": True, "conds": [{"left": {"kind": "price"}, "op": ">", "right": {"kind": "number", "value": 1}}]},
+                         "filters": {"skip_fomc": True}})
+        ctx = CR.DayCtx(_d(2026, 12, 9), [100.0] * 30, [100.0] * 30, [100.0] * 30, [1] * 30, [], 100, 100, [])
+        self.assertEqual(CR.decide(r, ctx, 5, None, {"trades": 0, "stopped": False})[-1][0], "skip")
+        ctx2 = CR.DayCtx(_d(2026, 12, 8), [100.0] * 30, [100.0] * 30, [100.0] * 30, [1] * 30, [], 100, 100, [])
+        self.assertEqual(CR.decide(r, ctx2, 5, None, {"trades": 0, "stopped": False})[-1], ("open", "CALL"))
+        calm = [100 * (1.002 if i % 2 else 0.998) for i in range(30)]
+        wild = [100 * (1.03 if i % 2 else 0.97) for i in range(30)]
+        self.assertGreater(realized_vol(wild, 20), realized_vol(calm, 20))
+        self.assertEqual(vol_fraction(1.0, 0.25, 3, calm, 20), 1.0)                 # tranquilo: tope del 100 %
+        self.assertLess(vol_fraction(1.0, 0.25, 3, wild, 20), 0.2)                  # muy movido: mucho menos
+
+    def test_sensitivity(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots import lab
+        from qqqbots import noise_rules as R
+
+        r = CR.from_template("orb")
+        var = CR.variants(r)
+        self.assertTrue(var and all(isinstance(v[2], dict) for v in var))
+        self.assertTrue(any("stop" in v[0] for v in var))
+        self.assertEqual({v[1] for v in R.variants(test_cfg())}, {"−25 %", "+25 %"})
+        fake = {None: 10.0}
+        run = lambda v: {"realized": fake.get(None if v is None else 1, 8.0), "trades": [{"pnl": 1.0}]}  # noqa: E731
+        self.assertEqual(lab.sensitivity(run, var, 100)["verdict"], "robusta")
+        run2 = lambda v: {"realized": 10.0 if v is None else -3.0, "trades": [{"pnl": 1.0}]}  # noqa: E731
+        self.assertEqual(lab.sensitivity(run2, var, 100)["verdict"], "frágil")
+
+    def test_export_import(self):
+        import json as _json
+
+        from fastapi import HTTPException
+
+        from qqqbots.web import create_app
+
+        app = create_app()
+        post = {r.path: r.endpoint for r in app.routes if "POST" in (getattr(r, "methods", None) or ())}
+        get = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+        b = post["/api/v2/custom"](body={"name": "Para compartir", "template": "vwap", "und": "XLK"})
+        doc = _json.loads(get["/api/v2/custom/{bot_id}/export"](bot_id=b["id"]).body)
+        self.assertEqual((doc["format"], doc["rules"]["und"]), ("paper-desk-bot", "XLK"))
+        n = post["/api/v2/import-bot"](body={"bot": doc})
+        self.assertNotEqual(n["id"], b["id"])
+        self.assertEqual((n["name"], n["active"], n["rules"]), ("Para compartir", False, doc["rules"]))
+        with self.assertRaises(HTTPException):
+            post["/api/v2/import-bot"](body={"bot": {"rules": {}}})
+        cat = get["/api/v2/builder/catalog"]()
+        self.assertIn("(solo compras)", next(p["label"] for p in cat["underlyings"]["AMZN"]["pairs"]))
+        self.assertEqual(cat["timeframes"], [1, 5, 15])
+
+
 if __name__ == "__main__":
     unittest.main()

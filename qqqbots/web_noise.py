@@ -19,8 +19,12 @@ from .noise_live import SPECS, default_cfg, describe
 NOISE_MODES = tuple(SPECS)
 
 
+def pair_label(lev: int, b: str, s: str | None) -> str:
+    return f"{lev}x · {b} / {s}" if s else f"{lev}x · {b} (solo compras)"
+
+
 def pair_options(spec: dict) -> list[dict]:
-    return [{"value": lev, "label": f"{lev}x · {b} / {s}"} for lev, (b, s) in sorted(spec["pairs"].items(), reverse=True)]
+    return [{"value": lev, "label": pair_label(lev, b, s)} for lev, (b, s) in sorted(spec["pairs"].items(), reverse=True)]
 
 
 def config_payload(s, mode: str) -> dict:
@@ -53,7 +57,7 @@ def _sim_data(spec: dict, lev: int):
     end = datetime.now(config.ET).date()
     q = noise.load(spec["und"], date(2016, 9, 1), end)
     noise.session_lengths(q)
-    etf = {x: noise.load(x, date(2017, 1, 1), end) for x in (bull, bear)}
+    etf = {x: noise.load(x, date(2017, 1, 1), end) for x in (bull, bear) if x}
     _DATA[key] = (_t.time(), (q, etf, bull, bear))
     return _DATA[key][1]
 
@@ -317,22 +321,51 @@ def register(app: FastAPI, st) -> None:
 
     @app.post("/api/v2/simulate/{mode}")
     def simulate(mode: str, body: dict = Body(...)):
-        """Simula la configuración recibida (sin guardarla) y la de por defecto en el mismo periodo."""
+        """Simula la configuración recibida (sin guardarla) y la de por defecto en el mismo periodo, con métricas,
+        comparación con comprar y mantener el índice y la comprobación en el tiempo (toda la historia, capital fijo)."""
+        from . import lab
+        from .costs import Costs
+        from .custom_rules import split_check
+        from .metrics import window_verdict, windows
         s = _mode(mode)
         spec = SPECS[mode]
         cfg = R.validate(body.get("config") or R.load(s, spec["config"]).to_dict(), spec["pairs"])
-        months = {"1m": 1, "3m": 3, "6m": 6, "1y": 12, "3y": 36, "10y": 120}.get(body.get("period", "6m"), 6)
+        model = lab.costs_model(body)
+        costs = Costs(model)
         ds = s.get_desk()
         capital = float(body.get("capital") or ds.capital)
         compound = bool(body.get("compound", ds.compound))
-        out = {"period": body.get("period", "6m"), "capital": capital, "compound": compound}
+        out = {"period": body.get("period", "6m"), "capital": capital, "compound": compound, "costs": model}
         for label, c in (("config", cfg), ("default", default_cfg(spec))):
             q, etf, bull, bear = _sim_data(spec, c.leverage)
-            days = sorted(q)
-            end = days[-1]
-            start = max(days[0], end - timedelta(days=round(months * 30.44)))
-            res = R.simulate(q, etf, bull, bear, start, end, c, capital=capital, compound=compound)
-            out[label] = {**_sim_summary(res, capital, compound), "from": start.isoformat(), "to": end.isoformat(),
-                          "etfs": f"{bull} / {bear}"}
+            start, end = lab.period_dates(sorted(q), body.get("period"), "6m")
+            res = R.simulate(q, etf, bull, bear, start, end, c, capital=capital, compound=compound, costs=costs)
+            out[label] = lab.report(res, capital, compound, start, end, spec["und"], f"{bull} / {bear or '—'}")
+        q, etf, bull, bear = _sim_data(spec, cfg.leverage)
+        days = sorted(q)
+        full = R.simulate(q, etf, bull, bear, days[0], days[-1], cfg, capital=100.0, compound=False, costs=costs)
+        val = split_check(full["trades"], full["daily"], days[-1])
+        w = windows(full["daily"], full["trades"])
+        wv, wwhy = window_verdict(w)
+        out["validation"] = {**val, "windows": {**w, "verdict": wv, "why": wwhy}}
         out["same"] = cfg.to_dict() == default_cfg(spec).to_dict()
         return out
+
+    @app.post("/api/v2/simulate/{mode}/sensitivity")
+    def sensitivity(mode: str, body: dict = Body(...)):
+        """¿Aguanta la configuración si se retocan un poco sus números? (capital fijo, periodo elegido)."""
+        from . import lab
+        from .costs import Costs
+        s = _mode(mode)
+        spec = SPECS[mode]
+        cfg = R.validate(body.get("config") or R.load(s, spec["config"]).to_dict(), spec["pairs"])
+        costs = Costs(lab.costs_model(body))
+        q, etf, bull, bear = _sim_data(spec, cfg.leverage)
+        start, end = lab.period_dates(sorted(q), body.get("period"), "3y")
+        capital = float(s.get_desk().capital)
+
+        def run(v):
+            return R.simulate(q, etf, bull, bear, start, end, v or cfg, capital=capital, compound=False, costs=costs)
+
+        out = lab.sensitivity(run, R.variants(cfg), capital)
+        return {**out, "from": start.isoformat(), "to": end.isoformat(), "period": body.get("period", "3y")}
