@@ -1,4 +1,4 @@
-// Mis bots — panel: bots fijos (strategies.py) y bots creados en el panel
+// Paper Desk — panel: bots fijos (strategies.py) y bots creados en el panel
 const $ = (s) => document.querySelector(s);
 const S = {
   view: "resumen", mode: null, ov: null, det: null, day: null, hist: null,

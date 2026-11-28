@@ -234,7 +234,7 @@ def run_live(with_web: bool = True) -> None:
     except Exception as e:  # noqa: BLE001
         log.warning("No pude cancelar órdenes pendientes: %s", e)
     CommandListener(tg, lambda: [(t.name, t.store) for t in bots.traders()]).start()  # espera si Telegram no está
-    tg.send("🤖 <b>Mis bots</b> en marcha (cuenta paper). Escribe /ayuda para ver los comandos.")
+    tg.send("🤖 <b>Paper Desk</b> en marcha (cuenta paper). Escribe /ayuda para ver los comandos.")
 
     current_day: date | None = None
     last_bar_t: datetime | None = None

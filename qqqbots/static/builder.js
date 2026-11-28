@@ -1,4 +1,4 @@
-// Mis bots — constructor de bots con reglas propias (usa las utilidades de app.js: $, S, esc, api, post, usd, money, pct…)
+// Paper Desk — constructor de bots con reglas propias (usa las utilidades de app.js: $, S, esc, api, post, usd, money, pct…)
 const OP_GROUPS = [
   ["Precio", ["price", "open", "prev_close", "day_high", "day_low"]],
   ["Medias e indicadores", ["vwap", "ema", "sma", "rsi"]],

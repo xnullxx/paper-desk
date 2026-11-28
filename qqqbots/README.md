@@ -1,4 +1,4 @@
-# Mis bots (qqqbots)
+# Paper Desk · el código (qqqbots)
 
 Bots intradía que operan fracciones de ETFs apalancados en la **cuenta paper de Alpaca** (dinero simulado), con
 un panel web en `http://127.0.0.1:8050` y avisos y comandos por Telegram. Todas las posiciones se cierran el

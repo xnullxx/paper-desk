@@ -196,7 +196,7 @@ def register(app: FastAPI, st) -> None:
         try:
             chat_id, name = find_chat(token)
             tg_call("sendMessage", token, chat_id=chat_id, parse_mode="HTML",
-                    text="✅ <b>Mis bots</b> conectado. Aquí llegarán las operaciones, los avisos y el resumen del día. "
+                    text="✅ <b>Paper Desk</b> conectado. Aquí llegarán las operaciones, los avisos y el resumen del día. "
                          "Escribe /ayuda para ver los comandos.")
         except SetupError as e:
             fail(e)

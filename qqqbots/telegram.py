@@ -273,5 +273,5 @@ def setup_chat(write_env: bool = True) -> str | None:
         config.save_env({"TELEGRAM_CHAT_ID": chat_id})
         print("Guardado en .env")
     _call("sendMessage", token, chat_id=chat_id, parse_mode="HTML",
-          text="✅ <b>Mis bots</b> conectado. Aquí llegarán las operaciones y el resumen diario.")
+          text="✅ <b>Paper Desk</b> conectado. Aquí llegarán las operaciones y el resumen diario.")
     return chat_id

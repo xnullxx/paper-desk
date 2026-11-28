@@ -34,7 +34,7 @@ def bot_name(mode: str) -> str | None:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Mis bots")
+    app = FastAPI(title="Paper Desk")
     stores: dict[str, Store] = {}
 
     def st(mode: str | None) -> Store:
