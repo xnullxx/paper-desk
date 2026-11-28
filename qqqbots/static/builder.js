@@ -179,6 +179,8 @@ function openCb(b) {
   S.cbSim = null;
   S.cbSens = null;
   S.replay = null;
+  S.wf = null;
+  wfLoadParams(b.id);
   history.replaceState(null, "", `#crear/${b.id}`);
   renderCrear();
   window.scrollTo(0, 0);
@@ -352,7 +354,8 @@ function renderCbEditor() {
       <div class="muted small">Repite el pasado minuto a minuto con precios reales y exactamente estas reglas (aunque no estén guardadas), la compara con comprar y mantener el mercado y hace la <b>comprobación</b>: si las reglas ganan en los años antiguos y en los 2 últimos, y en cuántos semestres. La primera vez con un mercado nuevo descarga años de datos (puede tardar unos minutos).</div>
       <div id="cbSimOut">${cbSimHtml()}</div>
     </div>
-    <div class="simbox" data-rules-only>${sensBoxHtml(S.cbSens, "data-cb-sens")}</div>`;
+    <div class="simbox" data-rules-only>${sensBoxHtml(S.cbSens, "data-cb-sens")}</div>
+    <div class="simbox" data-rules-only id="wfBox">${wfBoxHtml(S.wf, S.wfParams)}</div>`;
   if (S.cbSim && S.cbSim.result) drawCbChart();
   if (S.replay && S.replay.bars && S.cbSim && S.cbSim.result) drawReplay(S.replay);
   if ((r.source || "rules") === "webhook") {
@@ -380,6 +383,7 @@ function cbSimHtml() {
       <tr><td>Meses en positivo</td><td class="r mono">${a.months_pos} de ${a.months}</td></tr>
       ${metricRows(row, () => "")}</table>
     ${benchHtml(a, s.capital)}
+    ${extrasHtml(a)}
     <div id="cbSimChart" class="smallchart"></div>
     ${a.benchmark ? `<div class="legend small"><span><i style="background:${S.cb.draft.color}"></i>este bot</span><span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span></div>` : ""}
     <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>

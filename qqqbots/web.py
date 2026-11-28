@@ -99,6 +99,8 @@ def create_app() -> FastAPI:
     register_ops(app, st)
     from .web_hook import register as register_hook
     register_hook(app, st)
+    from .web_research import register as register_research
+    register_research(app, st)
 
     def bot_store(mode: str | None) -> Store:
         if mode == "system":

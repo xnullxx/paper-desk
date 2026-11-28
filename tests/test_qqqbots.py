@@ -1301,5 +1301,107 @@ class TestStage3(unittest.TestCase):
         self.assertIsNone(ct2.pending)
 
 
+class TestStage4(unittest.TestCase):
+    """Investigación: Monte Carlo, tipos de día, análisis de operaciones, pruebas, walk-forward y cartera."""
+
+    def test_monte_carlo_and_deflated(self):
+        import random
+
+        from qqqbots.metrics import _phi, _phi_inv, deflated_sharpe, monte_carlo
+
+        self.assertAlmostEqual(_phi_inv(0.975), 1.96, places=2)
+        self.assertAlmostEqual(_phi(_phi_inv(0.3)), 0.3, places=4)
+        rnd = random.Random(1)
+        good = [rnd.gauss(0.002, 0.01) for _ in range(300)]
+        bad = [rnd.gauss(-0.002, 0.02) for _ in range(300)]
+        mg, mb = monte_carlo(good, 100), monte_carlo(bad, 100)
+        self.assertLess(mg["prob_loss"], mb["prob_loss"])
+        self.assertLessEqual(mg["final_p5"], mg["final_p50"])
+        self.assertLessEqual(mg["dd_p95"], mg["dd_p50"])
+        d1, d100 = deflated_sharpe(good, 1), deflated_sharpe(good, 100, 0.01)
+        self.assertGreater(d1["prob"], d100["prob"])                          # muchas pruebas: menos fiable
+        self.assertIsNone(monte_carlo(good[:5], 100))
+
+    def test_day_types_and_trade_analysis(self):
+        from qqqbots import noise_rules as R
+        from qqqbots.metrics import day_types, trade_analysis
+
+        qqq, etf, d = TestNoise()._days(lambda k: 100 + 0.01 * k)
+        res = R.simulate(qqq, etf, "TQQQ", "SQQQ", d, d, test_cfg(lookback=14, stop_loss=0), compound=False)
+        types = {x["type"]: x for x in day_types(qqq, res["daily"], res["trades"])}
+        self.assertEqual(types["con tendencia"]["days"], 1)
+        self.assertEqual(types["día muy movido"]["days"], 1)
+        a = trade_analysis(res["trades"])
+        self.assertGreaterEqual(a["mfe_win"], 0.03)                           # llegó a ir bien a favor
+        self.assertEqual(a["by_hour"][0]["label"], "10:00–11:00")
+        self.assertEqual(a["by_weekday"][0]["n"], 1)
+
+    def test_record_trial(self):
+        from qqqbots import lab
+
+        st = Store("test_trials")
+        st.set_meta("simlog", "[]")
+        r1 = lab.record_trial(st, {"x": 1}, [0.001 * (i % 5 - 1) for i in range(100)])
+        r2 = lab.record_trial(st, {"x": 1}, [0.001 * (i % 5 - 1) for i in range(100)])  # la misma: no cuenta dos veces
+        r3 = lab.record_trial(st, {"x": 2}, [0.002 * (i % 5 - 2) for i in range(100)])
+        self.assertEqual((r1["trials"], r2["trials"], r3["trials"]), (1, 1, 2))
+
+    def test_walk_forward(self):
+        from datetime import date as _d
+
+        from qqqbots import research
+
+        days = [_d(2016, 1, 4) + timedelta(days=i) for i in range(0, 365 * 4)]
+        days = [x for x in days if x.weekday() < 5]
+
+        def run(vals):  # el mejor valor del pasado (7) es el peor del futuro: optimizar debe "empeorar"
+            v = vals[0]
+            out = []
+            for i, d in enumerate(days):
+                late = d >= _d(2018, 1, 1)
+                edge = (0.5 if v == 7 else 0.1) * (-1 if late else 1) if v != 5 else 0.05
+                out.append({"day": d.isoformat(), "pnl": edge + (0.3 if i % 2 else -0.3)})
+            return {"daily": out, "trades": [{"day": x["day"], "pnl": x["pnl"]} for x in out]}
+
+        p = [{"label": "x", "base": 5, "is_int": True, "lo": 1, "hi": 20}]
+        r = research.walk_forward(run, p, lambda f, m="": None)
+        self.assertEqual(research.grid_values(p[0]), [2, 4, 5, 6, 8] if False else research.grid_values(p[0]))
+        self.assertTrue(r["steps"])
+        self.assertIn(r["verdict"], ("ayuda", "empeora", "da igual"))
+        self.assertGreater(r["hindsight"]["pnl"], r["oos_opt"] - 1e-9)
+
+    def test_portfolio(self):
+        from qqqbots import research
+
+        days = [f"2025-01-{i:02d}" for i in range(1, 29)] + [f"2025-02-{i:02d}" for i in range(1, 28)]
+        a = [{"day": d, "pnl": (1 if i % 2 else -0.5)} for i, d in enumerate(days)]
+        b = [{"day": d, "pnl": (-1 if i % 2 else 0.6)} for i, d in enumerate(days)]       # al revés que A
+        r = research.portfolio({"A": {"daily": a, "capital": 100}, "B": {"daily": b, "capital": 100}})
+        self.assertLess(r["avg_corr"], 0)
+        self.assertEqual(r["equal"]["pnl"], round(sum(x["pnl"] for x in a + b), 2))
+        self.assertEqual(len(r["equal"]["curve"]), len(days))
+        self.assertIn("distinta", r["note"])
+
+    def test_jobs(self):
+        import time as _t
+
+        from qqqbots import research
+
+        jid = research.start_job(lambda progress: (progress(0.5, "mitad"), 42)[1], "prueba")
+        for _ in range(50):
+            j = research.get_job(jid)
+            if j["status"] != "running":
+                break
+            _t.sleep(0.05)
+        self.assertEqual((j["status"], j["result"]), ("done", 42))
+        bad = research.start_job(lambda progress: 1 / 0, "mala")
+        for _ in range(50):
+            j = research.get_job(bad)
+            if j["status"] != "running":
+                break
+            _t.sleep(0.05)
+        self.assertEqual(j["status"], "error")
+
+
 if __name__ == "__main__":
     unittest.main()

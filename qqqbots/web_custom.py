@@ -174,7 +174,8 @@ def register(app: FastAPI, st) -> None:
             CB.update(bot_id, validation={**{k: v for k, v in val.items() if k != "windows"}, "rules": rules,
                                           "costs": model, "at": datetime.now(config.ET).isoformat()})
         return {"period": body.get("period", "1y"), "capital": capital, "compound": compound, "costs": model,
-                "result": lab.report(res, capital, compound, start, end, rules["und"], f"{bull} / {bear or '—'}"),
+                "result": lab.report(res, capital, compound, start, end, rules["und"], f"{bull} / {bear or '—'}", q,
+                                     st(bot_id), {"rules": rules, "costs": model}),
                 "validation": val, "saved_rules": rules == CR.validate(b["rules"])}
 
     @app.post("/api/v2/custom/{bot_id}/replay")

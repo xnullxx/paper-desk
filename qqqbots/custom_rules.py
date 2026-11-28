@@ -1150,6 +1150,8 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                 if px:
                     bid = costs.bid(pos["etf"], px, k, n)
                     pos["peak"] = max(pos["peak"], bid)
+                    pos["mae"] = min(pos.get("mae", 0.0), bid / pos["buy"] - 1)
+                    pos["mfe"] = max(pos.get("mfe", 0.0), bid / pos["buy"] - 1)
                     r = exit_check(prot, rules, pos, bid, k - pos["k"], n - (k + 1))
                     if r == "PARTIAL":
                         partial(k, bid)
@@ -1232,28 +1234,14 @@ def validation(und: dict, etf: dict, rules: dict, capital: float = 100.0, costs=
 
 # ============================================================================= sensibilidad
 
-def variants(rules: dict, max_params: int = 6) -> list[tuple[str, str, dict]]:
-    """Versiones de las reglas con cada número importante un 25 % más bajo y más alto: (parámetro, cambio, reglas).
-    Si el resultado cambia mucho con estos retoques, la estrategia es frágil (ajustada a la suerte del pasado)."""
-    out, seen = [], 0
+def param_space(rules: dict) -> list[dict]:
+    """Los números de las reglas que se pueden retocar: {label, base, set(reglas, valor), is_int, lo, hi}."""
+    out = []
 
     def add(label, path_get, path_set, is_int, lo, hi):
-        nonlocal seen
         base = path_get()
-        if not base or seen >= max_params:
-            return
-        seen += 1
-        for f, tag in ((0.75, "−25 %"), (1.25, "+25 %")):
-            v = base * f
-            v = int(round(v)) if is_int else round(v, 4)
-            if is_int and v == base:
-                v = base - 1 if f < 1 else base + 1
-            v = min(hi, max(lo, v))
-            if v == base:
-                continue
-            r = copy.deepcopy(rules)
-            path_set(r, v)
-            out.append((label, tag, validate(r)))
+        if base:
+            out.append({"label": label, "base": base, "set": path_set, "is_int": is_int, "lo": lo, "hi": hi})
 
     def at(r, path):  # el operando de las reglas `r` en esa ruta (grupo, índices, lado, a/b)
         x = r
@@ -1283,7 +1271,34 @@ def variants(rules: dict, max_params: int = 6) -> list[tuple[str, str, dict]]:
                     if o["kind"] == "number" and c["left"]["kind"] not in ("time", "weekday") and side == "right" and o["value"]:
                         add(f"valor de «{cond_text(c)}»", lambda o=o: o["value"],
                             lambda r, v, pth=cpath + ("right",): at(r, pth).__setitem__("value", v), False, -1e9, 1e9)
-    for key, label in (("stop_loss", "stop de pérdida"), ("take_profit", "take profit"), ("trailing", "trailing")):
-        add(label, lambda key=key: rules["protect"][key],
-            lambda r, v, key=key: r["protect"].__setitem__(key, v), False, 0, 2.0)
+    for key, label in (("stop_loss", "stop de pérdida"), ("take_profit", "take profit"), ("trailing", "trailing"),
+                       ("stop_atr_mult", "stop × ATR"), ("breakeven_at", "stop a precio de compra"),
+                       ("partial_tp", "venta parcial")):
+        if key == "stop_atr_mult" and rules["protect"].get("stop_mode") != "atr":
+            continue
+        add(label, lambda key=key: rules["protect"].get(key, 0),
+            lambda r, v, key=key: r["protect"].__setitem__(key, v), False, 0, 10.0 if key == "stop_atr_mult" else 2.0)
+    return out
+
+
+def with_values(rules: dict, params: list[dict], values) -> dict:
+    r = copy.deepcopy(rules)
+    for p, v in zip(params, values):
+        p["set"](r, v)
+    return validate(r)
+
+
+def variants(rules: dict, max_params: int = 6) -> list[tuple[str, str, dict]]:
+    """Versiones de las reglas con cada número importante un 25 % más bajo y más alto: (parámetro, cambio, reglas).
+    Si el resultado cambia mucho con estos retoques, la estrategia es frágil (ajustada a la suerte del pasado)."""
+    out = []
+    for p in param_space(rules)[:max_params]:
+        for f, tag in ((0.75, "−25 %"), (1.25, "+25 %")):
+            v = p["base"] * f
+            v = int(round(v)) if p["is_int"] else round(v, 4)
+            if p["is_int"] and v == p["base"]:
+                v = p["base"] - 1 if f < 1 else p["base"] + 1
+            v = min(p["hi"], max(p["lo"], v))
+            if v != p["base"]:
+                out.append((p["label"], tag, with_values(rules, [p], [v])))
     return out

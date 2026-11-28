@@ -363,6 +363,8 @@ def simulate(und: dict, etf: dict, bull: str, bear: str | None, start: date, end
                 if px:
                     bid = costs.bid(pos["etf"], px, k, n)
                     pos["peak"] = max(pos["peak"], bid)
+                    pos["mae"] = min(pos.get("mae", 0.0), bid / pos["buy"] - 1)
+                    pos["mfe"] = max(pos.get("mfe", 0.0), bid / pos["buy"] - 1)
                     r = tick_exit(cfg, pos["buy"], bid, pos["peak"], k - pos["k"], n - (k + 1))
                     if r:
                         close(k, r, bid)
@@ -399,6 +401,26 @@ def simulate(und: dict, etf: dict, bull: str, bear: str | None, start: date, end
 
 
 # ============================================================================= sensibilidad
+
+NOISE_PARAMS = [("lookback", "días de la zona", True, 5, 60), ("band_mult", "ancho de la zona", False, 0.3, 3.0),
+                ("stop_loss", "stop de pérdida", False, 0, 0.5), ("take_profit", "take profit", False, 0, 2.0),
+                ("trailing", "trailing", False, 0, 0.5), ("trend_ma", "media de tendencia", True, 5, 200),
+                ("gap_skip", "hueco máximo", False, 0, 0.2), ("vol_target", "objetivo de volatilidad", False, 0, 1.0),
+                ("max_hold_min", "tiempo máximo", True, 0, 390)]
+
+
+def param_space(cfg: NoiseConfig) -> list[dict]:
+    from dataclasses import replace
+    return [{"label": label, "base": getattr(cfg, key), "is_int": is_int, "lo": lo, "hi": hi, "key": key,
+             "set": (lambda c, v, key=key: replace(c, **{key: v}))}
+            for key, label, is_int, lo, hi in NOISE_PARAMS if getattr(cfg, key)]
+
+
+def with_values(cfg: NoiseConfig, params: list[dict], values) -> NoiseConfig:
+    for p, v in zip(params, values):
+        cfg = p["set"](cfg, v)
+    return cfg
+
 
 def variants(cfg: NoiseConfig) -> list[tuple[str, str, NoiseConfig]]:
     """La misma configuración con cada número importante un 25 % más bajo y más alto (los que están activos)."""

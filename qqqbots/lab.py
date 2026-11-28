@@ -24,11 +24,20 @@ def period_dates(days: list, period: str | None, default: str = "1y"):
     return max(days[0], end - timedelta(days=round(months * 30.44))), end
 
 
-def report(res: dict, capital: float, compound: bool, start, end, und: str, etfs: str) -> dict:
-    """Resumen de una simulación + métricas de riesgo + comparación con comprar y mantener el índice."""
+def report(res: dict, capital: float, compound: bool, start, end, und: str, etfs: str, und_days: dict | None = None,
+           store=None, key=None) -> dict:
+    """Resumen de una simulación + métricas de riesgo + comparación con comprar y mantener el índice + Monte Carlo,
+    tipos de día, análisis de las operaciones y (si se da `store`/`key`) el Sharpe ajustado por el número de pruebas."""
+    from .metrics import daily_returns, day_types, monte_carlo, trade_analysis
     from .web_noise import _sim_summary
     out = {**_sim_summary(res, capital, compound), "from": start.isoformat(), "to": end.isoformat(), "etfs": etfs}
     out["metrics"] = performance(res.get("daily", []), res["trades"], capital, compound)
+    rets = daily_returns(res.get("daily", []), capital, compound)
+    out["monte_carlo"] = monte_carlo(rets, capital)
+    out["day_types"] = day_types(und_days, res.get("daily", []), res["trades"]) if und_days else []
+    out["analysis"] = trade_analysis(res["trades"])
+    if store is not None and key is not None:
+        out["trials"] = record_trial(store, key, rets)
     try:
         bh = market.buy_and_hold(und, start, end, capital)
     except Exception as e:  # noqa: BLE001  sin velas diarias: el informe sale igual, sin comparación
@@ -38,6 +47,36 @@ def report(res: dict, capital: float, compound: bool, start, end, und: str, etfs
     out["trades_tail"] = [{"day": t["day"], "side": t["side"], "etf": t["etf"], "buy": t["buy"], "sell": t["sell"],
                            "pnl": round(t["pnl"], 2), "reason": t["reason"]} for t in res["trades"][-40:]][::-1]
     return out
+
+
+def record_trial(store, key, rets: list[float]) -> dict | None:
+    """Apunta esta prueba (reglas + costes) en la base del bot y calcula el Sharpe ajustado por el número de variantes
+    distintas probadas hasta ahora."""
+    import hashlib
+    import json as _json
+    import math
+
+    from .metrics import deflated_sharpe
+    h = hashlib.sha1(_json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
+    try:
+        log_ = _json.loads(store.get_meta("simlog") or "[]")
+    except ValueError:
+        log_ = []
+    n = len(rets)
+    sr = None
+    if n > 1:
+        m = sum(rets) / n
+        sd = math.sqrt(sum((r - m) ** 2 for r in rets) / (n - 1))
+        sr = m / sd if sd else None
+    log_ = [x for x in log_ if x.get("h") != h] + [{"h": h, "sr": sr}]
+    store.set_meta("simlog", _json.dumps(log_[-500:]))
+    srs = [x["sr"] for x in log_ if x.get("sr") is not None]
+    var = None
+    if len(srs) >= 2:
+        mu = sum(srs) / len(srs)
+        var = sum((x - mu) ** 2 for x in srs) / (len(srs) - 1) or None
+    d = deflated_sharpe(rets, len(log_), var)
+    return {**(d or {}), "trials": len(log_)}
 
 
 ACT_TEXT = {"open": "abre", "close": "cierra", "hold": "mantiene la operación", "inside": "dentro de la zona: no hace nada",

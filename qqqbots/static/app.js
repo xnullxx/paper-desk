@@ -403,6 +403,7 @@ function renderDetail() {
 
 // ------------------------------------------------------------------ HISTORIAL
 async function loadHistorial() {
+  if (typeof portfolioRender === "function" && !(S.pf && S.pf.status === "running")) portfolioRender();  // lab.js
   const dets = await Promise.all(allModes().map((m) => api(`/api/v2/bot/${m}`)));
   S.hist = dets;
   if (S.charts.hist && S.charts.histS.length !== dets.length) {  // cambió el número de bots: gráfico nuevo
@@ -481,6 +482,8 @@ async function openEditor(mode) {
   S.sim = null;
   S.sens = null;
   S.replay = null;
+  S.wf = null;
+  wfLoadParams(mode);
   $("#cfgEditor").hidden = false;
   renderEditor();
   $("#cfgEditor").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -532,7 +535,8 @@ function renderEditor() {
       <div class="muted small">Repite el pasado minuto a minuto con precios reales: la configuración de arriba (aunque no esté guardada) frente a la de por defecto, con el capital y la reinversión de este bot. Además la compara con comprar y mantener el índice y comprueba si aguanta en el tiempo.</div>
       <div id="simOut">${simHtml()}</div>
     </div>
-    <div class="simbox">${sensBoxHtml(S.sens, "data-cf-sens")}</div>`;
+    <div class="simbox">${sensBoxHtml(S.sens, "data-cf-sens")}</div>
+    <div class="simbox" id="wfBox">${wfBoxHtml(S.wf, S.wfParams)}</div>`;
   if (S.sim) drawSimChart();
   if (S.replay && S.replay.bars) drawReplay(S.replay);
 }
@@ -557,6 +561,7 @@ function simHtml() {
     ${metricRows(row, cmp)}
     </table>
     ${benchHtml(a, r.capital)}
+    ${extrasHtml(a)}
     <div id="simChart" class="smallchart"></div>
     <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:#8a93a8"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
     <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>

@@ -189,3 +189,140 @@ document.addEventListener("click", async (e) => {
   }
   if (S.cfg) return loadReplay(`/api/v2/simulate/${S.cfg.mode}/replay`, { config: S.cfg.draft, day, costs: S.simCosts }, replayRender);
 });
+
+
+// ------------------------------------------------------------------ investigación: Monte Carlo, tipos de día, operaciones, pruebas
+function extrasHtml(a) {
+  if (!a) return "";
+  const mc = a.monte_carlo, an = a.analysis || {}, tr = a.trials;
+  const mcHtml = mc ? `<details class="small labd" open><summary><b>Monte Carlo</b> · ${mc.runs} repeticiones con los mismos días en otro orden</summary>
+      <table class="tbl"><tr><td>Capital final: 1 de cada 20 casos malos / normal / 1 de cada 20 buenos</td><td class="r mono">${usd(mc.final_p5)} / ${usd(mc.final_p50)} / ${usd(mc.final_p95)}</td></tr>
+      <tr><td>Peor caída: normal / 1 de cada 20 casos</td><td class="r mono">${pct(mc.dd_p50)} / ${pct(mc.dd_p95)}</td></tr>
+      <tr><td>Probabilidad de acabar perdiendo</td><td class="r mono">${Math.round(mc.prob_loss * 100)} %</td></tr>
+      <tr><td>Probabilidad de una caída del 30 % o más</td><td class="r mono">${Math.round(mc.prob_dd30 * 100)} %</td></tr>
+      <tr><td>Probabilidad de perder la mitad del capital</td><td class="r mono">${Math.round(mc.prob_half * 100)} %</td></tr></table></details>` : "";
+  const dt = (a.day_types || []).length ? `<details class="small labd"><summary><b>Tipos de día</b> · dónde gana y dónde pierde</summary>
+      <table class="tbl"><tr><th>Día del índice</th><th class="r">Días</th><th class="r">Resultado</th><th class="r">Por día</th><th class="r">Ganadoras</th></tr>
+      ${a.day_types.map((x) => `<tr><td>${esc(x.type)}</td><td class="r mono">${x.days}</td><td class="r mono ${cls(x.pnl)}">${money(x.pnl)}</td><td class="r mono ${cls(x.per_day)}">${money(x.per_day)}</td><td class="r mono">${x.win_rate != null ? Math.round(x.win_rate * 100) + " %" : "—"}</td></tr>`).join("")}</table></details>` : "";
+  const heat = (rows) => rows.map((x) => `<tr><td>${esc(x.label)}</td><td class="r mono">${x.n}</td><td class="r mono ${cls(x.pnl)}">${money(x.pnl)}</td><td class="r mono">${Math.round(x.win_rate * 100)} %</td></tr>`).join("");
+  const anHtml = an.by_hour ? `<details class="small labd"><summary><b>Las operaciones por dentro</b> · cuánto fueron en contra y a favor, por hora y por día</summary>
+      <table class="tbl"><tr><td>Lo peor que fueron en contra (media): ganadoras / perdedoras</td><td class="r mono">${pct(an.mae_win, 2)} / ${pct(an.mae_loss, 2)}</td></tr>
+      <tr><td>Lo mejor que llegaron a ir (media): ganadoras / perdedoras</td><td class="r mono">${pct(an.mfe_win, 2)} / ${pct(an.mfe_loss, 2)}</td></tr>
+      <tr><td>Perdedoras que llegaron a ganar +1 % o más</td><td class="r mono">${an.gave_back} de ${an.losses}</td></tr></table>
+      ${an.gave_back > an.losses * 0.3 ? `<div class="warnc">Muchas perdedoras llegaron a ir ganando: un objetivo, un stop que sigue al precio o mover el stop a precio de compra podría ayudar (pruébalo).</div>` : ""}
+      <div class="cols2 small"><table class="tbl"><tr><th>Hora de entrada</th><th class="r">Op.</th><th class="r">Resultado</th><th class="r">Gana</th></tr>${heat(an.by_hour)}</table>
+      <table class="tbl"><tr><th>Día</th><th class="r">Op.</th><th class="r">Resultado</th><th class="r">Gana</th></tr>${heat(an.by_weekday)}</table></div></details>` : "";
+  const trHtml = tr && tr.prob != null ? `<div class="bench small"><b>Has probado ${tr.trials} variante${tr.trials === 1 ? "" : "s"} distinta${tr.trials === 1 ? "" : "s"}</b> de este bot.
+      Teniendo eso en cuenta, la probabilidad de que su Sharpe (${num2(tr.sharpe_annual)}) sea real y no suerte es <b class="${tr.prob >= 0.95 ? "pos" : tr.prob >= 0.8 ? "warnc" : "neg"}">${Math.round(tr.prob * 100)} %</b>
+      ${tr.trials > 1 ? `(con tantas pruebas, un Sharpe de hasta ${num2(tr.threshold_annual)} puede salir por pura suerte)` : ""}. Por encima del 95 % es fiable.</div>` : (tr ? `<div class="muted small">Has probado ${tr.trials} variante(s) de este bot.</div>` : "");
+  return trHtml + mcHtml + dt + anHtml;
+}
+
+// ------------------------------------------------------------------ tareas largas (walk-forward, cartera)
+async function runJob(url, body, onUpdate) {
+  const { job } = await post(url, body);
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const j = await api(`/api/v2/jobs/${job}`);
+    onUpdate(j);
+    if (j.status !== "running") return j;
+  }
+}
+
+function wfBoxHtml(st, params) {
+  const head = `<div class="cardhead"><h3>Optimizar con avance en el tiempo (walk-forward)</h3></div>
+    <div class="muted small">Prueba una rejilla de valores (de la mitad al 150 %) para 1 o 2 números y avanza por la historia: con los 2 años anteriores elige la mejor combinación y la aplica a los 6 meses siguientes, que no ha visto. Así sale lo que de verdad daría optimizar, comparado con dejarlo como está.</div>
+    <div class="wfparams small">${(params || []).map((p) => `<label><input type="checkbox" data-wf-p="${p.i}" ${p.i < 2 ? "checked" : ""}> ${esc(p.label)} <span class="muted">(${p.base})</span></label>`).join("") || `<span class="muted">Cargando los números de la estrategia…</span>`}</div>
+    <button class="btn" data-wf-run>${st && st.result ? "Repetir" : "Optimizar"}</button>`;
+  if (!st) return head;
+  if (st.status === "running") return head + `<div class="muted small" style="padding:8px 0">${esc(st.msg || "")} · ${Math.round((st.progress || 0) * 100)} %</div><div class="progress"><i style="width:${Math.round((st.progress || 0) * 100)}%"></i></div>`;
+  if (st.status === "error") return head + `<div class="neg small">${esc(st.error)}</div>`;
+  const r = st.result;
+  return head + `<div class="verdict ${r.verdict === "ayuda" ? "pos" : r.verdict === "empeora" ? "neg" : "warnc"}"><b>Optimizar ${esc(r.verdict)}</b> · ${esc(r.why)}
+    <table class="tbl"><tr><td>Tramos no vistos, reoptimizando cada vez</td><td class="r mono ${cls(r.oos_opt)}">${money(r.oos_opt)}</td></tr>
+    <tr><td>Mismos tramos con la configuración actual, sin tocar</td><td class="r mono ${cls(r.oos_base)}">${money(r.oos_base)}</td></tr>
+    <tr><td>La mejor combinación vista a toro pasado (${r.hindsight.values.join(" / ")}) — imposible de saber de antemano</td><td class="r mono ${cls(r.hindsight.pnl)}">${money(r.hindsight.pnl)}</td></tr></table>
+    <details class="small"><summary>Tramo a tramo (${r.steps.length}) · ${esc(r.params.join(" y "))}</summary>
+    <table class="tbl"><tr><th>Aprende con</th><th>Aplica en</th><th>Elige</th><th class="r">Resultado</th><th class="r">Sin tocar</th></tr>
+    ${r.steps.map((x) => `<tr><td class="mono">${x.train}</td><td class="mono">${x.test}</td><td class="mono">${x.chosen ? x.chosen.join(" / ") : "—"}</td><td class="r mono ${cls(x.test_pnl)}">${money(x.test_pnl)}</td><td class="r mono ${cls(x.base_pnl)}">${money(x.base_pnl)}</td></tr>`).join("")}</table></details></div>`;
+}
+
+async function wfStart(mode, body, rerender) {
+  const sel = [...document.querySelectorAll("[data-wf-p]:checked")].map((x) => +x.dataset.wfP).slice(0, 2);
+  if (!sel.length) return toast("Marca 1 o 2 números para optimizar.");
+  S.wf = { status: "running", progress: 0, msg: "empezando…" };
+  rerender();
+  try { S.wf = await runJob(`/api/v2/research/walkforward/${mode}`, { ...body, params: sel }, (j) => { S.wf = j; rerender(); }); }
+  catch (err) { S.wf = { status: "error", error: err.message }; }
+  rerender();
+}
+
+function wfRender() {
+  const box = $("#wfBox");
+  if (box) box.innerHTML = wfBoxHtml(S.wf, S.wfParams);
+}
+
+async function wfLoadParams(mode) {
+  S.wfParams = null;
+  try { S.wfParams = await api(`/api/v2/research/params/${mode}`); } catch (e) { S.wfParams = []; }
+  wfRender();
+}
+
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-wf-run]");
+  if (!t) return;
+  e.preventDefault();
+  if (S.cb && !$("#crEditor").hidden) return wfStart(S.cb.id, { rules: S.cb.draft.rules, costs: S.cbCosts }, wfRender);
+  if (S.cfg) return wfStart(S.cfg.mode, { config: S.cfg.draft, costs: S.simCosts }, wfRender);
+});
+
+// ------------------------------------------------------------------ cartera de bots (Historial)
+function portfolioHtml() {
+  const bots = (S.ov ? S.ov.bots : []);
+  const st = S.pf;
+  const head = `<div class="cardhead"><h2>Cartera simulada</h2><span class="muted small">Varios bots juntos: cuánto se parecen y si conviene repartir el dinero según el riesgo de cada uno</span></div>
+    <div class="wfparams small">${bots.map((b) => `<label><input type="checkbox" data-pf-m="${esc(b.mode)}" checked> <span style="color:${b.color}">${esc(b.name)}</span></label>`).join("")}</div>
+    <div class="btnrow">${["1y", "3y", "10y"].map((k) => `<button class="btn small ${S.pfPeriod === k ? "primary" : "ghost"}" data-pf-period="${k}">${{ "1y": "1 año", "3y": "3 años", "10y": "10 años" }[k]}</button>`).join("")}
+      <button class="btn" data-pf-run>Simular la cartera</button></div>`;
+  if (!st) return head;
+  if (st.status === "running") return head + `<div class="muted small" style="padding:8px 0">${esc(st.msg || "")}</div><div class="progress"><i style="width:${Math.round((st.progress || 0) * 100)}%"></i></div>`;
+  if (st.status === "error") return head + `<div class="neg small">${esc(st.error)}</div>`;
+  const r = st.result;
+  const corr = r.names.length > 1 ? `<table class="tbl small"><tr><th></th>${r.names.map((n) => `<th class="r">${esc(n)}</th>`).join("")}</tr>
+      ${r.corr.map((row, i) => `<tr><td>${esc(r.names[i])}</td>${row.map((c) => `<td class="r mono">${c == null ? "—" : c.toFixed(2)}</td>`).join("")}</tr>`).join("")}</table>` : "";
+  return head + `<div class="bench small">${esc(r.note)}${r.avg_corr != null ? ` (correlación media ${r.avg_corr.toFixed(2)})` : ""}</div>
+    <table class="tbl"><tr><th>Bot</th><th class="r">Capital</th><th class="r">Resultado</th><th class="r">Sharpe</th><th class="r">Peor caída</th><th class="r">Peso según riesgo</th></tr>
+    ${r.bots.map((b) => `<tr><td style="color:${b.color}">${esc(b.name)}</td><td class="r mono">${usd(b.capital, 0)}</td><td class="r mono ${cls(b.pnl)}">${money(b.pnl)}</td><td class="r mono">${num2(b.sharpe)}</td><td class="r mono">${pct(b.max_dd_pct)}</td><td class="r mono">×${b.weight}</td></tr>`).join("")}
+    <tr><td><b>Todos, mismo capital</b></td><td class="r mono">${usd(r.capital, 0)}</td><td class="r mono ${cls(r.equal.pnl)}"><b>${money(r.equal.pnl)}</b></td><td class="r mono">${num2(r.equal.sharpe)}</td><td class="r mono">${pct(r.equal.max_dd_pct)}</td><td></td></tr>
+    <tr><td><b>Todos, repartido según el riesgo</b></td><td class="r mono">${usd(r.capital, 0)}</td><td class="r mono ${cls(r.risk.pnl)}"><b>${money(r.risk.pnl)}</b></td><td class="r mono">${num2(r.risk.sharpe)}</td><td class="r mono">${pct(r.risk.max_dd_pct)}</td><td></td></tr></table>
+    <div id="pfChart" class="smallchart"></div>
+    <div class="legend small"><span><i style="background:#38bdf8"></i>mismo capital</span><span><i style="background:#facc15"></i>repartido según el riesgo</span></div>
+    ${corr ? `<h4 class="labh">Cuánto se parecen (correlación del resultado diario: 1 = iguales, 0 = nada que ver)</h4>${corr}` : ""}
+    <div class="muted small">${dYear(r.from)} → ${dYear(r.to)} · capital fijo · «según el riesgo» da más capital a los bots que se mueven menos, con el mismo capital total.</div>`;
+}
+function portfolioRender() {
+  const box = $("#pfBox");
+  if (!box) return;
+  box.innerHTML = portfolioHtml();
+  const r = S.pf && S.pf.result;
+  if (r && $("#pfChart")) {
+    const ch = C.createChart($("#pfChart"), { ...chartOpts(220), width: $("#pfChart").clientWidth, timeScale: { borderColor: "#232a3b" } });
+    ch.addLineSeries({ color: "#38bdf8", lineWidth: 2 }).setData(r.equal.curve.map((e) => ({ time: e.day, value: e.capital })));
+    ch.addLineSeries({ color: "#facc15", lineWidth: 2 }).setData(r.risk.curve.map((e) => ({ time: e.day, value: e.capital })));
+    ch.timeScale().fitContent();
+  }
+}
+S.pfPeriod = "3y";
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-pf-run],[data-pf-period]");
+  if (!t) return;
+  e.preventDefault();
+  if (t.dataset.pfPeriod) { S.pfPeriod = t.dataset.pfPeriod; return portfolioRender(); }
+  const modes = [...document.querySelectorAll("[data-pf-m]:checked")].map((x) => x.dataset.pfM);
+  if (!modes.length) return toast("Marca al menos un bot.");
+  S.pf = { status: "running", progress: 0, msg: "empezando…" };
+  portfolioRender();
+  try { S.pf = await runJob("/api/v2/research/portfolio", { modes, period: S.pfPeriod, costs: "realista" }, (j) => { S.pf = j; portfolioRender(); }); }
+  catch (err) { S.pf = { status: "error", error: err.message }; }
+  portfolioRender();
+});

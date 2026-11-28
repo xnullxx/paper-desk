@@ -340,7 +340,8 @@ def register(app: FastAPI, st) -> None:
             q, etf, bull, bear = _sim_data(spec, c.leverage)
             start, end = lab.period_dates(sorted(q), body.get("period"), "6m")
             res = R.simulate(q, etf, bull, bear, start, end, c, capital=capital, compound=compound, costs=costs)
-            out[label] = lab.report(res, capital, compound, start, end, spec["und"], f"{bull} / {bear or '—'}")
+            out[label] = lab.report(res, capital, compound, start, end, spec["und"], f"{bull} / {bear or '—'}", q,
+                                    s if label == "config" else None, {"cfg": c.to_dict(), "costs": model})
         q, etf, bull, bear = _sim_data(spec, cfg.leverage)
         days = sorted(q)
         full = R.simulate(q, etf, bull, bear, days[0], days[-1], cfg, capital=100.0, compound=False, costs=costs)
