@@ -118,6 +118,7 @@ class TestNoiseLive(unittest.TestCase):
                 day.o[k] = day.h[k] = day.l[k] = day.c[k] = p
                 day.v[k] = 1000
             hist.append(day)
+        self.hist = hist
         from qqqbots import noise_rules as R
 
         self.store = Store("test_noise")
@@ -843,6 +844,168 @@ class TestLab(unittest.TestCase):
         cat = get["/api/v2/builder/catalog"]()
         self.assertIn("(solo compras)", next(p["label"] for p in cat["underlyings"]["AMZN"]["pairs"]))
         self.assertEqual(cat["timeframes"], [1, 5, 15])
+
+
+class StopBroker(FakeEtfBroker):
+    """Broker de prueba con órdenes stop dentro de Alpaca."""
+
+    def __init__(self, accept=True):
+        super().__init__()
+        self.accept, self.orders, self.sold = accept, {}, []
+
+    def place_stop(self, sym, qty, stop):
+        if not self.accept:
+            raise RuntimeError("fractional stop not allowed")
+        oid = f"o{len(self.orders) + 1}"
+        self.orders[oid] = {"status": "new", "filled_qty": 0.0, "price": 0.0, "sym": sym, "stop": round(stop, 2)}
+        return oid
+
+    def order_state(self, oid):
+        return dict(self.orders[oid])
+
+    def cancel_stop(self, oid):
+        if self.orders[oid]["status"] == "new":
+            self.orders[oid]["status"] = "canceled"
+        return dict(self.orders[oid])
+
+    def sell(self, sym, qty, bid, ask, urgent=True):
+        self.sold.append(sym)
+        return super().sell(sym, qty, bid, ask, urgent)
+
+
+class TestStage1(unittest.TestCase):
+    """Funcionamiento autónomo, stop en Alpaca, límites de la cuenta e informe real frente a simulado."""
+
+    def trader(self, broker, server_stops=True, name="s1"):
+        from qqqbots import noise_rules as R
+        from qqqbots.noise_live import NoiseTrader
+        from qqqbots.telegram import Telegram
+
+        live = TestNoiseLive()
+        live.setUp()
+        s = Store(name)
+        s.clear_trades()
+        s.set_meta("desk", "{}")
+        R.save(s, test_cfg())
+        nt = NoiseTrader(s, broker, Telegram(token="", store=None), history_loader=lambda t: live.hist,
+                         session_fn=lambda d: 390)
+        nt.server_stops = lambda: server_stops
+        nt.start_day(live.today)
+        return nt, live
+
+    def test_server_stop_placed_and_cancelled_before_selling(self):
+        br = StopBroker()
+        nt, live = self.trader(br)
+        nt.on_bars([], live.bars(29, lambda k: 100 + 0.05 * k), live.at(10, 0))
+        oid = nt.position["stop_order"]
+        self.assertEqual(br.orders[oid]["stop"], round(nt.position["buy"] * 0.95, 2))
+        self.assertEqual(nt.store.get_meta(f"stop_{nt.position['id']}"), oid)
+        self.assertTrue(nt.close("Manual close", live.at(10, 5)))
+        self.assertEqual(br.orders[oid]["status"], "canceled")                # cancelado ANTES de vender
+        self.assertEqual(br.sold, ["TQQQ"])
+
+    def test_server_stop_filled_while_away(self):
+        br = StopBroker()
+        nt, live = self.trader(br)
+        nt.on_bars([], live.bars(29, lambda k: 100 + 0.05 * k), live.at(10, 0))
+        oid = nt.position["stop_order"]
+        br.orders[oid].update(status="filled", filled_qty=nt.position["qty"], price=47.5)   # Alpaca vendió solo
+        nt._stop_checked = 0
+        nt.on_tick(live.at(10, 20), live.at(16, 0, 0))
+        self.assertIsNone(nt.position)
+        tr = nt.store.trades()[-1]
+        self.assertEqual((tr["exit_reason"], tr["sell_price"]), ("Stop loss", 47.5))
+        self.assertEqual(br.sold, [])                                         # no vende otra vez
+
+    def test_server_stop_rejected_keeps_working(self):
+        br = StopBroker(accept=False)
+        nt, live = self.trader(br)
+        nt.on_bars([], live.bars(29, lambda k: 100 + 0.05 * k), live.at(10, 0))
+        self.assertIsNotNone(nt.position)
+        self.assertNotIn("stop_order", nt.position)
+        self.assertTrue(any("protective stop" in e["text"] for e in nt.store.events(10)))
+        br.q["TQQQ"] = (46.9, 46.92)
+        nt.on_tick(live.at(10, 30), live.at(16, 0, 0))                        # el stop del programa sigue
+        self.assertEqual(nt.store.trades()[-1]["exit_reason"], "Stop loss")
+
+    def test_account_limits(self):
+        from qqqbots.engine import Bots, Risk, risk_settings, save_risk
+
+        system = Store("test_risk")
+        system.set_meta("risk", "{}")
+        system.set_meta("risk_tripped", "")
+        save_risk(system, {"max_exposure": 150, "max_daily_loss": 5, "server_stops": 1, "junk": 3})
+        self.assertEqual(risk_settings(system), {"max_daily_loss": 5.0, "max_exposure": 150.0, "server_stops": True})
+        risk = Risk(system)
+        risk.now = lambda: T0
+        bots = Bots(FakeEtfBroker(), make_tg=lambda store, prefix: FakeTg(), risk=risk)
+        a, b = bots.traders()[0], None
+        self.assertTrue(a.server_stops())
+        a.position = {"qty": 2.0, "buy": 50.0, "bid": 50.0}
+        self.assertIsNone(risk.gate(b, 40))                                    # 100 + 40 <= 150
+        self.assertIn("account limit", risk.gate(b, 60))                       # 100 + 60 > 150
+        alerts = []
+        a.position["bid"] = 46.0                                               # −8 $ abiertos: pasa del límite de 5 $
+        self.assertTrue(risk.check(T0, alerts.append))
+        self.assertTrue(a.store.get_desk().paused)
+        self.assertEqual([c["cmd"] for c in a.store.pending_commands()][-1:], ["flatten"])
+        self.assertIn("daily loss", risk.gate(b, 1))
+        self.assertFalse(risk.check(T0, alerts.append))                        # solo una vez al día
+        self.assertEqual(len(alerts), 1)
+        a.position = None
+
+    def test_supervisor_restarts_and_alerts(self):
+        from qqqbots import supervisor as SV
+
+        class P:
+            def __init__(self, code):
+                self.code = code
+
+            def poll(self):
+                return self.code
+
+            def kill(self):
+                pass
+
+        codes = iter([1, 0])
+        notes, sleeps = [], []
+        n = SV.supervise(cmd=["x"], popen=lambda cmd, env=None: P(next(codes)), sleep=sleeps.append,
+                         health_age=lambda: None, notify=notes.append)
+        self.assertEqual(n, 1)                                                 # se cayó una vez y luego terminó bien
+        self.assertIn("código 1", notes[0])
+        self.assertEqual(sleeps, [5])
+
+    def test_autostart(self):
+        from qqqbots.supervisor import autostart
+
+        d = Path(tempfile.mkdtemp())
+        self.assertFalse(autostart("status", d)["on"])
+        on = autostart("on", d)
+        self.assertTrue(on["on"])
+        text = Path(on["file"]).read_text(encoding="utf-8")
+        self.assertIn("supervise", text)
+        self.assertFalse(autostart("off", d)["on"])
+        self.assertFalse(Path(on["file"]).exists())
+
+    def test_livecheck(self):
+        from qqqbots import livecheck
+
+        nt, live = self.trader(FakeEtfBroker(), server_stops=False, name="s1lc")
+        nt.on_bars([], live.bars(29, lambda k: 100 + 0.05 * k), live.at(10, 0))
+        nt.close("End of day", live.at(15, 56))
+        day = live.today
+
+        def fetch(syms, a, b):
+            q = live.bars(389, lambda k: 100 + 0.05 * k if k < 30 else 101.45)
+            mk = lambda f: [Bar(x.t, f(x.c), f(x.c), f(x.c), f(x.c), 1000) for x in q]  # noqa: E731
+            return {"QQQ": q, "TQQQ": mk(lambda c: 50 * c / 100), "SQQQ": mk(lambda c: 50 * 100 / c)}
+
+        r = livecheck.run(nt, day, fetch=fetch)
+        self.assertNotIn("error", r, r)
+        self.assertEqual((r["live"]["n"], r["sim"]["n"]), (1, 1))
+        self.assertTrue(r["same_trades"])
+        self.assertEqual(r["pairs"][0]["sim"]["time"], "10:00")
+        self.assertIn("livecheck", next(iter(nt.store.conn().execute("select k from meta where k like 'livecheck%'")))[0])
 
 
 if __name__ == "__main__":

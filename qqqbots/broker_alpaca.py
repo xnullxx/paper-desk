@@ -11,7 +11,7 @@ from alpaca.data.requests import StockBarsRequest, StockLatestQuoteRequest, Stoc
 from alpaca.data.timeframe import TimeFrame
 from alpaca.trading.client import TradingClient
 from alpaca.trading.enums import OrderSide, OrderStatus, TimeInForce
-from alpaca.trading.requests import LimitOrderRequest, MarketOrderRequest
+from alpaca.trading.requests import LimitOrderRequest, MarketOrderRequest, StopOrderRequest
 
 from . import config
 from .indicators import Bar
@@ -143,6 +143,32 @@ class AlpacaBroker:
                 return value / qty, last_id
         log.error("Venta incompleta de %s: quedan %s", sym, remaining)
         return None
+
+    # ------------------------------------------------------------------ stop de protección dentro de Alpaca
+    def place_stop(self, sym: str, qty: float, stop_price: float) -> str:
+        """Orden stop de venta (del día) que Alpaca ejecuta aunque el programa esté apagado. Devuelve su id."""
+        o = self.trading.submit_order(StopOrderRequest(symbol=sym, qty=qty, side=OrderSide.SELL,
+                                                       time_in_force=TimeInForce.DAY, stop_price=round(stop_price, 2)))
+        return str(o.id)
+
+    def order_state(self, order_id: str) -> dict:
+        o = self.trading.get_order_by_id(order_id)
+        st = getattr(o.status, "value", str(o.status))
+        return {"status": st, "filled_qty": _q(o.filled_qty),
+                "price": float(o.filled_avg_price) if o.filled_avg_price else 0.0}
+
+    def cancel_stop(self, order_id: str) -> dict:
+        """Cancela el stop de protección y espera a saber cómo quedó (cancelado, o ejecutado justo antes)."""
+        try:
+            self.trading.cancel_order_by_id(order_id)
+        except Exception:  # noqa: BLE001  ya ejecutado o ya cancelado: se mira su estado abajo
+            pass
+        end = _time.time() + 4
+        st = self.order_state(order_id)
+        while _time.time() < end and st["status"] not in ("filled", "canceled", "expired", "rejected", "done_for_day"):
+            _time.sleep(0.4)
+            st = self.order_state(order_id)
+        return st
 
     def cancel_open_orders(self) -> int:
         """Cancela las órdenes que hayan quedado vivas (p. ej. tras un cierre brusco del programa)."""

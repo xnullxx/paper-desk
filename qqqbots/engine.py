@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time as _time
 from datetime import date, datetime, time, timedelta
 
-from . import config
+from . import config, livecheck
 from .store import Store
+from .supervisor import keep_awake
 from .telegram import Telegram
 
 log = logging.getLogger("qqqbots")
@@ -51,12 +53,99 @@ class _Side:
                 self.trader.alert(f"{self.label}: error (los demás bots siguen): {type(e).__name__}: {str(e)[:150]}")
 
 
+RISK_DEFAULTS = {"max_daily_loss": 0.0, "max_exposure": 0.0, "server_stops": False}
+
+
+def risk_settings(system: Store) -> dict:
+    """Límites de toda la cuenta (Ajustes → Funcionamiento y riesgo). 0 = sin límite."""
+    try:
+        d = json.loads(system.get_meta("risk") or "{}")
+    except ValueError:
+        d = {}
+    return {**RISK_DEFAULTS, **{k: v for k, v in d.items() if k in RISK_DEFAULTS}}
+
+
+def save_risk(system: Store, patch: dict) -> dict:
+    cur = risk_settings(system)
+    for k in ("max_daily_loss", "max_exposure"):
+        if k in patch:
+            try:
+                cur[k] = max(0.0, min(1e7, float(patch[k] or 0)))
+            except (TypeError, ValueError):
+                pass
+    if "server_stops" in patch:
+        cur["server_stops"] = bool(patch["server_stops"])
+    system.set_meta("risk", json.dumps(cur))
+    return cur
+
+
+class Risk:
+    """Límites para toda la cuenta: pérdida máxima del día sumando todos los bots (al llegar, vende todo y pausa) y
+    dinero invertido a la vez como máximo (no deja abrir más)."""
+
+    def __init__(self, system: Store):
+        self.system = system
+        self.bots = None
+        self.now = lambda: datetime.now(config.ET)
+
+    @property
+    def settings(self) -> dict:
+        return risk_settings(self.system)
+
+    def tripped(self, day: date) -> bool:
+        return self.system.get_meta("risk_tripped") == day.isoformat()
+
+    def invested(self, exclude=None) -> float:
+        return sum(t.position["qty"] * (t.position.get("bid") or t.position["buy"])
+                   for t in (self.bots.traders() if self.bots else []) if t is not exclude and t.position)
+
+    def gate(self, trader, cost: float) -> str | None:
+        st = self.settings
+        today = self.now().date()
+        if st["max_daily_loss"] and self.tripped(today):
+            return "account daily loss limit reached"
+        if st["max_exposure"]:
+            inv = self.invested(trader)
+            if inv + cost > st["max_exposure"]:
+                return f"account limit: ${inv:,.0f} already invested (max ${st['max_exposure']:,.0f})"
+        return None
+
+    def today_pnl(self, day: date) -> float:
+        total = 0.0
+        for t in (self.bots.traders() if self.bots else []):
+            total += t.today_stats(day)["pnl"]
+            if t.position and t.position.get("bid"):
+                total += (t.position["bid"] - t.position["buy"]) * t.position["qty"]
+        return round(total, 2)
+
+    def check(self, now: datetime, alert) -> bool:
+        """Si la pérdida de hoy (cerrado + abierto) llega al límite: vende todo, pausa todos los bots y avisa."""
+        lim = self.settings["max_daily_loss"]
+        if not lim or self.tripped(now.date()):
+            return False
+        pnl = self.today_pnl(now.date())
+        if pnl > -lim:
+            return False
+        self.system.set_meta("risk_tripped", now.date().isoformat())
+        for t in self.bots.traders():
+            t.store.update_desk({"paused": True})
+            if t.position:
+                t.store.push_command("flatten", src="account limit")
+        alert(f"Límite de pérdida diaria de la cuenta alcanzado ({pnl:+.2f} $; máximo −{lim:,.2f} $): "
+              "vendo todo lo abierto y pauso todos los bots. Hoy ya no abren más operaciones; para mañana, "
+              "reactívalos en Ajustes o con /reanudar.")
+        return True
+
+
 class Bots:
     """Los bots en marcha: los NOISE fijos y los creados en el panel (se arrancan o retiran sin reiniciar)."""
 
-    def __init__(self, broker, make_tg=None):
+    def __init__(self, broker, make_tg=None, risk: Risk | None = None):
         from .noise_live import SPECS, NoiseTrader, describe
 
+        self.risk = risk
+        if risk:
+            risk.bots = self
         self.broker = broker
         self.make_tg = make_tg or (lambda store, prefix: Telegram(store=store, prefix=prefix))
         self.sides: list[_Side] = []
@@ -64,10 +153,16 @@ class Bots:
         for mode, spec in SPECS.items():
             st = Store(mode)
             t = NoiseTrader(st, broker, self.make_tg(st, spec["tag"]), spec=spec)
+            self.decorate(t)
             self.sides.append(_Side(t, spec["name"]))
             ds = st.get_desk()
             log.info("%s: capital inicial $%.2f · ahora $%.2f%s%s · %s", spec["name"], ds.capital, t.equity(),
                      " (reinvierte)" if ds.compound else "", " · EN PAUSA" if ds.paused else "", describe(spec, t.cfg))
+
+    def decorate(self, t) -> None:
+        if self.risk:
+            t.risk_gate = self.risk.gate
+            t.server_stops = lambda: self.risk.settings["server_stops"]
 
     def set_broker(self, broker) -> None:
         self.broker = broker
@@ -89,6 +184,7 @@ class Bots:
                 st = Store(bid)
                 spec = CB.spec_for(bot)
                 t = CB.CustomTrader(st, self.broker, self.make_tg(st, spec["tag"]), bid)
+                self.decorate(t)
                 s = _Side(t, bot["name"])
                 self.custom[bid] = s
                 self.sides.append(s)
@@ -175,6 +271,7 @@ def write_health(system: Store, tg: Telegram, clock, now: datetime, state: str, 
         "next_close": clock.next_close.astimezone(config.ET).isoformat() if clock else None,
         "is_open": bool(clock.is_open) if clock else None,
         "account": wd.account,
+        "supervised": os.environ.get("QQQBOTS_SUPERVISED") == "1",
     }
     system.set_meta("health", json.dumps(h))
 
@@ -226,7 +323,8 @@ def run_live(with_web: bool = True) -> None:
         log.warning("Telegram sin conectar: se conecta en el panel (Ajustes → Conexiones)")
     broker = connect(system, tg, wd)
     keys = alpaca_keys()
-    bots = Bots(broker)
+    risk = Risk(system)
+    bots = Bots(broker, risk=risk)
     try:
         n = broker.cancel_open_orders()
         if n:
@@ -261,6 +359,22 @@ def run_live(with_web: bool = True) -> None:
                     log.exception("No pude leer los bots creados")
 
             if not clock.is_open:
+                keep_awake(False)
+                # informe "real frente a simulado", una vez, ~25 min después del cierre (datos completos del día)
+                if current_day and now.date() == current_day and system.get_meta("livecheck_day") != current_day.isoformat():
+                    sess = max((t.session_min for t in bots.traders()), default=390)
+                    if now >= datetime.combine(current_day, time(9, 30), config.ET) + timedelta(minutes=sess + 25):
+                        system.set_meta("livecheck_day", current_day.isoformat())
+                        lines = []
+                        for t in bots.traders():
+                            r = livecheck.run(t, current_day)
+                            if r.get("error"):
+                                lines.append(f"<b>{t.name}</b>: sin informe ({r['error'][:80]})")
+                            else:
+                                lines.append(f"<b>{t.name}</b>: real {r['live']['pnl']:+.2f} $ ({r['live']['n']} op.) · "
+                                             f"simulado {r['sim']['pnl']:+.2f} $ ({r['sim']['n']} op.)")
+                        if lines:
+                            tg.send("🔬 <b>Real frente a simulado</b> (hoy)\n" + "\n".join(lines))
                 # tras el cierre (también los días de cierre anticipado a las 13:00): resumen del día, una vez
                 if current_day and system.get_meta("summary_day") != current_day.isoformat() \
                         and now.date() == current_day and now.time() >= time(12, 0):
@@ -276,6 +390,7 @@ def run_live(with_web: bool = True) -> None:
                 _time.sleep(max(5, min(10, wait)))
                 continue
 
+            keep_awake(True)
             today = now.date()
             if current_day != today:
                 current_day, last_bar_t = today, None
@@ -318,6 +433,7 @@ def run_live(with_web: bool = True) -> None:
                     last_bar_t = ref[-1].t
 
             bots.each(lambda t: t.on_tick(now, close_t))
+            risk.check(now, wd.alert)
             bots.each(lambda t: t.process_commands(now, can_trade=True))
             if _time.monotonic() - last_rec >= config.RECONCILE_EVERY_S:
                 last_rec = _time.monotonic()

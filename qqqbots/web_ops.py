@@ -1,0 +1,68 @@
+"""Panel → Ajustes → Funcionamiento y riesgo, e informe "real frente a simulado".
+
+    GET  /api/v2/ops                 límites de la cuenta, resultado de hoy, arranque automático, supervisor
+    POST /api/v2/risk                {max_daily_loss, max_exposure, server_stops}
+    POST /api/v2/autostart           {on: true|false}
+    GET  /api/v2/livecheck/{mode}    informe del último día (o ?day=AAAA-MM-DD)
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+
+from fastapi import Body, FastAPI, HTTPException
+
+from . import config
+
+
+def register(app: FastAPI, st) -> None:
+    from .engine import risk_settings, save_risk
+
+    def bot_modes() -> list[str]:
+        from . import custom_bots as CB
+        from .noise_live import SPECS
+        return list(SPECS) + [b["id"] for b in CB.load_all() if b.get("active")]
+
+    @app.get("/api/v2/ops")
+    def ops():
+        from .supervisor import autostart
+        system = st("system")
+        today = datetime.now(config.ET).date().isoformat()
+        pnl, invested = 0.0, 0.0
+        for m in bot_modes():
+            s = st(m)
+            pnl += sum(t["pnl"] or 0 for t in s.trades(today, today) if t["status"] == "closed")
+            for v in s.statuses().values():
+                p = (v or {}).get("position")
+                if p:
+                    pnl += p.get("unreal") or 0
+                    invested += (p.get("bid") or p.get("entry") or 0) * (p.get("qty") or 0)
+        health = json.loads(system.get_meta("health") or "null") or {}
+        return {"risk": risk_settings(system), "today_pnl": round(pnl, 2), "invested": round(invested, 2),
+                "tripped": system.get_meta("risk_tripped") == today, "autostart": autostart("status"),
+                "supervised": bool(health.get("supervised"))}
+
+    @app.post("/api/v2/risk")
+    def set_risk(body: dict = Body(...)):
+        system = st("system")
+        new = save_risk(system, body)
+        system.event("system", "cmd", f"límites de la cuenta cambiados desde el panel: {new}")
+        return new
+
+    @app.post("/api/v2/autostart")
+    def set_autostart(body: dict = Body(...)):
+        from .supervisor import autostart
+        r = autostart("on" if body.get("on") else "off")
+        if r.get("error"):
+            raise HTTPException(400, r["error"])
+        return r
+
+    @app.get("/api/v2/livecheck/{mode}")
+    def livecheck(mode: str, day: str | None = None):
+        s = st(mode)
+        if day:
+            raw = s.get_meta(f"livecheck_{day}")
+        else:
+            days = [d for d in s.days()][::-1][:10]
+            raw = next((s.get_meta(f"livecheck_{d}") for d in days if s.get_meta(f"livecheck_{d}")), None)
+        return json.loads(raw) if raw else None

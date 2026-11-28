@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time as _time
 from datetime import date, datetime, time, timedelta
 
 from . import config
@@ -86,6 +87,11 @@ class NoiseTrader:
         self.last_exit_min: float | None = None
         self._sell_alerted = False
         self.zones: list[dict] = []  # zona de cada comprobación de hoy (para el gráfico del panel)
+        # los pone el programa principal (engine): límites de toda la cuenta y stop dentro de Alpaca
+        self.risk_gate = None                    # (bot, coste) -> motivo para no abrir, o None
+        self.server_stops = lambda: False        # ¿dejar también el stop puesto en Alpaca?
+        self._stop_alerted = False
+        self._stop_checked = 0.0
 
     # ------------------------------------------------------------------ ajustes
     @property
@@ -157,6 +163,16 @@ class NoiseTrader:
                 self.position = {"id": tr["id"], "etf": tr["contract"], "side": tr["side"], "qty": qty,
                                  "buy": tr["buy_price"], "time": datetime.fromisoformat(tr["buy_time"]),
                                  "und": tr["und_buy"], "bid": 0.0, "ask": 0.0, "peak": tr["buy_price"]}
+                oid = self.store.get_meta(f"stop_{tr['id']}")
+                try:
+                    alive = bool(oid) and self.broker.order_state(oid)["status"] in ("new", "accepted", "held",
+                                                                                   "pending_new", "accepted_for_bidding")
+                except Exception:  # noqa: BLE001
+                    alive = False
+                if alive:
+                    self.position["stop_order"] = oid
+                else:
+                    self._place_server_stop(self.cfg, None)
                 log.info("%s: recuperada posición %s× %s", self.name, fmt_qty(qty), tr["contract"])
             elif qty > 0:
                 self.alert(f"{self.name}: {fmt_qty(qty)} {tr['contract']} from {tr['day']} still held at Alpaca. Check it.")
@@ -276,6 +292,11 @@ class NoiseTrader:
         if not qty:
             self._log(now, label, side, f"blocked: capital ${self.capital:.2f} below $1 order")
             return
+        why = self.risk_gate(self, qty * ask) if self.risk_gate else None
+        if why:
+            self.blocked = why
+            self._log(now, label, side, f"skipped: {why}")
+            return
         try:
             fill = self.broker.buy(sym, qty, bid, ask)
         except Exception as e:  # noqa: BLE001
@@ -299,6 +320,7 @@ class NoiseTrader:
         self.position = {"id": tid, "etf": sym, "side": side, "qty": filled, "buy": price, "time": now, "und": und,
                          "bid": bid, "ask": ask, "peak": bid}
         self.trades_today += 1
+        self._place_server_stop(cfg, now)
         self._log(now, label, side, "traded")
         log.info("%s BUY %s× %s @ %.2f (zona %s)", self.name, fmt_qty(filled), sym, price, self.last_zone)
         self.tg.send(tg.msg_bought(row, now))
@@ -315,6 +337,15 @@ class NoiseTrader:
         if not p["bid"]:
             return
         p["peak"] = max(p.get("peak") or 0, p["bid"])
+        if p.get("stop_order") and _time.monotonic() - self._stop_checked > 15:  # ¿lo vendió ya el stop de Alpaca?
+            self._stop_checked = _time.monotonic()
+            try:
+                st = self.broker.order_state(p["stop_order"])
+            except Exception:  # noqa: BLE001
+                st = None
+            if st and st["status"] == "filled":
+                self._record_close(p, st["price"] or p["bid"], p["stop_order"], "Stop loss", now, p["bid"], p["ask"])
+                return
         reason = R.tick_exit(self.cfg, p["buy"], p["bid"], p["peak"], (now - p["time"]).total_seconds() / 60,
                              (close_t - now).total_seconds() / 60)
         if reason:
@@ -326,6 +357,19 @@ class NoiseTrader:
             return False
         q = self.broker.quote(p["etf"])
         bid, ask = q if q else (p["bid"], p["ask"] or p["bid"])
+        if p.get("stop_order"):  # primero quitar el stop de Alpaca (si no, las acciones están "reservadas")
+            try:
+                st = self.broker.cancel_stop(p["stop_order"])
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s: no pude cancelar el stop de Alpaca: %s", self.name, e)
+                return False
+            if st["status"] == "filled":
+                self._record_close(p, st["price"] or bid, p["stop_order"], "Stop loss", now, bid, ask)
+                return True
+            if st["status"] not in ("canceled", "expired", "rejected", "done_for_day"):
+                return False  # todavía vivo: se reintenta en el próximo precio
+            p["stop_order"] = None
+            self.store.set_meta(f"stop_{p['id']}", "")
         try:
             fill = self.broker.sell(p["etf"], p["qty"], bid, ask, urgent=True)
         except Exception as e:  # noqa: BLE001
@@ -337,6 +381,10 @@ class NoiseTrader:
                 self.alert(f"{self.name}: could not sell {fmt_qty(p['qty'])} {p['etf']} ({reason}). Retrying.", now)
             return False
         price, order_id = fill
+        self._record_close(p, price, order_id, reason, now, bid, ask)
+        return True
+
+    def _record_close(self, p: dict, price: float, order_id: str, reason: str, now: datetime, bid, ask) -> None:
         pnl = (price - p["buy"]) * p["qty"]
         mid = (bid + ask) / 2 if bid and ask else price
         self.store.close_trade(p["id"], {
@@ -351,7 +399,22 @@ class NoiseTrader:
         log.info("%s SELL %s× %s @ %.2f %s (%+.2f$)", self.name, fmt_qty(p["qty"]), p["etf"], price, reason, pnl)
         self.tg.send(tg.msg_sold(self.store.trade(p["id"]), now))
         self.publish_status(now)
-        return True
+
+    def _place_server_stop(self, cfg, now: datetime) -> None:
+        """Deja también el stop de pérdida puesto en Alpaca (si está activado): así se ejecuta aunque el programa
+        o el ordenador se apaguen. Si Alpaca no lo acepta, avisa una vez y el programa sigue vigilándolo."""
+        p = self.position
+        if not (p and cfg.stop_loss and self.server_stops() and hasattr(self.broker, "place_stop")):
+            return
+        try:
+            oid = self.broker.place_stop(p["etf"], p["qty"], p["buy"] * (1 - cfg.stop_loss))
+            p["stop_order"] = oid
+            self.store.set_meta(f"stop_{p['id']}", oid)
+        except Exception as e:  # noqa: BLE001
+            if not self._stop_alerted:
+                self._stop_alerted = True
+                self.alert(f"{self.name}: Alpaca did not accept the protective stop order ({str(e)[:120]}). "
+                           "The program keeps watching the stop itself.", now)
 
     def flatten(self, reason: str, now: datetime) -> None:
         if self.position:

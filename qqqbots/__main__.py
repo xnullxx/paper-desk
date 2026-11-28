@@ -1,6 +1,8 @@
 """Línea de comandos de qqqbots.
 
   python -m qqqbots run              bots en vivo contra Alpaca PAPER + panel web
+  python -m qqqbots supervise        lo mismo, pero lo vuelve a arrancar si se cae o se cuelga (y avisa)
+  python -m qqqbots autostart on     arrancar solo (con supervisor) al iniciar sesión en Windows (off / status)
   python -m qqqbots dashboard        solo el panel web
   python -m qqqbots telegram-setup   detecta tu chat de Telegram y lo guarda en .env
   python -m qqqbots check            comprueba las claves de Alpaca y la cuenta paper
@@ -24,6 +26,9 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="Bots en vivo (Alpaca paper) + panel")
     r.add_argument("--no-web", action="store_true", help="Sin panel web")
+    sub.add_parser("supervise", help="Bots en vivo con reinicio automático si se caen o se cuelgan")
+    au = sub.add_parser("autostart", help="Arranque automático al iniciar sesión en Windows")
+    au.add_argument("action", choices=["on", "off", "status"])
     d = sub.add_parser("dashboard", help="Solo el panel web")
     d.add_argument("--port", type=int, help="Puerto (por defecto el de .env)")
     sub.add_parser("telegram-setup", help="Configura el chat de Telegram")
@@ -33,6 +38,16 @@ def main() -> None:
     if a.cmd == "run":
         from .engine import run_live
         run_live(with_web=not a.no_web)
+    elif a.cmd == "supervise":
+        from .supervisor import supervise
+        supervise()
+    elif a.cmd == "autostart":
+        from .supervisor import autostart
+        r = autostart(a.action)
+        if r.get("error"):
+            print(r["error"])
+        else:
+            print(("Arranque automático ACTIVADO" if r["on"] else "Arranque automático desactivado") + f" ({r['file']})")
     elif a.cmd == "dashboard":
         import uvicorn
 

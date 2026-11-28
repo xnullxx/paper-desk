@@ -315,6 +315,7 @@ async function loadDetail() {
   S.det = d;
   if (!S.day) S.day = d.day;
   renderDetail();
+  if (typeof renderLiveCheck === "function") renderLiveCheck(S.mode);  // ops.js
 }
 function renderDetail() {
   const d = S.det, ov = S.ov;
@@ -463,6 +464,7 @@ async function renderAjustes() {
   </article>`).join("");
   $("#togNotify").classList.toggle("on", S.notify);
   await renderConn();  // conn.js
+  await renderOps();   // ops.js
 }
 
 // ------------------------------------------------------------------ EDITOR DE LA ESTRATEGIA DE UN BOT
@@ -726,8 +728,10 @@ async function refresh(full = false) {
     S.ov = await api("/api/v2/overview");
   } catch (e) {
     $("#market").innerHTML = `<span class="neg"><span class="dot red"></span><b>No puedo hablar con el programa</b> (¿está cerrado?)</span>`;
+    S.offline = true;
     return;
   }
+  if (S.offline) { S.offline = false; full = true; }  // vuelve tras un corte: redibujar la vista entera
   renderHeader();
   renderNav();
   notifyChanges();

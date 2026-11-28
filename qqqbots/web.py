@@ -76,6 +76,8 @@ def create_app() -> FastAPI:
     register_custom(app, st)
     from .connections import register as register_connections
     register_connections(app, st)
+    from .web_ops import register as register_ops
+    register_ops(app, st)
 
     def bot_store(mode: str | None) -> Store:
         if mode == "system":
