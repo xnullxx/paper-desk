@@ -1,0 +1,19 @@
+# --- Privado: tus estrategias, investigación y datos (solo en este ordenador)
+privado/
+qqqbots_data/
+
+# --- Secretos (las claves se ponen en el panel: Ajustes → Conexiones)
+.env
+.env.*
+!.env.example
+
+# --- Python
+.venv/
+__pycache__/
+*.pyc
+
+# --- Varios
+*.db
+*.db-journal
+*.log
+.claude/

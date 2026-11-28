@@ -1,0 +1,442 @@
+"""Bots de zona de ruido en vivo (Alpaca paper). Qué bots hay y su configuración por defecto: strategies.py.
+
+Las reglas están en noise_rules.py (las mismas que usa la simulación) y lo que se cambie en Ajustes del panel se
+guarda en la base de cada bot (meta "noise_cfg"). En cada comprobación mira el cierre de ese minuto del índice y su
+zona normal del día:
+      techo = max(apertura, cierre de ayer) × (1 + σ)   suelo = min(apertura, cierre de ayer) × (1 − σ)
+  σ = movimiento medio desde la apertura hasta esa hora en los últimos N días (velas históricas).
+Por encima del techo compra el ETF alcista; por debajo del suelo, el inverso (fracciones). Siempre vende antes del
+cierre; antes, si salta un stop u otra salida configurada. Capital: el inicial más todo lo ganado o perdido hasta
+ayer si "reinvertir" está activo.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date, datetime, time, timedelta
+
+from . import config
+from . import noise_rules as R
+from . import telegram as tg
+from .telegram import fmt_qty
+from .noise import Day
+from .strategies import bot_specs
+
+log = logging.getLogger("qqqbots")
+
+# Un bot por entrada: señales del índice, compras con su ETF alcista / inverso. Clave = modo del panel y base.
+SPECS = bot_specs()
+FIRST = next(iter(SPECS))
+
+
+def default_cfg(spec: dict) -> R.NoiseConfig:
+    return R.NoiseConfig.from_dict(spec.get("config"))
+
+
+def describe(spec: dict | None = None, cfg: R.NoiseConfig | None = None) -> str:
+    spec = spec or SPECS[FIRST]
+    cfg = cfg or default_cfg(spec)
+    bull, bear = spec["pairs"].get(cfg.leverage, (spec["bull"], spec["bear"]))
+    return R.describe(cfg, bull, bear, spec["und"])
+
+
+def days_from_bars(bars) -> list[Day]:
+    """Velas de 1 min (Bar) -> días (Day) por minuto desde las 9:30, como en la simulación."""
+    by: dict[date, Day] = {}
+    for b in bars:
+        k = (b.t.hour - 9) * 60 + b.t.minute - 30
+        if not 0 <= k < 390:
+            continue
+        d = by.setdefault(b.t.date(), Day(b.t.date(), 390))
+        d.o[k], d.h[k], d.l[k], d.c[k], d.v[k] = b.o, b.h, b.l, b.c, b.v
+    from .noise import session_lengths
+    session_lengths(by)  # días de cierre anticipado: solo hasta las 13:00 (calendario oficial)
+    return [by[d] for d in sorted(by)]
+
+
+def label_of(m: int) -> str:
+    return f"{9 + (30 + m) // 60}:{(30 + m) % 60:02d}"
+
+
+class NoiseTrader:
+    def __init__(self, store, broker, notifier: tg.Telegram, history_loader=None, spec: dict | None = None,
+                 session_fn=None):
+        from .noise import market_calendar
+        self.session_fn = session_fn or (lambda d: market_calendar(d, d).get(d, 390))
+        self.store, self.broker, self.tg = store, broker, notifier
+        self.spec = spec or SPECS[FIRST]
+        self.name, self.color, self.und = self.spec["name"], self.spec["color"], self.spec["und"]
+        self.last_und = 0.0
+        self.load_history = history_loader or (lambda today, n=60: _load_history(today, self.und, n))
+        self.day: date | None = None
+        self.hist: list[Day] = []
+        self.prev_closes: list[float] = []
+        self.prev_close: float | None = None
+        self.capital = 0.0
+        self.session_min = 390
+        self.position: dict | None = None
+        self.done_marks: set[int] = set()
+        self.last_zone: dict | None = None
+        self.last_signal: str | None = None
+        self.blocked: str | None = None
+        self.sides: set | None = None
+        self.day_note: str | None = None
+        self.trades_today = 0
+        self.stopped_today = False
+        self.last_exit_min: float | None = None
+        self._sell_alerted = False
+        self.zones: list[dict] = []  # zona de cada comprobación de hoy (para el gráfico del panel)
+
+    # ------------------------------------------------------------------ ajustes
+    @property
+    def cfg(self) -> R.NoiseConfig:
+        return R.load(self.store, self.spec.get("config"))
+
+    @property
+    def etfs(self) -> tuple[str, str]:
+        return self.spec["pairs"].get(self.cfg.leverage, (self.spec["bull"], self.spec["bear"]))
+
+    @property
+    def ds(self) -> config.DeskSettings:
+        return self.store.get_desk()
+
+    @property
+    def active(self) -> bool:
+        return not self.ds.paused
+
+    def equity(self) -> float:
+        ds = self.ds
+        if not ds.compound:
+            return float(ds.capital)
+        done = sum(t["pnl"] or 0 for t in self.store.trades() if t["status"] == "closed" and t["bot"] == self.name)
+        return round(float(ds.capital) + done, 2)
+
+    def alert(self, text: str, now: datetime | None = None) -> None:
+        self.store.event("desk", "alert", text, now)
+        log.warning(text)
+        self.tg.send(f"⚠️ {text}")
+
+    # ------------------------------------------------------------------ día
+    def start_day(self, today: date, now: datetime | None = None) -> None:
+        cfg = self.cfg
+        self.day = today
+        self.done_marks = set()
+        self.zones = []
+        self.last_zone = self.blocked = self.sides = self.day_note = None
+        self._sell_alerted = False
+        try:  # minutos de la sesión de hoy (210 si cierra a las 13:00): no decide a la hora del cierre ni después
+            self.session_min = self.session_fn(today)
+        except Exception:  # noqa: BLE001
+            self.session_min = 390
+        need = max(cfg.lookback, cfg.trend_ma, 20)
+        try:
+            days = [d for d in self.load_history(today, int(need * 1.6) + 15) if d.d < today]
+        except TypeError:  # cargadores de prueba con un solo argumento
+            days = [d for d in self.load_history(today) if d.d < today]
+        self.hist = days[-cfg.lookback:]
+        self.prev_closes = [d.last for d in days if d.last]
+        self.prev_close = days[-1].last if days else None
+        self.capital = self.equity()
+        today_tr = [t for t in self.store.trades(today.isoformat(), today.isoformat()) if t["bot"] == self.name]
+        self.trades_today = len(today_tr)
+        self.stopped_today = any(t["exit_reason"] in ("Stop loss", "Emergency stop") for t in today_tr)
+        sells = [datetime.fromisoformat(t["sell_time"]) for t in today_tr if t["sell_time"]]
+        self.last_exit_min = ((max(sells) - datetime.combine(today, time(9, 30), max(sells).tzinfo)).total_seconds() / 60
+                              if sells else None)
+        self._restore()
+        log.info("%s: día %s · capital $%.2f · %d días de historia · cierre anterior %s", self.name, today, self.capital,
+                 len(self.hist), self.prev_close)
+
+    def _restore(self) -> None:
+        for tr in self.store.open_trades():
+            if tr["bot"] != self.name:
+                continue
+            held = self.broker.has_position(tr["contract"])
+            qty = min(held, tr["qty"] or 0)
+            if qty > 0 and tr["day"] == (self.day.isoformat() if self.day else None):
+                self.position = {"id": tr["id"], "etf": tr["contract"], "side": tr["side"], "qty": qty,
+                                 "buy": tr["buy_price"], "time": datetime.fromisoformat(tr["buy_time"]),
+                                 "und": tr["und_buy"], "bid": 0.0, "ask": 0.0, "peak": tr["buy_price"]}
+                log.info("%s: recuperada posición %s× %s", self.name, fmt_qty(qty), tr["contract"])
+            elif qty > 0:
+                self.alert(f"{self.name}: {fmt_qty(qty)} {tr['contract']} from {tr['day']} still held at Alpaca. Check it.")
+            else:
+                self.store.close_trade(tr["id"], {"exit_reason": "Reconciled (no position at broker)", "pnl": 0.0,
+                                                  "pnl_pct": 0.0, "sell_time": datetime.now(config.ET).isoformat()})
+
+    # ------------------------------------------------------------------ velas de hoy: decisiones
+    def on_bars(self, warm: list, today_bars: list, now: datetime, entries_open: bool = True) -> None:
+        """Llamar con cada vela nueva cerrada. Decide en las horas de comprobación."""
+        if not today_bars or self.prev_close is None:
+            return
+        cfg = self.cfg
+        self.last_und = today_bars[-1].c
+        self._today = today_bars
+        op = today_bars[0].o
+        if self.sides is None:
+            self.sides, self.day_note = R.day_sides(cfg, op, self.prev_close, self.prev_closes)
+        if not self.zones:
+            self._plan_zones(op, now.date(), cfg)
+        kmin = lambda b: (b.t.hour - 9) * 60 + b.t.minute - 30  # noqa: E731
+        k_last = kmin(today_bars[-1])
+        for m in cfg.marks(self.session_min):
+            k = m - 1
+            mark_t = datetime.combine(now.date(), time(9, 30), now.tzinfo) + timedelta(minutes=m)
+            # espera a la vela que cierra en la hora de comprobación; si en ese minuto no hubo operaciones en el
+            # feed gratuito, decide al minuto siguiente con la última vela que haya
+            if m in self.done_marks or now < mark_t or (k_last < k and now < mark_t + timedelta(seconds=60)):
+                continue
+            self.done_marks.add(m)
+            upto = [b for b in today_bars if kmin(b) <= k]
+            if not upto or now - mark_t > timedelta(minutes=3):  # arranque a media sesión: no decidir tarde
+                continue
+            px = upto[-1].c
+            label = label_of(m)
+            z = R.zone(self.hist, k, op, self.prev_close, cfg)
+            if not z:
+                self._log(now, label, None, f"no history ({len(self.hist)} days)")
+                continue
+            lb, ub, sigma = z
+            vw = _vwap(upto)
+            self.last_zone = {"time": label, "low": round(lb, 2), "high": round(ub, 2), "price": px,
+                              "sigma": round(sigma, 5), "vwap": round(vw, 2) if vw else None}
+            pos_side = self.position["side"] if self.position else None
+            acts = R.at_check(cfg, pos_side, px, lb, ub, vw, self.sides or set(), self.trades_today, self.stopped_today)
+            logged = False
+            for act, arg in acts:
+                if act == "hold":
+                    brk = "CALL" if px > ub else "PUT" if px < lb else None
+                    self._log(now, label, brk, "already in a trade" if brk else f"holding (inside zone {lb:.2f}–{ub:.2f})")
+                    logged = True
+                elif act == "inside":
+                    if not logged:
+                        self._log(now, label, None, f"inside zone ({lb:.2f}–{ub:.2f})")
+                    logged = True
+                elif act == "close":
+                    self.close(arg, now)
+                    self._log(now, label, pos_side, f"closed ({arg})")
+                    logged = True
+                elif act == "skip":
+                    note = self.day_note or arg
+                    self._log(now, label, "CALL" if px > ub else "PUT", f"skipped: {note}")
+                    logged = True
+                elif act == "open":
+                    self.last_signal = f"Noise breakout {arg} @ {label}"
+                    close_dt = datetime.combine(now.date(), time(9, 30), now.tzinfo) + timedelta(minutes=self.session_min)
+                    if self.position:
+                        self._log(now, label, arg, "already in a trade")
+                    elif close_dt - now <= timedelta(minutes=cfg.close_before_min + 1):
+                        self._log(now, label, arg, "entries closed (end of day)")
+                    elif not self.active:
+                        self.blocked = f"Noise breakout {arg} skipped: paused"
+                        self._log(now, label, arg, "desk paused")
+                    else:
+                        self._open(arg, px, now, label, cfg)
+                    logged = True
+
+    def _plan_zones(self, op: float, day: date, cfg: R.NoiseConfig) -> None:
+        """Con la apertura ya conocida, la zona de cada comprobación del día queda fijada: se guarda para el panel."""
+        out = []
+        for m in cfg.marks(self.session_min):
+            z = R.zone(self.hist, m - 1, op, self.prev_close, cfg)
+            if z:
+                out.append({"time": label_of(m), "minute": m, "low": round(z[0], 2), "high": round(z[1], 2),
+                            "sigma": round(z[2], 5)})
+        self.zones = out
+        self.store.set_meta(f"zones_{day.isoformat()}", json.dumps({"open": op, "prev_close": self.prev_close,
+                                                                     "zones": out, "note": self.day_note}))
+
+    def _log(self, now: datetime, label: str, side: str | None, action: str) -> None:
+        self.store.log_signal({"ts": now.isoformat(), "day": now.date().isoformat(), "bot": self.name,
+                               "signal": f"Noise check {label}", "side": side or "—", "contract": None, "bid": None,
+                               "ask": None, "spread_pct": None, "action": action})
+
+    def _trade_labels(self, side: str, label: str) -> tuple[str, str]:
+        """(estrategia, señal) que se guardan con la operación."""
+        return "Noise breakout", f"Noise breakout {label}"
+
+    def _open(self, side: str, und: float, now: datetime, label: str, cfg: R.NoiseConfig) -> None:
+        bull, bear = self.etfs
+        sym = bull if side == "CALL" else bear
+        q = self.broker.quote(sym)
+        if not q:
+            self._log(now, label, side, f"no quote for {sym}")
+            return
+        bid, ask = q
+        qty = R.qty_for(self.capital, cfg, ask)
+        if not qty:
+            self._log(now, label, side, f"blocked: capital ${self.capital:.2f} below $1 order")
+            return
+        try:
+            fill = self.broker.buy(sym, qty, bid, ask)
+        except Exception as e:  # noqa: BLE001
+            self.alert(f"{self.name}: buy order for {sym} was rejected ({str(e)[:150]}).", now)
+            self._log(now, label, side, "order error")
+            return
+        if not fill:
+            self._log(now, label, side, "not filled")
+            return
+        price, filled, order_id = fill
+        vw = _vwap([b for b in self._today if b.t <= now]) if getattr(self, "_today", None) else None
+        mid = (bid + ask) / 2
+        strategy, signal = self._trade_labels(side, label)
+        row = {"bot": self.name, "side": side, "strategy": strategy, "signal": signal,
+               "signal_key": "noise", "kind": "trend", "marker": "N", "contract": sym, "strike": None, "expiry": None,
+               "qty": filled, "buy_time": now.isoformat(), "buy_price": price, "und_buy": und,
+               "vwap": vw,
+               "buy_order": order_id, "day": now.date().isoformat(),
+               "spread_buy": round((ask - bid) / mid, 4) if mid else None, "slip_buy": round(price - mid, 3)}
+        tid = self.store.open_trade(row)
+        self.position = {"id": tid, "etf": sym, "side": side, "qty": filled, "buy": price, "time": now, "und": und,
+                         "bid": bid, "ask": ask, "peak": bid}
+        self.trades_today += 1
+        self._log(now, label, side, "traded")
+        log.info("%s BUY %s× %s @ %.2f (zona %s)", self.name, fmt_qty(filled), sym, price, self.last_zone)
+        self.tg.send(tg.msg_bought(row, now))
+        self.publish_status(now)
+
+    # ------------------------------------------------------------------ comprobaciones de precio (cada ~2 s)
+    def on_tick(self, now: datetime, close_t: datetime) -> None:
+        p = self.position
+        if not p:
+            return
+        q = self.broker.quote(p["etf"])
+        if q:
+            p["bid"], p["ask"] = q
+        if not p["bid"]:
+            return
+        p["peak"] = max(p.get("peak") or 0, p["bid"])
+        reason = R.tick_exit(self.cfg, p["buy"], p["bid"], p["peak"], (now - p["time"]).total_seconds() / 60,
+                             (close_t - now).total_seconds() / 60)
+        if reason:
+            self.close(reason, now)
+
+    def close(self, reason: str, now: datetime) -> bool:
+        p = self.position
+        if not p:
+            return False
+        q = self.broker.quote(p["etf"])
+        bid, ask = q if q else (p["bid"], p["ask"] or p["bid"])
+        try:
+            fill = self.broker.sell(p["etf"], p["qty"], bid, ask, urgent=True)
+        except Exception as e:  # noqa: BLE001
+            log.warning("%s: venta de %s falló: %s", self.name, p["etf"], e)
+            fill = None
+        if not fill:
+            if not self._sell_alerted:
+                self._sell_alerted = True
+                self.alert(f"{self.name}: could not sell {fmt_qty(p['qty'])} {p['etf']} ({reason}). Retrying.", now)
+            return False
+        price, order_id = fill
+        pnl = (price - p["buy"]) * p["qty"]
+        mid = (bid + ask) / 2 if bid and ask else price
+        self.store.close_trade(p["id"], {
+            "sell_time": now.isoformat(), "sell_price": price, "held_s": (now - p["time"]).total_seconds(),
+            "exit_reason": reason, "pnl": round(pnl, 2), "pnl_pct": price / p["buy"] - 1,
+            "und_sell": self.last_und or None, "sell_order": order_id,
+            "spread_sell": round((ask - bid) / mid, 4) if bid and ask and mid else None,
+            "slip_sell": round(mid - price, 3)})
+        self.position = None
+        self.stopped_today = self.stopped_today or reason == "Stop loss"
+        self.last_exit_min = (now - datetime.combine(now.date(), time(9, 30), now.tzinfo)).total_seconds() / 60
+        log.info("%s SELL %s× %s @ %.2f %s (%+.2f$)", self.name, fmt_qty(p["qty"]), p["etf"], price, reason, pnl)
+        self.tg.send(tg.msg_sold(self.store.trade(p["id"]), now))
+        self.publish_status(now)
+        return True
+
+    def flatten(self, reason: str, now: datetime) -> None:
+        if self.position:
+            self.close(reason, now)
+
+    # ------------------------------------------------------------------ órdenes del panel / Telegram
+    def process_commands(self, now: datetime, can_trade: bool = True) -> None:
+        for c in self.store.pending_commands():
+            if c["cmd"] in ("flatten", "close"):
+                if not self.position:
+                    result = "no open position"
+                elif not can_trade:
+                    result = "market closed: nothing could be sent"
+                else:
+                    result = "closed" if self.close("Manual close", now) else "sell failed, retrying"
+            else:
+                result = f"unknown command {c['cmd']}"
+            self.store.finish_command(c["id"], result)
+            self.store.event("desk", "cmd", f"{c['cmd']} ({c['src']}): {result}", now)
+            self.tg.send(f"🧯 <b>{tg.html.escape(c['cmd'])}</b>: {tg.html.escape(result)}")
+
+    # ------------------------------------------------------------------ vigilancia y estado
+    def reconcile(self) -> None:
+        mine_syms = {s for pair in self.spec["pairs"].values() for s in pair}
+        held = self.broker.positions(mine_syms)
+        mine = {self.position["etf"]: self.position["qty"]} if self.position else {}
+        for sym in set(held) | set(mine):
+            if abs(held.get(sym, 0) - mine.get(sym, 0)) > 1e-4:
+                self.alert(f"{self.name}: position mismatch on {sym}: Alpaca has {held.get(sym, 0):g}, "
+                           f"the bot thinks {mine.get(sym, 0):g}. Check it in Alpaca.")
+
+    def today_stats(self, day: date | None = None) -> dict:
+        d = (day or self.day or datetime.now(config.ET).date()).isoformat()
+        tr = [t for t in self.store.trades(d, d) if t["bot"] == self.name and t["status"] == "closed"]
+        return {"pnl": round(sum(t["pnl"] or 0 for t in tr), 2), "trades": len(tr),
+                "wins": sum(1 for t in tr if (t["pnl"] or 0) > 0), "losses": sum(1 for t in tr if (t["pnl"] or 0) <= 0)}
+
+    def publish_status(self, now: datetime) -> None:
+        cfg = self.cfg
+        st = self.today_stats()
+        p = self.position
+        z = self.last_zone
+        if p:
+            g = (p["bid"] / p["buy"] - 1) if p["bid"] else 0.0
+            text = f"In {p['etf']} · {fmt_qty(p['qty'])} sh · {g * 100:+.2f}%"
+        elif not self.active:
+            text = "Paused"
+        elif z:
+            text = f"Flat · {z['time']} zone {z['low']:.2f}–{z['high']:.2f}, {self.und} {z['price']:.2f}"
+        else:
+            text = "Flat · waiting for the first check"
+        pos = None
+        if p:
+            bid = p["bid"] or p["buy"]
+            close_dt = datetime.combine(now.date(), time(9, 30), config.ET) + timedelta(minutes=self.session_min)
+            sell_at = close_dt - timedelta(minutes=cfg.close_before_min)
+            peak = p.get("peak") or p["buy"]
+            pos = {"side": p["side"], "qty": p["qty"], "strike": None, "contract": p["etf"], "expiry": None,
+                   "kind": "noise", "signal_key": "noise", "entry": p["buy"], "entry_time": p["time"].isoformat(),
+                   "bid": p["bid"], "ask": p["ask"] or None, "peak": peak,
+                   "unreal": round((bid - p["buy"]) * p["qty"], 2), "gain_pct": bid / p["buy"] - 1,
+                   "levels": {"stop": round(p["buy"] * (1 - cfg.stop_loss), 2) if cfg.stop_loss else None,
+                              "target": round(p["buy"] * (1 + cfg.take_profit), 2) if cfg.take_profit else None,
+                              "trail": round(peak * (1 - cfg.trailing), 2) if cfg.trailing else None, "lock": None},
+                   "time_stop": sell_at.isoformat(), "time_left_s": max(0, int((sell_at - now).total_seconds())),
+                   "cost": round(p["buy"] * p["qty"], 2), "instrument": "shares"}
+        self.store.set_status(self.name, {
+            "bot": self.name, "color": self.color, "text": text, "done": None, **st, "blocked": self.blocked,
+            "last_signal": self.last_signal, "position": pos, "setup": [], "zone": z, "zones": self.zones,
+            "day": self.day.isoformat() if self.day else None, "und_price": self.last_und or None,
+            "day_note": self.day_note, "sides": sorted(self.sides) if self.sides is not None else None,
+            "capital": self.capital or self.equity(), "price": z["price"] if z else None, "bar_time": None})
+
+    def summary(self, now: datetime) -> None:
+        st = self.today_stats(now.date())
+        eq = self.equity()
+        self.tg.send(f"📊 <b>{self.name}</b> today: {st['trades']} trade(s) · <b>{tg.money(st['pnl'])}</b>\n"
+                     f"Capital for the next session: <b>${eq:,.2f}</b>"
+                     + (" (reinvesting)" if self.ds.compound else ""))
+
+
+def _vwap(bars) -> float | None:
+    pv = vv = 0.0
+    for b in bars:
+        if b.v > 0:
+            pv += (b.h + b.l + b.c) / 3 * b.v
+            vv += b.v
+    return pv / vv if vv else None
+
+
+def _load_history(today: date, symbol: str = "QQQ", cal_days: int = 60) -> list[Day]:
+    """Velas de 1 min del índice de los últimos días naturales indicados (SIP histórico; hasta ayer)."""
+    from .noise import fetch_bars
+
+    end = today - timedelta(days=1)
+    bars = fetch_bars([symbol], today - timedelta(days=cal_days), end)[symbol]
+    return days_from_bars(bars)

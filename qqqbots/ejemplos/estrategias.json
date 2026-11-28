@@ -1,0 +1,10 @@
+{
+ "_info": "Ejemplo público. Copia este archivo a privado/estrategias.json (carpeta que no se sube al repositorio) y cambia los bots y sus parámetros. La configuración de aquí es la neutra del estudio de Zarattini, Aziz y Barbon (2024), sin optimizar.",
+ "bots": {
+  "noise": {
+   "name": "Zona de ruido", "und": "QQQ", "color": "#38bdf8", "tag": "🔵 ",
+   "config": {}
+  }
+ },
+ "templates": {}
+}

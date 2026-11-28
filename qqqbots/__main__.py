@@ -1,0 +1,58 @@
+"""Línea de comandos de qqqbots.
+
+  python -m qqqbots run              bots en vivo contra Alpaca PAPER + panel web
+  python -m qqqbots dashboard        solo el panel web
+  python -m qqqbots telegram-setup   detecta tu chat de Telegram y lo guarda en .env
+  python -m qqqbots check            comprueba las claves de Alpaca y la cuenta paper
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+
+
+def main() -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
+
+    ap = argparse.ArgumentParser(prog="qqqbots", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="Bots en vivo (Alpaca paper) + panel")
+    r.add_argument("--no-web", action="store_true", help="Sin panel web")
+    d = sub.add_parser("dashboard", help="Solo el panel web")
+    d.add_argument("--port", type=int, help="Puerto (por defecto el de .env)")
+    sub.add_parser("telegram-setup", help="Configura el chat de Telegram")
+    sub.add_parser("check", help="Comprueba la conexión con Alpaca")
+    a = ap.parse_args()
+
+    if a.cmd == "run":
+        from .engine import run_live
+        run_live(with_web=not a.no_web)
+    elif a.cmd == "dashboard":
+        import uvicorn
+
+        from . import config
+        from .web import create_app
+        port = a.port or config.DASHBOARD_PORT
+        print(f"Panel: http://{config.DASHBOARD_HOST}:{port}  (Ctrl+C para salir)")
+        uvicorn.run(create_app(), host=config.DASHBOARD_HOST, port=port, log_level="warning")
+    elif a.cmd == "telegram-setup":
+        from .telegram import setup_chat
+        setup_chat()
+    elif a.cmd == "check":
+        from .broker_alpaca import AlpacaBroker
+        b = AlpacaBroker()
+        acct = b.check()
+        print(f"Cuenta {'PAPER' if acct['paper'] else 'REAL'} · equity ${acct['equity']:,.2f} · "
+              f"poder de compra ${acct['buying_power']:,.2f}")
+        c = b.clock()
+        print(f"Mercado abierto: {c.is_open} · próxima apertura {c.next_open} · próximo cierre {c.next_close}")
+
+
+if __name__ == "__main__":
+    main()

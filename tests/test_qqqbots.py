@@ -1,0 +1,695 @@
+"""Pruebas de qqqbots (requiere el .venv del proyecto):  .\.venv\Scripts\python.exe -m unittest tests.test_qqqbots -v"""
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from qqqbots import config
+
+config.DATA_DIR = Path(tempfile.mkdtemp())
+config.ENV_FILE = config.DATA_DIR / ".env"  # las pruebas nunca tocan el .env de verdad
+config.PRIVATE_DIR = config.DATA_DIR / "privado"  # ni las estrategias privadas: usan el ejemplo público
+
+from qqqbots.indicators import Bar  # noqa: E402
+from qqqbots.store import Store  # noqa: E402
+
+T0 = datetime(2026, 11, 24, 9, 30, tzinfo=config.ET)
+HOURLY = ["10:00", "11:00", "12:00", "13:00", "14:00", "15:00"]
+
+
+def test_cfg(**kw):
+    """Configuración fija para las pruebas (no depende de los valores por defecto ni de las estrategias privadas)."""
+    from qqqbots import noise_rules as R
+    base = dict(checks=HOURLY, lookback=20, stop_loss=0.05, close_before_min=5, leverage=3,
+                exit_back_in_zone=False, exit_cross_vwap=False)
+    return R.NoiseConfig(**{**base, **kw})
+
+
+class TestNoise(unittest.TestCase):
+    """Zona de ruido (simulación): 15 días tranquilos y un día que sale de la zona."""
+
+    def _days(self, last_path):
+        from datetime import date as _d
+
+        from qqqbots.noise import Day
+
+        qqq, bull, bear = {}, {}, {}
+        d0 = _d(2026, 3, 2)
+        for i in range(16):
+            d = d0 + timedelta(days=i)
+            q, b, s = Day(d, 390), Day(d, 390), Day(d, 390)
+            for k in range(390):
+                px = last_path(k) if i == 15 else 100 + 0.1 * ((k // 30) % 2)  # ±0,1 % de ruido
+                for day, p in ((q, px), (b, 50 * px / 100), (s, 50 * 100 / px)):
+                    day.o[k] = day.h[k] = day.l[k] = day.c[k] = p
+                    day.v[k] = 1000
+            qqq[d], bull[d], bear[d] = q, b, s
+        return qqq, {"TQQQ": bull, "SQQQ": bear}, d0 + timedelta(days=15)
+
+    def sim(self, path, **cfg):
+        from qqqbots import noise_rules as R
+
+        qqq, etf, d = self._days(path)
+        return R.simulate(qqq, etf, "TQQQ", "SQQQ", d, d, test_cfg(**{"lookback": 14, "stop_loss": 0, **cfg}),
+                          compound=False)["trades"]
+
+    def test_breakout_up_holds_until_close(self):
+        tr = self.sim(lambda k: 100 + 0.01 * k)  # sube todo el día
+        self.assertEqual(len(tr), 1)
+        self.assertEqual((tr[0]["side"], tr[0]["etf"], tr[0]["reason"]), ("CALL", "TQQQ", "End of day"))
+        self.assertGreater(tr[0]["pnl"], 0)
+        self.assertLessEqual(tr[0]["qty"] * tr[0]["buy"], 100)
+
+    def test_quiet_day_no_trade(self):
+        self.assertEqual(self.sim(lambda k: 100.0), [])
+
+    def test_stop_loss_and_gap_skip(self):
+        tr = self.sim(lambda k: 100 + 0.02 * k if k < 90 else 101.8 - 0.06 * (k - 90), stop_loss=0.03)
+        self.assertEqual(tr[0]["reason"], "Stop loss")
+        self.assertGreater(tr[0]["pct"], -0.035)  # sale cerca del −3 %, no al cierre
+        self.assertEqual(self.sim(lambda k: 103 + 0.01 * k, gap_skip=0.02), [])  # abre un 3 % por encima de ayer
+
+    def test_exit_back_in_zone(self):
+        tr = self.sim(lambda k: 100 + 0.02 * k if k < 90 else 101.8 - 0.03 * (k - 90), stop_loss=0, exit_back_in_zone=True)
+        self.assertEqual((tr[0]["side"], tr[0]["reason"]), ("CALL", "Back in zone"))
+
+
+class FakeEtfBroker:
+    def __init__(self):
+        self.q = {"TQQQ": (49.99, 50.01), "SQQQ": (29.99, 30.01), "SOXL": (24.99, 25.01), "SOXS": (9.99, 10.01)}
+        self.held = {}
+
+    def quote(self, sym):
+        return self.q[sym]
+
+    def buy(self, sym, qty, bid, ask):
+        self.held[sym] = qty
+        return ask, qty, "b1"
+
+    def sell(self, sym, qty, bid, ask, urgent=True):
+        self.held.pop(sym, None)
+        return self.q[sym][0], "s1"
+
+    def underlying(self):
+        return 101.0
+
+    def has_position(self, sym):
+        return self.held.get(sym, 0)
+
+    def positions(self, symbols=None):
+        return {k: v for k, v in self.held.items() if not symbols or k in symbols}
+
+
+class TestNoiseLive(unittest.TestCase):
+    """Bot de zona de ruido en vivo: entra en la comprobación si QQQ sale de la zona, stop, cierre y reinversión."""
+
+    def setUp(self):
+        from qqqbots.noise import Day
+        from qqqbots.noise_live import NoiseTrader
+        from qqqbots.telegram import Telegram
+
+        self.today = datetime(2026, 11, 30).date()
+        hist = []
+        for i in range(30):
+            d = self.today - timedelta(days=31 - i)
+            day = Day(d, 390)
+            for k in range(390):
+                p = 100 + 0.1 * ((k // 30) % 2)  # ±0,1 % de ruido
+                day.o[k] = day.h[k] = day.l[k] = day.c[k] = p
+                day.v[k] = 1000
+            hist.append(day)
+        from qqqbots import noise_rules as R
+
+        self.store = Store("test_noise")
+        self.store.clear_trades()
+        self.store.set_meta("desk", "{}")
+        R.save(self.store, test_cfg())
+        self.broker = FakeEtfBroker()
+        self.nt = NoiseTrader(self.store, self.broker, Telegram(token="", store=None), history_loader=lambda t: hist, session_fn=lambda d: 390)
+        self.nt.start_day(self.today)
+
+    def bars(self, upto_k, price):
+        base = datetime.combine(self.today, datetime.min.time(), config.ET).replace(hour=9, minute=30)
+        return [Bar(base + timedelta(minutes=k), price(k), price(k), price(k), price(k), 1000) for k in range(upto_k + 1)]
+
+    def at(self, hh, mm, ss=3):
+        return datetime.combine(self.today, datetime.min.time(), config.ET).replace(hour=hh, minute=mm, second=ss)
+
+    def test_breakout_buys_and_emergency_stop(self):
+        self.nt.on_bars([], self.bars(29, lambda k: 100 + 0.05 * k), self.at(10, 0))
+        p = self.nt.position
+        self.assertEqual((p["etf"], p["side"]), ("TQQQ", "CALL"))
+        self.assertAlmostEqual(p["qty"] * p["buy"], 100, delta=0.01)       # todo el capital del día
+        self.broker.q["TQQQ"] = (46.90, 46.92)                               # −6,2 %
+        self.nt.on_tick(self.at(10, 30), self.at(16, 0, 0))
+        self.assertIsNone(self.nt.position)
+        tr = self.store.trades()[-1]
+        self.assertEqual(tr["exit_reason"], "Stop loss")
+        self.assertAlmostEqual(self.nt.equity(), 100 + tr["pnl"])          # reinvierte: capital de mañana
+
+    def test_inside_zone_no_trade_and_end_of_day(self):
+        self.nt.on_bars([], self.bars(29, lambda k: 100.0), self.at(10, 0))
+        self.assertIsNone(self.nt.position)
+        self.assertIn("inside zone", self.store.signal_log()[-1]["action"])
+        self.nt.on_bars([], self.bars(89, lambda k: 100 + 0.03 * k), self.at(11, 0))
+        self.assertEqual(self.nt.position["side"], "CALL")
+        self.nt.on_tick(self.at(15, 50), self.at(16, 0, 0))                  # aún no
+        self.assertIsNotNone(self.nt.position)
+        self.nt.on_tick(self.at(15, 56), self.at(16, 0, 0))                  # dentro de los 5 min antes del cierre
+        self.assertEqual(self.store.trades()[-1]["exit_reason"], "End of day")
+
+    def test_config_take_profit_and_no_shorts(self):
+        from qqqbots import noise_rules as R
+
+        R.save(self.store, test_cfg(take_profit=0.02, allow_short=False))
+        self.nt.on_bars([], self.bars(29, lambda k: 100 - 0.05 * k), self.at(10, 0))   # rompe por abajo
+        self.assertIsNone(self.nt.position)
+        self.assertTrue(self.store.signal_log()[-1]["action"].startswith("skipped"))
+        self.nt.on_bars([], self.bars(89, lambda k: 100 + 0.03 * k), self.at(11, 0))   # rompe por arriba
+        self.assertEqual(self.nt.position["etf"], "TQQQ")
+        self.broker.q["TQQQ"] = (51.30, 51.32)                                         # +2,6 %
+        self.nt.on_tick(self.at(11, 5), self.at(16, 0, 0))
+        self.assertEqual(self.store.trades()[-1]["exit_reason"], "Take profit")
+
+    def test_config_api_save_and_reset(self):
+        from qqqbots.web import create_app
+
+        s = Store("noise")
+        s.set_meta("noise_cfg", "{}")
+        app = create_app()
+        post = {r.path: r.endpoint for r in app.routes if "POST" in (getattr(r, "methods", None) or ())}
+        get = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+        out = post["/api/v2/config/{mode}"](mode="noise", body={"config": {"take_profit": 0.05, "checks": ["10:30"]}})
+        self.assertEqual(out["config"]["take_profit"], 0.05)
+        self.assertEqual(set(out["changed"]), {"take_profit", "checks"})
+        self.assertTrue(any(f["key"] == "leverage" and len(f["options"]) == 3 for g in out["schema"] for f in g["fields"]))
+        bot = get["/api/v2/overview"]()["bots"][0]
+        self.assertTrue(bot["cfg_changed"])
+        self.assertIn("take profit +5 %", bot["rules"])
+        self.assertEqual(post["/api/v2/config/{mode}/reset"](mode="noise")["changed"], [])
+
+    def test_config_validation(self):
+        from qqqbots import noise_rules as R
+        from qqqbots.custom_rules import UNDERLYINGS
+
+        c = R.validate({"stop_loss": 5, "checks": ["9:00", "11:00"], "leverage": 2, "allow_long": False,
+                        "allow_short": False, "trend_ma": 2}, UNDERLYINGS["SOXX"]["pairs"])
+        self.assertEqual((c.stop_loss, c.checks, c.leverage, c.allow_long, c.trend_ma), (0.5, ["11:00"], 3, True, 5))
+        self.assertEqual(R.validate({"leverage": 2}, UNDERLYINGS["QQQ"]["pairs"]).leverage, 2)
+
+    def test_half_day_has_only_three_checks(self):
+        self.nt.session_fn = lambda d: 210                                   # cierra a las 13:00
+        self.nt.start_day(self.today)
+        self.nt.on_bars([], self.bars(209, lambda k: 100.0), self.at(13, 0))
+        self.assertEqual([z["time"] for z in self.nt.zones], ["10:00", "11:00", "12:00"])
+        self.assertFalse(any(r["signal"].endswith("13:00") for r in self.store.signal_log()))
+
+    def test_late_start_does_not_trade_old_marks(self):
+        self.nt.on_bars([], self.bars(209, lambda k: 100 + 0.03 * k), self.at(13, 20))
+        self.assertIsNone(self.nt.position)                                  # 10:00–13:00 ya pasaron
+
+    def test_soxx_bot_uses_its_own_etfs_and_name(self):
+        from qqqbots import noise_rules as R
+        from qqqbots.noise_live import NoiseTrader
+        from qqqbots.strategies import make_spec
+        from qqqbots.telegram import Telegram
+
+        s = Store("test_semis")
+        s.clear_trades()
+        s.set_meta("desk", "{}")
+        R.save(s, test_cfg())
+        hist = self.nt.hist
+        nt = NoiseTrader(s, self.broker, Telegram(token="", store=None), history_loader=lambda t: hist, session_fn=lambda d: 390,
+                         spec=make_spec("test_semis",{"name": "SEMIS TEST", "und": "SOXX"}))
+        nt.start_day(self.today)
+        nt.on_bars([], self.bars(29, lambda k: 100 - 0.05 * k), self.at(10, 0))   # rompe por abajo
+        self.assertEqual((nt.position["etf"], nt.position["side"]), ("SOXS", "PUT"))
+        self.assertEqual(s.trades()[-1]["bot"], "SEMIS TEST")
+        self.assertEqual(self.store.trades(), [])                                  # la base de QQQ, intacta
+        self.broker.held["TQQQ"] = 1.0                                             # otra posición ajena
+        nt.reconcile()                                                             # no debe confundirla
+        self.assertFalse(any(e["kind"] == "alert" for e in s.events(10)))
+
+    def test_panel_api_overview_and_detail(self):
+        """El panel: resumen de los bots y detalle con zonas, decisiones, operaciones y capital."""
+        from qqqbots import noise_rules as R
+        from qqqbots.noise_live import NoiseTrader
+        from qqqbots.telegram import Telegram
+        from qqqbots.web import create_app
+
+        s = Store("noise")
+        s.clear_trades()
+        s.set_meta("desk", "{}")
+        R.save(s, test_cfg())
+        hist = self.nt.hist
+        nt = NoiseTrader(s, self.broker, Telegram(token="", store=None), history_loader=lambda t: hist, session_fn=lambda d: 390)
+        nt.start_day(self.today)
+        bars = self.bars(29, lambda k: 100 + 0.05 * k)
+        s.save_bars(bars)
+        nt.on_bars([], bars, self.at(10, 0))
+        nt.publish_status(self.at(10, 0))
+        nt.close("End of day", self.at(15, 56))
+        app = create_app()
+        ep = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+        ov = ep["/api/v2/overview"]()
+        from qqqbots.noise_live import SPECS
+        self.assertEqual([b["mode"] for b in ov["bots"]], list(SPECS))
+        q = ov["bots"][0]
+        self.assertEqual(q["stats"]["n"], 1)
+        self.assertAlmostEqual(q["capital_now"], 100 + q["realized_total"])
+        det = ep["/api/v2/bot/{mode}"](mode="noise", day=self.today.isoformat())
+        self.assertEqual(len(det["zones"]), 6)                     # una zona por hora, fijada con la apertura
+        self.assertEqual(det["decisions"][0]["action"], "traded")
+        self.assertEqual(len(det["equity"]), 1)
+        self.assertEqual(len(det["bars"]), 30)
+
+    def test_fixed_capital_and_pause(self):
+        self.store.update_desk({"compound": False, "capital": 250})
+        self.assertEqual(self.nt.equity(), 250)
+        self.store.update_desk({"paused": True})
+        self.nt.on_bars([], self.bars(29, lambda k: 100 + 0.05 * k), self.at(10, 0))
+        self.assertIsNone(self.nt.position)
+
+
+class TestCustomBots(unittest.TestCase):
+    """Constructor de bots: indicadores y condiciones, paridad con NOISE, API y bot en vivo."""
+
+    def test_conditions_and_indicators(self):
+        from qqqbots import custom_rules as CR
+
+        c = [100, 101, 102, 101, 99, 98, 100, 103]
+        ctx = CR.DayCtx(T0.date(), c, [x + 0.5 for x in c], [x - 0.5 for x in c], [10] * 8, [100] * 50, 100, 99, [])
+        self.assertEqual(ctx.series({"kind": "or_high", "n": 3})[:3], [None, None, 102.5])
+        self.assertAlmostEqual(ctx.series({"kind": "gap"})[0], (100 / 99 - 1) * 100)
+        up = {"left": {"kind": "price"}, "op": "crosses_above", "right": {"kind": "number", "value": 100.5}}
+        self.assertEqual([CR.cond_true(ctx, up, i) for i in range(8)], [False, True, False, False, False, False, False, True])
+        both = {"enabled": True, "logic": "all", "conds": [up, {"left": {"kind": "time"}, "op": ">=", "right": {"kind": "number", "value": 577}}]}
+        self.assertEqual([CR.group_true(ctx, both, i) for i in range(8)], [False] * 7 + [True])  # 9:38 = 577
+        r = CR.validate({"long": {"enabled": True, "conds": [up]}, "protect": {"stop_loss": 3}, "und": "XYZ"})
+        self.assertEqual((r["protect"]["stop_loss"], r["und"]), (0.5, "QQQ"))
+        self.assertIn("nunca operará", CR.problems(CR.from_template("blank"))[0])
+
+    def test_noise_template_matches_noise(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots import noise_rules as R
+
+        qqq, etf, d = TestNoise()._days(lambda k: 100 + 0.02 * k if k < 90 else 101.8 - 0.06 * (k - 90))
+        rules = CR.from_template("noise")
+        for g in ("long", "short"):
+            rules[g]["conds"][0]["right"]["days"] = 14
+        p = rules["protect"]
+        a = R.simulate(qqq, etf, "TQQQ", "SQQQ", d, d, test_cfg(lookback=14, stop_loss=0.03, checks=rules["eval"]["times"],
+                                                                 close_before_min=p["close_before_min"]))
+        rules["protect"]["stop_loss"] = 0.03
+        b = CR.simulate(qqq, etf, CR.validate(rules), d, d)
+        self.assertEqual([(t["etf"], t["reason"]) for t in a["trades"]], [(t["etf"], t["reason"]) for t in b["trades"]])
+        self.assertAlmostEqual(a["realized"], b["realized"], places=6)
+
+    def test_api_and_live_bot(self):
+        from qqqbots import custom_bots as CB
+        from qqqbots import custom_rules as CR
+        from qqqbots.telegram import Telegram
+        from qqqbots.web import create_app
+
+        app = create_app()
+        post = {r.path: r.endpoint for r in app.routes if "POST" in (getattr(r, "methods", None) or ())}
+        get = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+        b = post["/api/v2/custom"](body={"name": "Mi ORB", "template": "orb", "und": "QQQ"})
+        bid = b["id"]
+        self.assertTrue(bid.startswith("cb_") and b["rules"]["long"]["conds"])
+        rules = CR.validate(b["rules"])
+        rules["eval"] = {"mode": "every", "every_min": 1}
+        rules["entry_start"] = "09:31"
+        rules["long"] = {"enabled": True, "logic": "all",
+                         "conds": [{"left": {"kind": "chg_open"}, "op": ">", "right": {"kind": "number", "value": 0.2}}]}
+        b = post["/api/v2/custom/{bot_id}"](bot_id=bid, body={"rules": rules, "capital": 50})
+        self.assertEqual(b["capital"], 50)
+        self.assertIn("cambio desde la apertura", b["describe"])
+        post["/api/v2/custom/{bot_id}/activate"](bot_id=bid, body={"active": True})
+        # el bot en vivo con un broker de prueba: sube un 0,3 % -> compra TQQQ con los $50
+        broker = FakeEtfBroker()
+        ct = CB.CustomTrader(Store(bid), broker, Telegram(token="", store=None), bid,
+                             history_loader=lambda t, *a: [], session_fn=lambda d: 390)
+        day = datetime(2026, 11, 30).date()
+        ct.start_day(day)
+        ct.prev_close = 100.0
+        base = datetime.combine(day, datetime.min.time(), config.ET).replace(hour=9, minute=30)
+        bars = [Bar(base + timedelta(minutes=k), 100 + 0.1 * k, 100 + 0.1 * k, 100 + 0.1 * k, 100 + 0.1 * k, 1000) for k in range(4)]
+        ct.on_bars([], bars, base + timedelta(minutes=4, seconds=3))
+        self.assertEqual(ct.position["etf"], "TQQQ")
+        self.assertAlmostEqual(ct.position["qty"] * ct.position["buy"], 50, delta=0.05)
+        ct.publish_status(base + timedelta(minutes=4, seconds=5))
+        ov = get["/api/v2/overview"]()
+        mine = next(x for x in ov["bots"] if x["mode"] == bid)
+        self.assertEqual((mine["kind"], mine["name"]), ("custom", "Mi ORB"))
+        det = get["/api/v2/bot/{mode}"](mode=bid)
+        self.assertEqual(det["kind"], "custom")
+        with self.assertRaises(Exception):  # con una operación abierta no se puede eliminar
+            post["/api/v2/custom/{bot_id}/delete"](bot_id=bid)
+        ct.close("Manual close", base + timedelta(minutes=10))
+        self.assertTrue(post["/api/v2/custom/{bot_id}/delete"](bot_id=bid)["ok"])
+        self.assertFalse(any(x["id"] == bid for x in get["/api/v2/custom"]()))
+
+
+class FakeTg:
+    def __init__(self, chat_id="42"):
+        self.token, self.chat_id, self.sent = "", chat_id, []
+        self.enabled, self.last_error = False, None
+
+    def send(self, text):
+        self.sent.append(text)
+
+
+class TestTelegramCommands(unittest.TestCase):
+    """Comandos en español desde el móvil: actúan sobre las bases de los bots en marcha."""
+
+    def setUp(self):
+        from qqqbots.telegram import CommandListener
+
+        self.a, self.b = Store("tg_a"), Store("tg_b")
+        for s in (self.a, self.b):
+            s.set_meta("desk", "{}")
+            s.clear_trades()
+        self.tg = FakeTg()
+        self.cl = CommandListener(self.tg, lambda: [("Bot A", self.a), ("Bot B", self.b)])
+
+    def test_pause_resume(self):
+        self.cl.handle("/pausa")
+        self.assertTrue(self.a.get_desk().paused and self.b.get_desk().paused)
+        self.assertIn("En pausa", self.tg.sent[-1])
+        self.cl.handle("/reanudar@MiBot")
+        self.assertFalse(self.a.get_desk().paused or self.b.get_desk().paused)
+
+    def test_close_needs_confirmation(self):
+        self.cl.handle("/cerrar")
+        self.assertEqual(self.a.pending_commands(), [])
+        self.assertIn("/cerrar si", self.tg.sent[-1])
+        self.cl.handle("/cerrar sí")
+        self.assertEqual([c["cmd"] for c in self.a.pending_commands()], ["flatten"])
+        self.assertTrue(self.b.get_desk().paused)
+
+    def test_status_and_help(self):
+        self.a.set_status("Bot A", {"position": {"qty": 1.5, "contract": "TQQQ", "entry": 50.0, "unreal": 1.2,
+                                                 "gain_pct": 0.016}})
+        self.cl.handle("/estado")
+        txt = self.tg.sent[-1]
+        self.assertIn("Bot A", txt)
+        self.assertIn("Bot B", txt)
+        self.assertIn("1.5 TQQQ", txt)
+        self.assertIn("+$1.20", txt)
+        self.cl.handle("/ayuda")
+        self.assertIn("/estado", self.tg.sent[-1])
+        self.cl.handle("/menu")
+        self.assertIn("/pausa", self.tg.sent[-1])
+        self.cl.handle("/loquesea")
+        self.assertIn("/ayuda", self.tg.sent[-1])
+
+
+class TestPanelControls(unittest.TestCase):
+    """Rutas comunes del panel: pausa, capital, cerrar posición, exportar y modos válidos."""
+
+    def setUp(self):
+        from qqqbots.web import create_app
+
+        app = create_app()
+        self.post = {r.path: r.endpoint for r in app.routes if "POST" in (getattr(r, "methods", None) or ())}
+        self.get = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+        from qqqbots.noise_live import FIRST, SPECS
+        self.mode, self.name = FIRST, SPECS[FIRST]["name"]
+        self.s = Store(FIRST)
+        self.s.set_meta("desk", "{}")
+
+    def test_controls(self):
+        from fastapi import HTTPException
+
+        self.post["/api/control"](body={"action": "pause"}, mode=self.mode)
+        self.assertTrue(self.s.get_desk().paused)
+        self.post["/api/desk"](patch={"paused": False, "capital": 250, "compound": False, "junk": 1}, mode=self.mode)
+        ds = self.s.get_desk()
+        self.assertEqual((ds.paused, ds.capital, ds.compound), (False, 250, False))
+        self.post["/api/control"](body={"action": "close", "bot": self.name}, mode=self.mode)
+        self.assertEqual(self.s.pending_commands()[-1]["cmd"], "close")
+        with self.assertRaises(HTTPException):
+            self.post["/api/control"](body={"action": "close", "bot": "Otro bot"}, mode=self.mode)
+        for bad in ("paper", "sim", "shares", "bt", "system"):
+            with self.assertRaises(HTTPException):
+                self.post["/api/control"](body={"action": "pause"}, mode=bad)
+        r = self.get["/api/export/trades.csv"](mode=self.mode)
+        self.assertEqual(r.media_type, "text/csv")
+
+
+class FailingTrader:
+    def __init__(self):
+        self.alerts = []
+
+    def alert(self, text, now=None):
+        self.alerts.append(text)
+
+
+class TestEngine(unittest.TestCase):
+    def test_side_alerts_once_and_keeps_going(self):
+        from qqqbots.engine import _Side
+
+        t = FailingTrader()
+        s = _Side(t, "Bot X")
+        for _ in range(3):
+            s(lambda x: 1 / 0)
+        self.assertEqual(len(t.alerts), 1)
+        self.assertIn("Bot X", t.alerts[0])
+
+    def test_bots_registry_and_custom_sync(self):
+        from qqqbots import custom_bots as CB
+        from qqqbots.engine import Bots
+
+        bots = Bots(FakeEtfBroker(), make_tg=lambda store, prefix: FakeTg())
+        from qqqbots.noise_live import SPECS
+        self.assertEqual([t.name for t in bots.traders()], [x["name"] for x in SPECS.values()])
+        b = CB.create("Sync test", "orb", "SOXX")
+        bots.sync_custom(T0, None)
+        self.assertNotIn(b["id"], bots.custom)                 # apagado: no arranca
+        CB.update(b["id"], active=True)
+        bots.sync_custom(T0, None)
+        self.assertEqual(bots.custom[b["id"]].trader.und, "SOXX")
+        CB.update(b["id"], active=False)
+        bots.sync_custom(T0, None)
+        self.assertNotIn(b["id"], bots.custom)                 # sin posición: se retira
+        self.assertEqual(len(bots.traders()), len(SPECS))
+
+
+def asgi_status(app, method, path, headers, body=b"{}"):
+    """Llama a la app sin red (no hay httpx en el .venv) y devuelve el código HTTP."""
+    import asyncio
+
+    scope = {"type": "http", "method": method, "path": path, "raw_path": path.encode(), "query_string": b"",
+             "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()], "http_version": "1.1",
+             "scheme": "http", "server": ("127.0.0.1", 8050), "client": ("127.0.0.1", 50000), "root_path": "",
+             "asgi": {"version": "3.0"}}
+    out = []
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(m):
+        out.append(m)
+
+    asyncio.run(app(scope, receive, send))
+    return out[0]["status"]
+
+
+class TestConnections(unittest.TestCase):
+    """Ajustes → Conexiones: claves propias de Alpaca y Telegram desde el panel, guardadas en .env."""
+
+    KEY, SECRET = "PK" + "A1B2C3D4E5F6G7H8J9K0L1M2", "s3cr3t" * 7
+    TOKEN = "123456789:" + "AAH" + "x" * 32
+
+    def setUp(self):
+        from qqqbots import connections as C
+        from qqqbots.web import create_app
+
+        config.ENV_FILE.write_text("# mis claves\nDASHBOARD_PORT=8050\nALPACA_API_KEY=PKOLD\nALPACA_SECRET_KEY=oldsecret\n",
+                                   encoding="utf-8")
+        config.save_env({"ALPACA_API_KEY": "", "ALPACA_SECRET_KEY": "", "TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""})
+        self.C = C
+        self.calls = []
+        self._orig = (C.check_alpaca, C.tg_call)
+        C.check_alpaca = lambda k, s: self.calls.append(("alpaca", k)) or {"equity": 100000.0, "buying_power": 2e5, "status": "ACTIVE"}
+
+        def fake_tg(method, token, **p):
+            self.calls.append((method, p))
+            if method == "getMe":
+                return {"username": "mis_bots_bot"}
+            if method == "getUpdates":
+                return [{"update_id": 1, "message": {"chat": {"id": 777, "type": "private", "first_name": "Ana"}}}]
+            return {}
+        C.tg_call = fake_tg
+        C._BOT.clear()
+        app = create_app()
+        self.app = app
+        self.post = {r.path: r.endpoint for r in app.routes if "POST" in (getattr(r, "methods", None) or ())}
+        self.get = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+
+    def tearDown(self):
+        self.C.check_alpaca, self.C.tg_call = self._orig
+
+    def test_save_env_keeps_other_lines(self):
+        v = config.VERSION
+        config.save_env({"ALPACA_API_KEY": "PKNEW1234", "TELEGRAM_CHAT_ID": "42"})
+        text = config.ENV_FILE.read_text(encoding="utf-8")
+        self.assertIn("# mis claves", text)
+        self.assertIn("DASHBOARD_PORT=8050", text)
+        self.assertIn("ALPACA_API_KEY=PKNEW1234", text)
+        self.assertIn("TELEGRAM_CHAT_ID=42", text)
+        self.assertEqual((config.ALPACA_API_KEY, config.TELEGRAM_CHAT_ID), ("PKNEW1234", "42"))
+        self.assertGreater(config.VERSION, v)
+        with self.assertRaises(ValueError):
+            config.save_env({"DASHBOARD_HOST": "0.0.0.0"})       # solo las claves del panel
+        with self.assertRaises(ValueError):
+            config.save_env({"TELEGRAM_CHAT_ID": "1\nALPACA_PAPER=false"})
+
+    def test_alpaca_formats(self):
+        C = self.C
+        for key, secret, word in (("AKABCDEFGHIJKLMNOPQR", self.SECRET, "REAL"), ("pk-abc", self.SECRET, "formato"),
+                                  (self.KEY, "x!", "secreto"), ("", "", "Pega")):
+            with self.assertRaises(C.SetupError) as e:
+                C.clean_alpaca(key, secret)
+            self.assertIn(word, str(e.exception))
+        self.assertEqual(C.clean_alpaca(f"  {self.KEY} ", self.SECRET), (self.KEY, self.SECRET))
+
+    def test_alpaca_save_and_never_returned(self):
+        from fastapi import HTTPException
+
+        with self.assertRaises(HTTPException) as e:
+            self.post["/api/v2/setup/alpaca"](body={"key": "AKABCDEFGHIJKLMNOPQR", "secret": self.SECRET})
+        self.assertIn("REAL", e.exception.detail)
+        self.assertEqual(self.calls, [])                             # ni siquiera se intenta conectar
+        r = self.post["/api/v2/setup/alpaca"](body={"key": self.KEY, "secret": self.SECRET})
+        self.assertEqual(r["account"]["equity"], 100000.0)
+        self.assertEqual((config.ALPACA_API_KEY, config.ALPACA_SECRET_KEY, config.ALPACA_PAPER), (self.KEY, self.SECRET, True))
+        st = self.get["/api/v2/setup"]()
+        self.assertTrue(st["alpaca"]["configured"])
+        self.assertEqual(st["alpaca"]["key"], "••••" + self.KEY[-4:])
+        self.assertNotIn(self.SECRET, str(st))
+        self.assertNotIn(self.KEY, str(st))
+
+    def test_no_account_change_with_open_trades(self):
+        from fastapi import HTTPException
+
+        self.post["/api/v2/setup/alpaca"](body={"key": self.KEY, "secret": self.SECRET})
+        s = Store("noise")
+        s.clear_trades()
+        tid = s.open_trade({"bot": "Zona de ruido", "side": "CALL", "contract": "TQQQ", "qty": 1.0, "buy_price": 50.0,
+                            "buy_time": T0.isoformat(), "day": T0.date().isoformat()})
+        other = "PK" + "Z" * 24
+        with self.assertRaises(HTTPException) as e:
+            self.post["/api/v2/setup/alpaca"](body={"key": other, "secret": self.SECRET})
+        self.assertIn("operaciones abiertas", e.exception.detail)
+        self.assertEqual(config.ALPACA_API_KEY, self.KEY)
+        s.close_trade(tid, {"exit_reason": "Manual close", "pnl": 0.0, "pnl_pct": 0.0, "sell_time": T0.isoformat()})
+        self.post["/api/v2/setup/alpaca"](body={"key": other, "secret": self.SECRET})
+        self.assertEqual(config.ALPACA_API_KEY, other)
+
+    def test_telegram_flow(self):
+        from fastapi import HTTPException
+
+        from qqqbots.telegram import Telegram
+
+        tg = Telegram(store=None)                                     # sigue a las claves guardadas
+        self.assertFalse(tg.enabled)
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/setup/telegram"](body={"token": "hola"})
+        r = self.post["/api/v2/setup/telegram"](body={"token": self.TOKEN})
+        self.assertEqual(r["bot"], "mis_bots_bot")
+        self.assertFalse(r["setup"]["telegram"]["ready"])            # falta el chat
+        r = self.post["/api/v2/setup/telegram/chat"]()
+        self.assertEqual(r["name"], "Ana")
+        self.assertEqual(config.TELEGRAM_CHAT_ID, "777")
+        self.assertTrue(tg.enabled and tg.chat_id == "777")
+        self.assertTrue(any(c[0] == "sendMessage" and c[1]["chat_id"] == "777" for c in self.calls))
+        self.assertTrue(self.get["/api/v2/overview"]()["setup"]["telegram"]["ready"])
+        self.post["/api/v2/setup/telegram/remove"]()
+        self.assertFalse(tg.enabled)
+        self.assertNotIn("TELEGRAM_BOT_TOKEN", config.ENV_FILE.read_text(encoding="utf-8"))
+
+    def test_other_websites_cannot_post(self):
+        ok = {"host": "127.0.0.1:8050", "content-type": "application/json"}
+        self.assertEqual(asgi_status(self.app, "POST", "/api/v2/setup/telegram/remove", {**ok, "origin": "http://127.0.0.1:8050"}), 200)
+        self.assertEqual(asgi_status(self.app, "POST", "/api/v2/setup/telegram/remove", {**ok, "origin": "https://malo.com"}), 403)
+        self.assertEqual(asgi_status(self.app, "POST", "/api/v2/setup/telegram/remove",
+                                     {"host": "malo.com:8050", "origin": "http://malo.com:8050"}), 403)  # DNS rebinding
+        self.assertEqual(asgi_status(self.app, "GET", "/api/v2/setup", {"host": "malo.com"}), 403)
+
+
+class TestEngineConnect(unittest.TestCase):
+    def test_waits_for_keys_then_connects(self):
+        from qqqbots import broker_alpaca
+        from qqqbots import engine as E
+
+        class FakeBroker:
+            def check(self):
+                return {"paper": True, "equity": 1.0, "buying_power": 2.0}
+
+        orig = broker_alpaca.AlpacaBroker
+        broker_alpaca.AlpacaBroker = FakeBroker
+        try:
+            config.save_env({"ALPACA_API_KEY": "", "ALPACA_SECRET_KEY": ""})
+            system = Store("test_system")
+            wd = E.Watchdog(FakeTg(), system)
+            naps = []
+
+            def sleep(s):  # la persona pone las claves en el panel mientras el programa espera
+                naps.append(s)
+                if len(naps) == 3:
+                    config.save_env({"ALPACA_API_KEY": "PK" + "Q" * 20, "ALPACA_SECRET_KEY": "w" * 40})
+
+            b = E.connect(system, FakeTg(), wd, sleep=sleep)
+            self.assertIsInstance(b, FakeBroker)
+            self.assertEqual(len(naps), 3)
+            self.assertEqual(wd.alpaca, "ok")
+            import json
+            self.assertEqual(json.loads(system.get_meta("health"))["state"], "setup")
+        finally:
+            broker_alpaca.AlpacaBroker = orig
+
+
+class TestStrategies(unittest.TestCase):
+    """Las estrategias privadas salen de privado/estrategias.json; sin ese archivo, el ejemplo neutro."""
+
+    def test_example_and_private(self):
+        import json
+
+        from qqqbots import noise_rules as R
+        from qqqbots import strategies as S
+
+        self.assertFalse(S.is_private())
+        ex = S.bot_specs()
+        self.assertEqual(list(ex), ["noise"])
+        self.assertEqual(ex["noise"]["config"], R.NoiseConfig().to_dict())       # neutra
+        config.PRIVATE_DIR.mkdir(exist_ok=True)
+        f = config.PRIVATE_DIR / "estrategias.json"
+        try:
+            f.write_text(json.dumps({"bots": {"mio": {"name": "Mío", "und": "SPY", "config": {"lookback": 30, "leverage": 2}},
+                                              "cb_x": {"name": "no vale"}},
+                                     "templates": {"t1": {"label": "Mía", "rules": {"und": "SPY"}}, "roto": {}}}),
+                         encoding="utf-8")
+            self.assertTrue(S.is_private())
+            sp = S.bot_specs()
+            self.assertEqual(list(sp), ["mio"])                                       # cb_… no es un modo válido
+            self.assertEqual((sp["mio"]["bull"], sp["mio"]["bear"], sp["mio"]["config"]["lookback"]), ("SSO", "SDS", 30))
+            self.assertEqual(list(S.private_templates()), ["t1"])
+            f.write_text("{roto", encoding="utf-8")                                   # archivo roto: el ejemplo
+            self.assertEqual(list(S.bot_specs()), ["noise"])
+        finally:
+            f.unlink(missing_ok=True)
+
+    def test_saved_config_overrides_bot_default(self):
+        from qqqbots import noise_rules as R
+
+        s = Store("test_cfg_default")
+        s.set_meta("noise_cfg", "{}")
+        self.assertEqual(R.load(s, {"lookback": 33}).lookback, 33)                   # lo no guardado: de la ficha
+        R.save(s, test_cfg(lookback=21))
+        self.assertEqual(R.load(s, {"lookback": 33}).lookback, 21)                   # lo guardado manda
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,747 @@
+// Mis bots — panel: bots fijos (strategies.py) y bots creados en el panel
+const $ = (s) => document.querySelector(s);
+const S = {
+  view: "resumen", mode: null, ov: null, det: null, day: null, hist: null,
+  notify: localStorage.getItem("mb_notify") === "1", seen: null, seenAlerts: null,
+  charts: {},
+};
+const fixedBots = () => (S.ov ? S.ov.bots.filter((b) => b.kind !== "custom") : []);
+const isBotMode = (m) => fixedBots().some((b) => b.mode === m) || /^cb_[0-9a-f]+$/.test(m || "");
+const allModes = () => (S.ov ? S.ov.bots.map((b) => b.mode) : []);
+const INDEX = { QQQ: "Nasdaq-100", SPY: "S&P 500", SOXX: "semiconductores", IWM: "small caps", DIA: "Dow Jones" };
+
+// ------------------------------------------------------------------ formato
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const usd = (x, d = 2) => (x == null || isNaN(x) ? "—" : "$" + Number(x).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const money = (x) => (x == null || isNaN(x) ? "—" : (x >= 0 ? "+" : "−") + usd(Math.abs(x)));
+const pct = (x, d = 1) => (x == null || isNaN(x) ? "—" : (x >= 0 ? "+" : "−") + Math.abs(x * 100).toFixed(d) + " %");
+const cls = (x) => (x > 0 ? "pos" : x < 0 ? "neg" : "");
+const fq = (q) => (Number.isInteger(+q) ? String(+q) : (+q).toFixed(4).replace(/0+$/, ""));
+const hm = (iso) => { const m = String(iso || "").match(/T(\d\d):(\d\d)/); return m ? `${+m[1]}:${m[2]}` : "—"; };
+const toMin = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+const nowMin = () => toMin(hm(S.ov && S.ov.now));
+const dayLabel = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" });
+const monthLabel = (ym) => new Date(ym + "-15T12:00:00").toLocaleDateString("es-ES", { month: "long", year: "numeric" });
+const dur = (ms) => {
+  if (ms == null || isNaN(ms)) return "—";
+  const m = Math.max(0, Math.round(ms / 60000)), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return d ? `${d} d ${h % 24} h` : h ? `${h} h ${m % 60} min` : `${m} min`;
+};
+const held = (s) => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${m} min` : `${m} min`; };
+const REASON = { "End of day": "al cierre del día", "Emergency stop": "por el stop de pérdida", "Stop loss": "por el stop de pérdida",
+  "Take profit": "al llegar al objetivo de ganancia", "Trailing stop": "por el stop que sigue al precio", "Time limit": "por el tiempo máximo",
+  "Back in zone": "porque el índice volvió a su zona", "VWAP cross": "porque el índice cruzó su VWAP", "Reverse": "para darse la vuelta", "Rule exit": "porque se cumplió su regla de cierre",
+  "Manual close": "a mano", "Reconciled (no position at broker)": "(ajuste: no estaba en Alpaca)" };
+const reasonShort = { "End of day": "Cierre del día", "Emergency stop": "Stop de pérdida", "Stop loss": "Stop de pérdida", "Take profit": "Objetivo de ganancia",
+  "Trailing stop": "Stop que sigue al precio", "Time limit": "Tiempo máximo", "Back in zone": "Volvió a la zona", "VWAP cross": "Cruzó el VWAP",
+  "Reverse": "Se dio la vuelta", "Rule exit": "Regla de cierre", "Manual close": "Cierre manual" };
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) {
+    let d = null;
+    try { d = (await r.json()).detail; } catch (e) { /* sin detalle */ }
+    throw new Error(typeof d === "string" ? d : path + " " + r.status);
+  }
+  return r.json();
+}
+const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+function toast(text) {
+  const t = $("#toast");
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3500);
+}
+
+// ------------------------------------------------------------------ lenguaje: qué está haciendo cada bot
+function tradeText(t) {
+  let s = `compró ${fq(t.qty)} ${t.contract} ${t.side === "CALL" ? "▲" : "▼"} a las ${hm(t.buy_time)} a ${usd(t.buy_price)}`;
+  if (t.status === "closed") s += ` y vendió a las ${hm(t.sell_time)} a ${usd(t.sell_price)} ${REASON[t.exit_reason] || ""}: <b class="${cls(t.pnl)}">${money(t.pnl)}</b> (${pct(t.pnl_pct)})`;
+  else s += " (sigue abierta)";
+  return s;
+}
+function nextMark(b, ov) {
+  if (!ov.market.is_open || !b.cfg.checks.length) return null;
+  const n = nowMin();
+  return b.cfg.checks.find((m) => toMin(m) > n) || null;
+}
+function closeTimeText(b, ov) {
+  const c = (ov.market.next_close ? toMin(hm(ov.market.next_close)) : 16 * 60) - b.cfg.close_before_min;
+  return `${Math.floor(c / 60)}:${String(c % 60).padStart(2, "0")}`;
+}
+function openText(ov) {
+  const o = ov.market.next_open;
+  if (!o) return "";
+  const ms = Date.parse(o) - Date.parse(ov.now);
+  const d = new Date(o.slice(0, 10) + "T12:00:00").toLocaleDateString("es-ES", { weekday: "long" });
+  return `Abre el ${d} a las 9:30 (en ${dur(ms)})`;
+}
+function exitText(b, p) {  // "o antes si TQQQ baja a $33,70 o sube a $38,00"
+  const lv = p.levels || {}, parts = [];
+  if (lv.stop) parts.push(`baja a ${usd(lv.stop)}`);
+  if (lv.target) parts.push(`sube a ${usd(lv.target)}`);
+  if (lv.trail) parts.push(`cae a ${usd(lv.trail)} (stop que sigue al precio)`);
+  return parts.length ? `, o antes si ${p.contract} ${parts.join(" o ")}` : "";
+}
+function stateText(b, ov) {
+  const p = b.position, today = ov.now.slice(0, 10);
+  const closed = b.trades_today.filter((t) => t.status === "closed");
+  const head = b.settings.paused ? "<b>En pausa</b>: no abrirá operaciones nuevas. " : "";
+  if (p) {
+    const bet = p.side === "CALL" ? `apuesta a que ${b.und} sube` : `apuesta a que ${b.und} baja`;
+    return head + `Tiene <b>${fq(p.qty)} ${p.contract}</b> (${bet}) desde las ${hm(p.entry_time)}. ` +
+      `Va <b class="${cls(p.unreal)}">${pct(p.gain_pct)} (${money(p.unreal)})</b>. Lo venderá a las ${closeTimeText(b, ov)}${exitText(b, p)}.`;
+  }
+  if (!ov.market.is_open) {
+    let s = head;
+    if (closed.length) s += "Hoy " + closed.map(tradeText).join("; ") + ". ";
+    else if (b.status_day === today && b.decisions.length) s += "Hoy no abrió ninguna operación. ";
+    return s + `Mercado cerrado. ${openText(ov)}${b.cfg.checks.length ? `; la primera comprobación es a las ${b.cfg.checks[0]}` : ""}.`;
+  }
+  let s = head;
+  if (closed.length) s += "Hoy ya " + closed.map(tradeText).join("; ") + ". ";
+  if (b.day_note) return s + `Hoy no abrirá operaciones: ${esc(b.day_note)}.`;
+  const nm = nextMark(b, ov);
+  if (b.kind === "custom") {
+    if (!b.cfg.checks.length) return s + `Vigilando: comprueba sus reglas cada ${b.cfg.every_min} min${b.und_price ? `; ${b.und} está en ${b.und_price.toFixed(2)}` : ""}.`;
+    return s + (nm ? `Próxima comprobación a las <b>${nm}</b>.` : "Ya no quedan comprobaciones hoy.");
+  }
+  if (!nm) return s + `Ya no quedan comprobaciones hoy (la última es a las ${b.cfg.checks[b.cfg.checks.length - 1]}).`;
+  const z = (b.zones || []).find((x) => x.time === nm);
+  s += `Esperando a las <b>${nm}</b>. `;
+  if (b.und_price) s += `${b.und} está en ${b.und_price.toFixed(2)}. `;
+  const sides = b.sides || ["CALL", "PUT"];
+  if (z) {
+    const opts = [];
+    if (sides.includes("CALL")) opts.push(`${b.bull} si a esa hora supera ${z.high.toFixed(2)}`);
+    if (sides.includes("PUT")) opts.push(`${b.bear} si baja de ${z.low.toFixed(2)}`);
+    s += opts.length ? `Comprará ${opts.join(", o ")}.` : "Hoy no puede abrir en ningún sentido (filtros).";
+  }
+  return s;
+}
+
+function ACTION(a) {
+  a = a || "";
+  if (a === "traded") return { icon: "", text: "compró", cls: "bought" };
+  if (a.startsWith("inside zone")) return { icon: "·", text: "dentro", cls: "inside", tip: "El precio estaba dentro de su zona normal: no hace nada." };
+  if (a.startsWith("holding")) return { icon: "=", text: "mantiene", cls: "inside", tip: "Tenía una posición y la mantiene." };
+  if (a.startsWith("idle")) return { icon: "·", text: "nada", cls: "inside", tip: a.replace("idle: ", "") };
+  if (a === "already in a trade") return { icon: "=", text: "ya dentro", cls: "inside", tip: "Salió de la zona, pero ya tenía una posición abierta." };
+  if (a.startsWith("closed")) { const r = (a.match(/\((.*)\)/) || [])[1]; return { icon: "✕", text: "cerró", cls: "inside", tip: `Cerró la posición ${REASON[r] || r || ""}.` }; }
+  if (a.startsWith("skipped")) return { icon: "⊘", text: "filtrado", cls: "skip", tip: "Salió de la zona pero un filtro lo impidió: " + a.replace("skipped: ", "") };
+  if (a === "desk paused") return { icon: "⏸", text: "pausa", cls: "skip", tip: "Salió de la zona, pero el bot estaba en pausa." };
+  if (a.startsWith("entries closed")) return { icon: "—", text: "tarde", cls: "skip", tip: "Demasiado cerca del cierre para entrar." };
+  if (a.startsWith("no history")) return { icon: "?", text: "sin datos", cls: "skip", tip: "No tenía suficientes días de historia." };
+  return { icon: "!", text: "error", cls: "skip", tip: a };
+}
+function decisionText(d, b) {
+  const a = d.action || "";
+  if (a === "traded") return b.kind === "custom" ? `se cumplieron las reglas ${d.side === "CALL" ? "de compra" : "de apostar a la baja"} → <b>compró ${d.side === "CALL" ? b.bull : b.bear}</b>`
+    : `salió de su zona por ${d.side === "CALL" ? "arriba" : "abajo"} → <b>compró ${d.side === "CALL" ? b.bull : b.bear}</b>`;
+  const m = a.match(/inside zone \(([\d.]+)–([\d.]+)\)/);
+  if (m) return `dentro de su zona normal (${m[1]} – ${m[2]}): no hace nada`;
+  if (a === "already in a trade") return `salió de la zona por ${d.side === "CALL" ? "arriba" : "abajo"}, pero ya tenía una posición`;
+  if (a.startsWith("holding")) return "tenía una posición y la mantiene";
+  if (a.startsWith("idle")) return esc(a.replace("idle: ", ""));
+  if (a.startsWith("closed")) { const r = (a.match(/\((.*)\)/) || [])[1]; return `cerró la posición ${REASON[r] || esc(r || "")}`; }
+  if (a.startsWith("skipped")) return `salió de la zona por ${d.side === "CALL" ? "arriba" : "abajo"}, pero no abrió: ${esc(a.replace("skipped: ", ""))}`;
+  return esc(ACTION(a).tip || a);
+}
+
+function timeline(b, ov) {
+  const nm = nextMark(b, ov), today = ov.now.slice(0, 10), n = nowMin();
+  return `<div class="timeline">${b.cfg.checks.map((m) => {
+    const ds = b.decisions.filter((x) => x.signal === `Noise check ${m}`);
+    const d = ds.find((x) => x.action === "traded") || ds[0];
+    if (d) {
+      const a = ACTION(d.action);
+      if (a.cls === "bought") {
+        const etf = d.side === "CALL" ? b.bull : b.bear;
+        return `<div class="step bought ${d.side === "PUT" ? "put" : ""}" title="Salió de la zona: compró ${etf}"><b>${m}</b><i>${d.side === "CALL" ? "▲" : "▼"}</i>${etf}</div>`;
+      }
+      return `<div class="step ${a.cls}" title="${esc(a.tip || "")}"><b>${m}</b><i>${a.icon}</i>${a.text}</div>`;
+    }
+    const past = ov.market.is_open && b.status_day === today && toMin(m) < n;
+    const tip = m === nm ? "Próxima comprobación" : past ? "Sin comprobación (el programa no estaba en marcha)" : "Pendiente";
+    return `<div class="step ${m === nm ? "next" : ""} ${past ? "skip" : ""}" title="${tip}"><b>${m}</b><i>${m === nm ? "⏳" : past ? "–" : "○"}</i>${m === nm ? "siguiente" : past ? "—" : "pendiente"}</div>`;
+  }).join("")}</div>`;
+}
+
+function gauge(b, ov) {
+  const nm = nextMark(b, ov);
+  const z = (nm && (b.zones || []).find((x) => x.time === nm)) || b.zone;
+  const price = b.und_price || (b.zone && b.zone.price);
+  if (!z || !price) return "";
+  const span = z.high - z.low, lo = z.low - span * 0.6, hi = z.high + span * 0.6;
+  const at = (v) => Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100));
+  const a = at(z.low), c = at(z.high);
+  return `<div><div class="gauge" title="Zona de las ${z.time}: entre ${z.low.toFixed(2)} y ${z.high.toFixed(2)} lo considera ruido normal">
+      <div class="gtrack"><span class="gl" style="width:${a}%"></span><span class="gm" style="width:${c - a}%"></span><span class="gh" style="width:${100 - c}%"></span></div>
+      <div class="gmark" style="left:${at(price)}%"><span>${b.und} ${price.toFixed(2)}</span></div>
+      <div class="glab" style="left:${a}%">${z.low.toFixed(2)}</div><div class="glab" style="left:${c}%">${z.high.toFixed(2)}</div>
+    </div>
+    <div class="gcap"><span>${b.cfg.allow_short ? `↓ compra ${b.bear}` : "↓ (desactivado)"}</span><span>zona normal de las ${z.time}: no opera</span><span>${b.cfg.allow_long ? `compra ${b.bull} ↑` : "(desactivado) ↑"}</span></div></div>`;
+}
+
+function posBox(b, ov) {
+  const p = b.position;
+  if (!p) return "";
+  const lv = p.levels || {}, parts = [`Invertido ${usd(p.cost)}`];
+  if (lv.stop) parts.push(`stop en ${usd(lv.stop)}`);
+  if (lv.target) parts.push(`objetivo en ${usd(lv.target)}`);
+  if (lv.trail) parts.push(`stop que sigue al precio en ${usd(lv.trail)}`);
+  parts.push(`se vende sola a las ${closeTimeText(b, ov)}`);
+  return `<div class="posbox"><div class="grow"><b>${fq(p.qty)} ${p.contract}</b> · entró a las ${hm(p.entry_time)} a ${usd(p.entry)} · ahora ${usd(p.bid)}
+      <div class="small muted">${parts.join(" · ")}</div></div>
+    <b class="mono ${cls(p.unreal)}">${money(p.unreal)} (${pct(p.gain_pct)})</b>
+    <button class="btn danger small" data-close="${b.mode}" data-bot="${esc(b.name)}">Vender ya</button></div>`;
+}
+
+function botCard(b, ov, detail = false) {
+  const today = b.today_realized + b.unrealized, tot = b.capital_now - b.capital_start;
+  const badge = b.settings.paused ? `<span class="badge paused">en pausa</span>` : b.position ? `<span class="badge inpos">con posición</span>` : `<span class="badge live">activo</span>`;
+  const st = b.stats;
+  return `<article class="bot" style="--c:${b.color}">
+    <div class="bothead"><span class="sw"></span><h3>${esc(b.name)}</h3><span class="tag">${INDEX[b.und] || b.und} · ${b.bull} ▲ / ${b.bear} ▼</span><div class="spacer"></div>
+      ${b.cfg_changed ? `<a href="#ajustes" class="badge custom" title="${esc(b.rules)}">estrategia personalizada</a>` : ""}${badge}</div>
+    <div class="botkpis">
+      <div><b class="mono">${usd(b.capital_now)}</b><span>capital ${b.settings.compound ? "(reinvierte)" : "(fijo)"}</span></div>
+      <div><b class="mono ${cls(today)}">${money(today)}</b><span>hoy</span></div>
+      <div><b class="mono ${cls(tot)}">${money(tot)}</b><span>desde el inicio (${pct(b.capital_start ? tot / b.capital_start : 0)})</span></div>
+    </div>
+    <p class="state">${stateText(b, ov)}</p>
+    ${b.cfg.checks.length ? timeline(b, ov) : `<div class="muted small">Comprueba sus reglas cada ${b.cfg.every_min} min · abre operaciones de ${b.cfg.entry_start} a ${b.cfg.entry_end}</div>`}
+    ${b.kind === "custom" ? `<div class="muted small rulesmini" title="${esc(b.rules)}">${esc(b.rules)}</div>` : gauge(b, ov)}
+    ${posBox(b, ov)}
+    <div class="botfoot"><span class="muted">${st.n ? `${st.n} operaciones · ${Math.round(st.win_rate * 100)} % ganadoras` : "Todavía no ha operado"}</span>
+      ${detail ? `<span>${b.settings.paused ? `<button class="btn small" data-resume="${b.mode}">Reanudar</button>` : `<button class="btn small" data-pause="${b.mode}">Pausar</button>`}</span>`
+        : `<a href="#" data-go="${b.mode}">Ver detalle →</a>`}</div>
+  </article>`;
+}
+
+// ------------------------------------------------------------------ cabecera: mercado y salud del programa
+function renderHeader() {
+  const ov = S.ov, m = ov.market;
+  const age = m.updated ? Date.parse(ov.now) - Date.parse(m.updated) : Infinity;
+  const parts = [];
+  if (age > 90000) parts.push(`<span class="neg"><span class="dot red"></span><b>El programa no está en marcha</b>${m.updated ? ` (última señal hace ${dur(age)})` : ""}</span>`);
+  else if (m.is_open) parts.push(`<span><span class="dot green"></span><b>Mercado abierto</b> · cierra en ${dur(Date.parse(m.next_close) - Date.parse(ov.now))}</span>`);
+  else parts.push(`<span><span class="dot"></span><b>Mercado cerrado</b> · ${openText(ov).replace("Abre", "abre")}</span>`);
+  const ok = (v) => (v === "ok" ? "green" : v === "off" ? "" : "red");
+  parts.push(`<span class="health"><span title="Programa: ${age > 90000 ? "parado" : "en marcha"}"><span class="dot ${age > 90000 ? "red" : "green"}"></span>programa</span>` +
+    `<span title="Conexión con Alpaca: ${esc(m.alpaca || "?")}"><span class="dot ${ok(m.alpaca)}"></span>Alpaca</span>` +
+    `<span title="Telegram: ${esc(m.telegram || "?")} ${esc(m.telegram_error || "")}"><span class="dot ${ok(m.telegram)}"></span>Telegram</span></span>`);
+  $("#market").innerHTML = parts.join("");
+  const recent = (ov.alerts || []).filter((a) => Date.parse(ov.now) - Date.parse(a.ts) < 2 * 3600e3);
+  $("#alerts").innerHTML = recent.slice(0, 2).map((a) => `<div class="alert">⚠ ${hm(a.ts)} · ${esc(a.text)}</div>`).join("");
+  if (typeof renderSetupBar === "function") renderSetupBar();  // conn.js
+}
+
+// ------------------------------------------------------------------ RESUMEN
+function renderResumen() {
+  const ov = S.ov, t = ov.totals;
+  $("#tCapital").textContent = usd(t.capital_now);
+  const tot = t.capital_now - t.capital_start;
+  $("#tSub").innerHTML = `Empezaste con ${usd(t.capital_start)} · <span class="${cls(tot)}">${money(tot)} (${pct(t.capital_start ? tot / t.capital_start : 0)})</span> desde el inicio`;
+  const n = ov.bots.reduce((a, b) => a + b.stats.n, 0), w = ov.bots.reduce((a, b) => a + b.stats.wins, 0);
+  const open = ov.bots.filter((b) => b.position).length;
+  $("#tKpis").innerHTML =
+    `<div class="kpi"><b class="mono ${cls(t.today)}">${money(t.today)}</b><span>hoy (incluye lo abierto)</span></div>` +
+    `<div class="kpi"><b class="mono">${open}</b><span>posiciones abiertas</span></div>` +
+    `<div class="kpi"><b class="mono">${n ? Math.round((w / n) * 100) + " %" : "—"}</b><span>ganadoras de ${n} operaciones</span></div>`;
+  $("#botGrid").innerHTML = ov.bots.map((b) => botCard(b, ov)).join("");
+  renderFeed();
+  $("#howBody").innerHTML = howTo(ov);
+}
+function renderFeed() {
+  const ov = S.ov, items = [];
+  for (const b of ov.bots) {
+    for (const d of b.decisions) {
+      if (d.action === "traded") continue;  // la compra sale abajo con sus precios
+      items.push({ ts: d.ts, c: b.color, html: `<b>${esc(b.name)}</b> · comprobación de las ${d.signal.replace("Noise check ", "")}: ${decisionText(d, b)}` });
+    }
+    for (const t of b.trades_today) {
+      items.push({ ts: t.buy_time, c: b.color, html: `<b>${esc(b.name)}</b> · ${b.und} ${t.side === "CALL" ? "subió" : "bajó"} más de lo normal → compró <b>${fq(t.qty)} ${t.contract}</b> a ${usd(t.buy_price)} (${usd(t.qty * t.buy_price)})` });
+      if (t.status === "closed") items.push({ ts: t.sell_time, c: b.color, html: `<b>${esc(b.name)}</b> · vendió ${t.contract} a ${usd(t.sell_price)} ${REASON[t.exit_reason] || ""}: <b class="${cls(t.pnl)}">${money(t.pnl)}</b> (${pct(t.pnl_pct)})` });
+    }
+  }
+  items.sort((a, b) => (a.ts < b.ts ? 1 : -1));
+  $("#feedDay").textContent = dayLabel(ov.now.slice(0, 10)) + " · lo más reciente arriba";
+  $("#feed").innerHTML = items.length ? items.map((i) => `<li style="--c:${i.c}"><span class="mono muted">${hm(i.ts)}</span><span class="fdot"></span><span>${i.html}</span></li>`).join("")
+    : `<li class="empty">Todavía nada hoy. ${ov.market.is_open ? `La próxima comprobación es a las ${nextMark(ov.bots[0], ov) || "—"}.` : openText(ov) + "."}</li>`;
+}
+function howTo(ov) {
+  const idx = [...new Set(fixedBots().map((b) => b.und))].map((u) => `<b>${esc(u)}</b>${INDEX[u] ? ` (${INDEX[u]})` : ""}`).join(", ");
+  return `<p>Los bots fijos siguen la misma idea, cada uno con su índice: ${idx}. Cada uno tiene su propio dinero y su propia configuración (en <a href="#ajustes">Ajustes</a> se puede cambiar todo).</p>
+  <ol>
+    <li><b>Zona normal.</b> Cada mañana miran cuánto suele moverse su índice desde la apertura hasta cada hora (media de los últimos días). Esa franja alrededor del precio de apertura es "ruido": movimientos normales que no significan nada.</li>
+    <li><b>Comprobaciones a horas fijas</b> (hora de Nueva York): si el índice está <b>por encima</b> de la zona compran el ETF alcista del índice; si está <b>por debajo</b>, el inverso, que sube cuando el índice baja. Dentro de la zona no hacen nada.</li>
+    <li><b>Salida.</b> Venden unos minutos antes del cierre: nunca se quedan nada de un día para otro. Antes, si salta el stop de pérdida u otra salida que hayas activado.</li>
+    <li><b>Dinero.</b> Si "reinvertir" está activo, el capital de cada día es el inicial más todo lo ganado o perdido.</li>
+  </ol>
+  ${ov.bots.map((b) => `<p><b style="color:${b.color}">${esc(b.name)}</b> ${b.cfg_changed ? "(personalizada)" : "(por defecto)"}: ${esc(b.rules)}</p>`).join("")}
+  <p class="muted">Una estrategia así puede pasar semanas o meses en negativo: simula antes de cambiar nada. Es una cuenta paper: dinero simulado.</p>`;
+}
+
+// ------------------------------------------------------------------ DETALLE DE UN BOT
+const C = LightweightCharts;
+const chartOpts = (h) => ({
+  height: h, layout: { background: { color: "transparent" }, textColor: "#8a93a8" },
+  grid: { vertLines: { color: "#1b2131" }, horzLines: { color: "#1b2131" } },
+  rightPriceScale: { borderColor: "#232a3b" }, timeScale: { borderColor: "#232a3b", timeVisible: true, secondsVisible: false },
+  crosshair: { mode: 0 },
+});
+function dayTime(day, minute) {  // el gráfico trabaja con la hora de Nueva York escrita como UTC
+  const [y, m, d] = day.split("-").map(Number);
+  return Date.UTC(y, m - 1, d, 9, 30) / 1000 + minute * 60;
+}
+function ensureCharts() {
+  if (S.charts.main) return;
+  const main = C.createChart($("#chart"), chartOpts($("#chart").clientHeight || 380));  // 300 en el móvil
+  const candles = main.addCandlestickSeries({ upColor: "#22c55e", downColor: "#f05252", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#f05252" });
+  const step = { lineWidth: 2, lineType: 1, lastValueVisible: false, priceLineVisible: false, lineStyle: 2 };
+  const hiL = main.addLineSeries({ ...step, color: "#22c55e" });
+  const loL = main.addLineSeries({ ...step, color: "#f05252" });
+  const eq = C.createChart($("#equityChart"), { ...chartOpts(220), timeScale: { borderColor: "#232a3b" } });
+  const eqS = eq.addAreaSeries({ lineColor: "#38bdf8", topColor: "rgba(56,189,248,.25)", bottomColor: "rgba(56,189,248,0)", lineWidth: 2 });
+  S.charts = { ...S.charts, main, candles, hiL, loL, eq, eqS };
+  new ResizeObserver(() => {
+    main.applyOptions({ width: $("#chart").clientWidth, height: $("#chart").clientHeight || 380 }); eq.applyOptions({ width: $("#equityChart").clientWidth });
+    main.timeScale().fitContent(); eq.timeScale().fitContent();  // si se dibujó oculto, encuadrar de nuevo
+  }).observe($("#v-bot"));
+}
+
+async function loadDetail() {
+  const d = await api(`/api/v2/bot/${S.mode}${S.day ? "?day=" + S.day : ""}`);
+  S.det = d;
+  if (!S.day) S.day = d.day;
+  renderDetail();
+}
+function renderDetail() {
+  const d = S.det, ov = S.ov;
+  const b = ov && ov.bots.find((x) => x.mode === S.mode);
+  if (b) $("#botOne").innerHTML = botCard(b, ov, true);
+  ensureCharts();
+  const ch = S.charts;
+  $("#chartTitle").textContent = d.kind === "custom" ? `${d.und} y los indicadores de sus reglas` : `${d.und} y su zona normal, hora a hora`;
+  const i = d.days.indexOf(d.day);
+  $("#dLabel").textContent = dayLabel(d.day);
+  $("#dPrev").disabled = i <= 0;
+  $("#dNext").disabled = i < 0 || i >= d.days.length - 1;
+  $("#noChart").hidden = d.bars.length > 0;
+  ch.candles.setData(d.bars);
+  const last = d.bars.length ? d.bars[d.bars.length - 1].time : null;
+  const steps = (k) => {  // solo las horas con velas (los días de cierre a las 13:00 no tienen 13:00–15:00)
+    const pts = d.zones.filter((z) => last && dayTime(d.day, z.minute) <= last + 60).map((z) => ({ time: dayTime(d.day, z.minute), value: z[k] }));
+    if (pts.length && last && last > pts[pts.length - 1].time) pts.push({ time: last, value: pts[pts.length - 1].value });
+    return pts;
+  };
+  ch.hiL.setData(steps("high"));
+  ch.loL.setData(steps("low"));
+  const at = (iso) => dayTime(d.day, toMin(hm(iso)) - 570 - 1);  // vela que cerró en ese minuto
+  const marks = [];
+  for (const t of d.trades_day) {
+    marks.push({ time: at(t.buy_time), position: t.side === "CALL" ? "belowBar" : "aboveBar", color: t.side === "CALL" ? "#22c55e" : "#f05252",
+      shape: t.side === "CALL" ? "arrowUp" : "arrowDown", text: `compra ${t.contract}` });
+    if (t.status === "closed") marks.push({ time: at(t.sell_time), position: t.side === "CALL" ? "aboveBar" : "belowBar", color: t.pnl >= 0 ? "#22c55e" : "#f05252", shape: "circle", text: `venta ${money(t.pnl)}` });
+  }
+  const times = new Set(d.bars.map((x) => x.time));
+  ch.candles.setMarkers(marks.filter((m) => times.has(m.time)).sort((a, c) => a.time - c.time));
+  for (const x of S.charts.extra || []) ch.main.removeSeries(x);
+  S.charts.extra = (d.overlays || []).map((o) => {
+    const ls = ch.main.addLineSeries({ color: o.color, lineWidth: 2, lastValueVisible: false, priceLineVisible: false });
+    ls.setData(o.points);
+    return ls;
+  });
+  ch.main.timeScale().fitContent();
+  $("#chartLegend").innerHTML = (d.kind === "custom" ? (d.overlays || []).map((o) => `<span><i style="background:${o.color}"></i>${esc(o.label)}</span>`).join("") || `<span>${esc(d.rules)}</span>`
+    : `<span><i style="background:#22c55e"></i>techo de la zona: por encima compra ${d.bull}</span><span><i style="background:#f05252"></i>suelo de la zona: por debajo compra ${d.bear}</span>`) +
+    (d.open ? `<span>apertura ${d.open.toFixed(2)} · cierre del día anterior ${d.prev_close.toFixed(2)}</span>` : "") + `<span>horas de Nueva York</span>`;
+
+  // decisiones de cada hora
+  const priceAt = (minute) => { const t = dayTime(d.day, minute - 1); const x = d.bars.filter((y) => y.time <= t).pop(); return x ? x.close : null; };
+  $("#decSub").textContent = d.cfg.checks.length ? `a las ${d.cfg.checks.join(", ")} (hora de Nueva York)`
+    : `comprueba cada ${d.cfg.every_min} min (hora de Nueva York)`;
+  if (d.kind === "custom" && !d.cfg.checks.length) {  // comprueba cada X minutos: lista de lo que hizo
+    const rows2 = d.decisions.slice().reverse().map((x) => `<tr><td class="mono">${hm(x.ts)}</td><td>${decisionText(x, d)}</td></tr>`).join("");
+    $("#decTable").innerHTML = `<tr><th>Hora</th><th>Qué hizo (comprueba cada ${d.cfg.every_min} min; aquí solo lo que hizo algo)</th></tr>` +
+      (rows2 || `<tr><td colspan="2" class="empty">Ninguna decisión este día.</td></tr>`);
+  } else {
+  const markList = d.cfg.checks;
+  const lastMin = last ? (last - dayTime(d.day, 0)) / 60 + 1 : 999;
+  const rows = markList.filter((m) => d.day === (ov && ov.now.slice(0, 10)) || toMin(m) - 570 < lastMin).map((m) => {
+    const z = d.zones.find((x) => x.time === m), dec = d.decisions.find((x) => x.signal === `Noise check ${m}`);
+    const px = z ? priceAt(z.minute) : d.kind === "custom" ? priceAt(toMin(m) - 570) : null;
+    const where = z && px ? (px > z.high ? `<span class="chip up">por encima</span>` : px < z.low ? `<span class="chip down">por debajo</span>` : `<span class="chip">dentro</span>`) : "";
+    return `<tr><td class="mono">${m}</td><td class="r mono">${px ? px.toFixed(2) : "—"}</td><td class="r mono">${z ? z.low.toFixed(2) + " – " + z.high.toFixed(2) : "—"}</td><td>${where}</td><td>${dec ? decisionText(dec, d) : `<span class="muted">${z ? "sin comprobación" : "aún no"}</span>`}</td></tr>`;
+  }).join("");
+  $("#decTable").innerHTML = `<tr><th>Hora</th><th class="r">${d.und}</th><th class="r">${d.kind === "custom" ? "" : "Zona normal"}</th><th>${d.kind === "custom" ? "" : "Dónde estaba"}</th><th>Qué hizo</th></tr>` + rows;
+  }
+
+  // capital
+  ch.eqS.setData(d.equity.map((e) => ({ time: e.day, value: e.capital })));
+  ch.eq.timeScale().fitContent();
+  $("#equityNote").textContent = d.equity.length ? `Empezó con ${usd(d.capital_start)}; cada punto es el capital al final de un día con operación.` : "Aparecerá cuando cierre su primera operación.";
+  const s = d.stats;
+  const box = (v, l, c = "") => `<div><b class="mono ${c}">${v}</b><span>${l}</span></div>`;
+  $("#statGrid").innerHTML = box(s.n, "operaciones") + box(s.win_rate != null ? Math.round(s.win_rate * 100) + " %" : "—", "ganadoras") +
+    box(s.best != null ? money(s.best) : "—", "mejor operación", "pos") + box(s.worst != null ? money(s.worst) : "—", "peor operación", "neg") +
+    box(s.avg != null ? money(s.avg) : "—", "media por operación", cls(s.avg)) + box(pct(s.max_dd_pct), "peor caída desde un máximo", s.max_dd_pct < 0 ? "neg" : "");
+  $("#monthTable").innerHTML = `<tr><th>Mes</th><th class="r">Operaciones</th><th class="r">Ganadoras</th><th class="r">Resultado</th></tr>` +
+    (d.monthly.length ? d.monthly.slice().reverse().map((m) => `<tr><td>${monthLabel(m.month)}</td><td class="r mono">${m.n}</td><td class="r mono">${m.wins}</td><td class="r mono ${cls(m.pnl)}">${money(m.pnl)}</td></tr>`).join("")
+      : `<tr><td colspan="4" class="empty">Sin operaciones todavía.</td></tr>`);
+  $("#tradeTable").innerHTML = `<tr><th>Día</th><th>Compró</th><th class="r">Entrada</th><th class="r">Salida</th><th class="r">Tiempo</th><th>Motivo de la venta</th><th class="r">%</th><th class="r">Resultado</th></tr>` +
+    (d.trades.length ? d.trades.map((t) => `<tr><td>${dayLabel(t.day)}</td><td><span class="chip ${t.side === "CALL" ? "up" : "down"}">${t.side === "CALL" ? "▲" : "▼"} ${t.contract}</span> <span class="muted mono">${fq(t.qty)}</span></td>
+      <td class="r mono">${hm(t.buy_time)} · ${usd(t.buy_price)}</td><td class="r mono">${t.sell_time ? hm(t.sell_time) + " · " + usd(t.sell_price) : "abierta"}</td>
+      <td class="r mono">${t.held_s != null ? held(t.held_s) : "—"}</td><td>${reasonShort[t.exit_reason] || esc(t.exit_reason || "—")}</td>
+      <td class="r mono ${cls(t.pnl_pct)}">${t.status === "closed" ? pct(t.pnl_pct) : "—"}</td><td class="r mono ${cls(t.pnl)}"><b>${t.status === "closed" ? money(t.pnl) : "—"}</b></td></tr>`).join("")
+      : `<tr><td colspan="8" class="empty">Todavía no hay operaciones. La primera llegará cuando ${d.und} salga de su zona normal en una de las comprobaciones.</td></tr>`);
+  $("#csvLink").href = `/api/export/trades.csv?mode=${S.mode}&range=all`;
+}
+
+// ------------------------------------------------------------------ HISTORIAL
+async function loadHistorial() {
+  const dets = await Promise.all(allModes().map((m) => api(`/api/v2/bot/${m}`)));
+  S.hist = dets;
+  if (S.charts.hist && S.charts.histS.length !== dets.length) {  // cambió el número de bots: gráfico nuevo
+    S.charts.hist.remove();
+    S.charts.hist = null;
+  }
+  if (!S.charts.hist) {
+    const h = C.createChart($("#histChart"), { ...chartOpts(320), timeScale: { borderColor: "#232a3b" },
+      leftPriceScale: { visible: true, borderColor: "#232a3b" } });
+    S.charts.hist = h;
+    S.charts.histS = dets.map((d) => h.addLineSeries({ color: d.color, lineWidth: 2 }));
+    // el total (suma de todos) en su propio eje, a la izquierda: si no, aplasta las líneas de cada bot
+    S.charts.histT = h.addLineSeries({ color: "#e6e9f2", lineWidth: 2, lineStyle: 2, priceScaleId: "left" });
+    if (!S.histRO) {
+      S.histRO = new ResizeObserver(() => { if (S.charts.hist) { S.charts.hist.applyOptions({ width: $("#histChart").clientWidth }); S.charts.hist.timeScale().fitContent(); } });
+      S.histRO.observe($("#v-historial"));
+    }
+  }
+  const days = [...new Set(dets.flatMap((d) => d.equity.map((e) => e.day)))].sort();
+  const lastOf = dets.map((d) => d.capital_start);
+  const total = days.map((day) => {
+    dets.forEach((d, i) => { const e = d.equity.find((x) => x.day === day); if (e) lastOf[i] = e.capital; });
+    return { time: day, value: Math.round(lastOf.reduce((a, b) => a + b, 0) * 100) / 100 };
+  });
+  dets.forEach((d, i) => S.charts.histS[i].setData(d.equity.map((e) => ({ time: e.day, value: e.capital }))));
+  S.charts.histT.setData(total);
+  S.charts.hist.timeScale().fitContent();
+  $("#histLegend").innerHTML = dets.map((d) => `<span><i style="background:${d.color}"></i>${esc(d.name)}</span>`).join("") + `<span><i style="background:#e6e9f2"></i>total (eje izquierdo)</span>` +
+    (days.length ? "" : `<span>Las líneas aparecerán cuando los bots cierren sus primeras operaciones.</span>`);
+  const months = [...new Set(dets.flatMap((d) => d.monthly.map((m) => m.month)))].sort().reverse();
+  $("#histMonths").innerHTML = `<tr><th>Mes</th>${dets.map((d) => `<th class="r">${esc(d.name)}</th>`).join("")}<th class="r">Total</th></tr>` +
+    (months.length ? months.map((mo) => {
+      const v = dets.map((d) => (d.monthly.find((x) => x.month === mo) || {}).pnl || 0);
+      const tot = v.reduce((a, b) => a + b, 0);
+      return `<tr><td>${monthLabel(mo)}</td>${v.map((x) => `<td class="r mono ${cls(x)}">${money(x)}</td>`).join("")}<td class="r mono ${cls(tot)}"><b>${money(tot)}</b></td></tr>`;
+    }).join("") : `<tr><td colspan="${dets.length + 2}" class="empty">Sin operaciones todavía.</td></tr>`);
+  const row = (label, f) => `<tr><td>${label}</td>${dets.map((d) => `<td class="r mono">${f(d)}</td>`).join("")}</tr>`;
+  $("#histStats").innerHTML = `<tr><th></th>${dets.map((d) => `<th class="r">${esc(d.name)}</th>`).join("")}</tr>` +
+    row("Capital inicial", (d) => usd(d.capital_start)) +
+    row("Resultado acumulado", (d) => { const r = d.trades.filter((t) => t.status === "closed").reduce((a, t) => a + (t.pnl || 0), 0); return `<span class="${cls(r)}">${money(r)}</span>`; }) +
+    row("Operaciones", (d) => d.stats.n) + row("Ganadoras", (d) => (d.stats.win_rate != null ? Math.round(d.stats.win_rate * 100) + " %" : "—")) +
+    row("Días en positivo", (d) => `${d.stats.green_days} de ${d.stats.days}`) +
+    row("Mejor / peor operación", (d) => (d.stats.n ? `${money(d.stats.best)} / ${money(d.stats.worst)}` : "—")) +
+    row("Peor caída desde un máximo", (d) => pct(d.stats.max_dd_pct));
+}
+
+// ------------------------------------------------------------------ AJUSTES
+async function renderAjustes() {
+  const ov = S.ov;
+  $("#setGrid").innerHTML = ov.bots.filter((b) => b.kind !== "custom").map((b) => `<article class="bot" style="--c:${b.color}">
+    <div class="bothead"><span class="sw"></span><h3>${esc(b.name)}</h3><span class="tag">${INDEX[b.und] || b.und} · ${b.bull} / ${b.bear}</span></div>
+    <div class="setrow"><div><b>Operando</b><div class="muted small">Apagado = en pausa: no abre operaciones nuevas (si tiene una abierta, la sigue gestionando).</div></div>
+      <span class="tog ${b.settings.paused ? "" : "on"}" data-set="paused" data-mode="${b.mode}" data-v="${!b.settings.paused}"><span class="sw"></span></span></div>
+    <div class="setrow"><div><b>Reinvertir ganancias</b><div class="muted small">Cada día opera con el capital inicial más todo lo ganado o perdido. Apagado: siempre con el capital inicial.</div></div>
+      <span class="tog ${b.settings.compound ? "on" : ""}" data-set="compound" data-mode="${b.mode}" data-v="${b.settings.compound}"><span class="sw"></span></span></div>
+    <div class="setrow"><div><b>Capital inicial</b><div class="muted small">Ahora opera con ${usd(b.capital_now)}${b.settings.compound ? " (inicial + resultado acumulado)" : ""}.</div></div>
+      <div class="seg">${[100, 250, 500, 1000].map((v) => `<button class="${b.settings.capital === v ? "on" : ""}" data-cap="${v}" data-mode="${b.mode}">$${v}</button>`).join("")}</div></div>
+    <div class="setrow"><div><b>Estrategia</b> ${b.cfg_changed ? `<span class="badge custom">personalizada</span>` : `<span class="badge">por defecto</span>`}
+        <div class="muted small">${esc(b.rules)}</div></div>
+      <button class="btn primary" data-cf-open="${b.mode}">Configurar estrategia</button></div>
+  </article>`).join("");
+  $("#togNotify").classList.toggle("on", S.notify);
+  await renderConn();  // conn.js
+}
+
+// ------------------------------------------------------------------ EDITOR DE LA ESTRATEGIA DE UN BOT
+S.simPeriod = "1y";
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+async function openEditor(mode) {
+  const data = await api(`/api/v2/config/${mode}`);
+  S.cfg = { mode, data, draft: JSON.parse(JSON.stringify(data.config)) };
+  S.sim = null;
+  $("#cfgEditor").hidden = false;
+  renderEditor();
+  $("#cfgEditor").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function fmtVal(f, v) {
+  if (f.type === "bool") return v ? "sí" : "no";
+  if (f.type === "pct") return v ? `${+(v * 100).toFixed(2)} %` : "apagado";
+  if (f.type === "hours") return v.join(", ");
+  if (f.type === "choice") return ((f.options || []).find((o) => o.value === v) || {}).label || v;
+  if (f.off === 0 && !v) return "apagado";
+  return `${v}${f.unit ? " " + f.unit : ""}`;
+}
+function fieldCtl(f, v) {
+  const k = f.key;
+  if (f.type === "bool") return `<span class="tog ${v ? "on" : ""}" data-cf-bool="${k}"><span class="sw"></span></span>`;
+  if (f.type === "hours") return `<div class="hours">${S.cfg.data.check_times.map((t) => `<button class="hchip ${v.includes(t) ? "on" : ""}" data-cf-hour="${t}">${t}</button>`).join("")}</div>`;
+  if (f.type === "choice") return `<div class="seg">${f.options.map((o) => `<button class="${o.value === v ? "on" : ""}" data-cf-choice="${k}" data-v="${o.value}">${esc(o.label)}</button>`).join("")}</div>`;
+  const shown = f.type === "pct" ? +(v * 100).toFixed(2) : v;
+  const step = f.step || (f.type === "pct" ? 0.5 : 1);
+  return `<span class="numwrap"><input class="num" type="number" data-cf-num="${k}" data-type="${f.type}" min="${f.min}" max="${f.max}" step="${step}" value="${shown}"><span class="muted">${f.type === "pct" ? "%" : esc(f.unit || "")}</span></span>`;
+}
+function renderEditor() {
+  const { data, draft } = S.cfg, dflt = data.defaults, saved = data.config;
+  const dirty = Object.keys(draft).filter((k) => !same(draft[k], saved[k]));
+  const nondef = Object.keys(draft).filter((k) => !same(draft[k], dflt[k]));
+  const groups = data.schema.map((g) => `<div class="cfgroup"><h3>${esc(g.title)}</h3><div class="muted small">${esc(g.help || "")}</div>
+    ${g.fields.map((f) => {
+      const v = draft[f.key], isDef = same(v, dflt[f.key]);
+      return `<div class="cfrow ${isDef ? "" : "changed"} ${same(v, saved[f.key]) ? "" : "dirty"}">
+        <div class="cflab"><b>${esc(f.label)}</b><div class="muted small">${esc(f.help || "")}</div>
+          ${isDef ? "" : `<div class="dflt">por defecto: ${esc(fmtVal(f, dflt[f.key]))} · <a href="#" data-cf-def="${f.key}">volver a este valor</a></div>`}</div>
+        <div class="cfctl">${fieldCtl(f, v)}</div></div>`;
+    }).join("")}</div>`).join("");
+  $("#cfgEditor").innerHTML = `
+    <div class="cardhead"><h2>Estrategia de ${esc(data.name)}</h2>
+      <span class="badge ${nondef.length ? "custom" : ""}">${nondef.length ? `${nondef.length} ajuste${nondef.length > 1 ? "s" : ""} distinto${nondef.length > 1 ? "s" : ""} de los de por defecto` : "configuración por defecto"}</span>
+      <div class="spacer"></div><button class="btn ghost small" data-cf-close>Cerrar</button></div>
+    <div class="muted small cfnow">Guardada ahora: ${esc(data.describe)}</div>
+    ${groups}
+    <div class="cfgfoot"><span>${dirty.length ? `<b class="warnc">${dirty.length} cambio${dirty.length > 1 ? "s" : ""} sin guardar</b>` : `<span class="muted">Sin cambios pendientes</span>`}</span><div class="spacer"></div>
+      <button class="btn" data-cf-reset ${nondef.length ? "" : "disabled"}>Volver a la configuración por defecto</button>
+      <button class="btn" data-cf-discard ${dirty.length ? "" : "disabled"}>Descartar cambios</button>
+      <button class="btn primary" data-cf-save ${dirty.length ? "" : "disabled"}>Guardar</button></div>
+    <div class="simbox">
+      <div class="cardhead"><h3>Probar en simulación</h3><div class="spacer"></div>
+        <div class="seg">${[["3m", "3 meses"], ["6m", "6 meses"], ["1y", "1 año"], ["3y", "3 años"], ["10y", "10 años"]].map(([k, l]) => `<button class="${S.simPeriod === k ? "on" : ""}" data-cf-period="${k}">${l}</button>`).join("")}</div>
+        <button class="btn primary" data-cf-sim>${dirty.length ? "Simular estos cambios" : "Simular"}</button></div>
+      <div class="muted small">Repite el pasado minuto a minuto con precios reales: la configuración de arriba (aunque no esté guardada) frente a la de por defecto, con el capital y la reinversión de este bot.</div>
+      <div id="simOut">${simHtml()}</div>
+    </div>`;
+  if (S.sim) drawSimChart();
+}
+function simHtml() {
+  const r = S.sim;
+  if (!r) return "";
+  if (r.loading) return `<div class="muted" style="padding:14px 0">Simulando… (los periodos largos tardan unos segundos)</div>`;
+  if (r.error) return `<div class="neg" style="padding:14px 0">${esc(r.error)}</div>`;
+  const a = r.config, d = r.default;
+  const row = (l, f, better) => `<tr><td>${l}</td><td class="r mono">${f(a)}</td>${r.same ? "" : `<td class="r mono">${f(d)}</td>`}${r.same ? "" : `<td>${better(a, d)}</td>`}</tr>`;
+  const cmp = (x, y, hi = true) => (x == null || y == null || x === y ? "" : (hi ? x > y : x < y) ? `<span class="pos">mejor</span>` : `<span class="neg">peor</span>`);
+  const reasons = Object.entries(a.reasons || {}).sort((x, y) => y[1].n - x[1].n).map(([k, v]) => `${reasonShort[k] || k}: ${v.n} (${money(v.pnl)})`).join(" · ");
+  const dY = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
+  return `<table class="tbl simtbl"><tr><th>${dY(a.from)} → ${dY(a.to)} · capital ${usd(r.capital)} ${r.compound ? "reinvirtiendo" : "fijo"}</th><th class="r">${r.same ? "Por defecto" : "Tu configuración"}</th>${r.same ? "" : `<th class="r">Por defecto</th><th></th>`}</tr>
+    ${row("Resultado", (x) => `<span class="${cls(x.pnl)}">${money(x.pnl)} (${pct(x.pct)})</span>`, (x, y) => cmp(x.pnl, y.pnl))}
+    ${row("Capital final", (x) => usd(x.final), () => "")}
+    ${row("Operaciones", (x) => x.n, () => "")}
+    ${row("Ganadoras", (x) => (x.win_rate != null ? Math.round(x.win_rate * 100) + " %" : "—"), (x, y) => cmp(x.win_rate, y.win_rate))}
+    ${row("Factor de beneficio", (x) => (x.pf != null ? x.pf.toFixed(2) : "—"), (x, y) => cmp(x.pf, y.pf))}
+    ${row("Peor caída desde un máximo", (x) => pct(x.max_dd_pct), (x, y) => cmp(x.max_dd_pct, y.max_dd_pct))}
+    ${row("Meses en positivo", (x) => `${x.months_pos} de ${x.months}`, (x, y) => cmp(x.months_pos / (x.months || 1), y.months_pos / (y.months || 1)))}
+    </table>
+    <div id="simChart" class="smallchart"></div>
+    <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:#8a93a8"></i>por defecto</span>`}</div>
+    <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>
+    <div class="muted small simwarn">Ojo: que una configuración haya ganado más en el pasado no garantiza que lo haga en el futuro. Cuantas más combinaciones pruebes, más fácil es dar con una que solo tuvo suerte: fíate más de los periodos largos (3–10 años) que de los cortos. Supone 1 centavo de coste en cada compra y venta.</div>`;
+}
+function drawSimChart() {
+  const r = S.sim;
+  if (!r || r.loading || r.error || !$("#simChart")) return;
+  const ch = C.createChart($("#simChart"), { ...chartOpts(220), timeScale: { borderColor: "#232a3b" }, width: $("#simChart").clientWidth });
+  const a = ch.addLineSeries({ color: "#38bdf8", lineWidth: 2 });
+  a.setData(r.config.equity.map((e) => ({ time: e.day, value: e.capital })));
+  if (!r.same) ch.addLineSeries({ color: "#8a93a8", lineWidth: 2, lineStyle: 2 }).setData(r.default.equity.map((e) => ({ time: e.day, value: e.capital })));
+  ch.timeScale().fitContent();
+}
+$("#cfgEditor").addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-cf-bool],[data-cf-hour],[data-cf-choice],[data-cf-def],[data-cf-close],[data-cf-save],[data-cf-discard],[data-cf-reset],[data-cf-period],[data-cf-sim]");
+  if (!el || !S.cfg) return;
+  e.preventDefault();
+  const ds = el.dataset, dr = S.cfg.draft;
+  if (ds.cfBool) dr[ds.cfBool] = !dr[ds.cfBool];
+  else if (ds.cfHour) {
+    const set = new Set(dr.checks);
+    set.has(ds.cfHour) ? set.delete(ds.cfHour) : set.add(ds.cfHour);
+    if (!set.size) return toast("Tiene que haber al menos una hora de comprobación.");
+    dr.checks = S.cfg.data.check_times.filter((t) => set.has(t));
+  } else if (ds.cfChoice) dr[ds.cfChoice] = +ds.v;
+  else if (ds.cfDef) dr[ds.cfDef] = JSON.parse(JSON.stringify(S.cfg.data.defaults[ds.cfDef]));
+  else if (ds.cfClose !== undefined) { $("#cfgEditor").hidden = true; S.cfg = null; return; }
+  else if (ds.cfDiscard !== undefined) S.cfg.draft = JSON.parse(JSON.stringify(S.cfg.data.config));
+  else if (ds.cfSave !== undefined) {
+    S.cfg.data = await post(`/api/v2/config/${S.cfg.mode}`, { config: dr });
+    S.cfg.draft = JSON.parse(JSON.stringify(S.cfg.data.config));
+    toast("Guardado. Se aplica desde la próxima comprobación (días de historia, ancho y horas: desde la próxima sesión).");
+    refresh(true);
+  } else if (ds.cfReset !== undefined) {
+    if (!confirm("¿Volver a la configuración por defecto? Se pierden los ajustes guardados de este bot.")) return;
+    S.cfg.data = await post(`/api/v2/config/${S.cfg.mode}/reset`, {});
+    S.cfg.draft = JSON.parse(JSON.stringify(S.cfg.data.config));
+    toast("Configuración por defecto restablecida.");
+    refresh(true);
+  } else if (ds.cfPeriod) { S.simPeriod = ds.cfPeriod; }
+  else if (ds.cfSim !== undefined) {
+    S.sim = { loading: true };
+    renderEditor();
+    try { S.sim = await post(`/api/v2/simulate/${S.cfg.mode}`, { config: dr, period: S.simPeriod }); }
+    catch (err) { S.sim = { error: "No se pudo simular: " + err.message }; }
+  }
+  renderEditor();
+});
+$("#cfgEditor").addEventListener("change", (e) => {
+  const el = e.target.closest("[data-cf-num]");
+  if (!el || !S.cfg) return;
+  let v = parseFloat(el.value);
+  if (isNaN(v)) v = 0;
+  v = Math.min(+el.max, Math.max(+el.min, v));
+  const k = el.dataset.cfNum, t = el.dataset.type;
+  S.cfg.draft[k] = t === "pct" ? Math.round(v * 100) / 10000 : t === "int" ? Math.round(v) : Math.round(v * 100) / 100;
+  renderEditor();
+});
+
+// ------------------------------------------------------------------ avisos del navegador
+let audioCtx;
+function beep(good) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = good === false ? 330 : good === true ? 880 : 620;
+    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.35);
+    o.connect(g).connect(audioCtx.destination); o.start(); o.stop(audioCtx.currentTime + 0.35);
+  } catch (e) { /* sin audio */ }
+}
+function notify(title, body, good) {
+  if (!S.notify) return;
+  beep(good);
+  if ("Notification" in window && Notification.permission === "granted") { try { new Notification(title, { body }); } catch (e) { /* */ } }
+}
+function notifyChanges() {
+  const snap = {};
+  for (const b of S.ov.bots) for (const t of b.trades_today) snap[b.mode + t.id] = { t, b };
+  if (S.seen) {
+    for (const [k, { t, b }] of Object.entries(snap)) {
+      const was = S.seen[k];
+      if (!was) notify(`${b.name}: compró ${t.contract}`, `${fq(t.qty)} a ${usd(t.buy_price)}`, null);
+      if (t.status === "closed" && (!was || was.t.status !== "closed")) notify(`${b.name}: vendió ${t.contract} ${money(t.pnl)}`, reasonShort[t.exit_reason] || t.exit_reason || "", t.pnl >= 0);
+    }
+  }
+  S.seen = snap;
+  const ids = (S.ov.alerts || []).map((a) => a.ts + a.text);
+  if (S.seenAlerts) ids.forEach((id, i) => { if (!S.seenAlerts.includes(id)) notify("⚠ Aviso de los bots", S.ov.alerts[i].text, false); });
+  S.seenAlerts = ids;
+}
+function renderNotifyBtn() {
+  $("#btnNotify").textContent = S.notify ? "🔔" : "🔕";
+  $("#btnNotify").classList.toggle("on", S.notify);
+  $("#btnNotify").title = S.notify ? "Avisos del navegador activados (clic para quitarlos)" : "Activar avisos con sonido en este navegador";
+  $("#togNotify").classList.toggle("on", S.notify);
+}
+async function toggleNotify() {
+  S.notify = !S.notify;
+  localStorage.setItem("mb_notify", S.notify ? "1" : "0");
+  if (S.notify && "Notification" in window && Notification.permission === "default") await Notification.requestPermission();
+  renderNotifyBtn();
+  if (S.notify) beep(true);
+}
+
+// ------------------------------------------------------------------ navegación y acciones
+function setView(v, mode) {
+  S.view = v;
+  if (mode && mode !== S.mode) { S.mode = mode; S.day = null; S.det = null; }
+  ["resumen", "bot", "crear", "historial", "ajustes"].forEach((x) => ($("#v-" + x).hidden = x !== v));
+  renderNav();
+  if (v === "crear" && S.cb) history.replaceState(null, "", `#crear/${S.cb.id}`);
+  else history.replaceState(null, "", v === "bot" ? `#${S.mode}` : `#${v}`);
+  window.scrollTo(0, 0);
+  refresh(true);
+}
+// una pestaña por bot fijo (vienen del servidor: privado/estrategias.json o el ejemplo)
+function renderNav() {
+  const html = fixedBots().map((b) => `<button data-v="bot" data-m="${esc(b.mode)}">${esc(b.tab || b.und)}</button>`).join("");
+  if ($("#navBots").innerHTML !== html) $("#navBots").innerHTML = html;
+  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.view && (S.view !== "bot" || b.dataset.m === S.mode)));
+}
+$("#nav").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-v]");
+  if (!b) return;
+  if (b.dataset.v === "crear") S.cb = null;
+  setView(b.dataset.v, b.dataset.m);
+});
+$("#dPrev").onclick = () => { const i = S.det.days.indexOf(S.det.day); if (i > 0) { S.day = S.det.days[i - 1]; loadDetail(); } };
+$("#dNext").onclick = () => { const i = S.det.days.indexOf(S.det.day); if (i < S.det.days.length - 1) { S.day = S.det.days[i + 1]; loadDetail(); } };
+$("#btnNotify").onclick = toggleNotify;
+$("#togNotify").onclick = toggleNotify;
+$("#btnCloseAll").onclick = async () => {
+  if (!confirm("¿Vender ya las posiciones abiertas de TODOS los bots y pausarlos?\n\nPara que vuelvan a operar, actívalos en Ajustes.")) return;
+  await Promise.all(allModes().map((m) => post(`/api/control?mode=${m}`, { action: "flatten" })));
+  toast("Hecho: posiciones cerradas (si había) y bots en pausa.");
+  refresh(true);
+};
+document.addEventListener("click", async (e) => {
+  const el = e.target.closest("[data-go],[data-close],[data-pause],[data-resume],[data-set],[data-cap],[data-cf-open]");
+  if (!el) return;
+  e.preventDefault();
+  const ds = el.dataset;
+  if (ds.go) return setView("bot", ds.go);
+  if (ds.cfOpen) return openEditor(ds.cfOpen);
+  if (ds.close) {
+    if (!confirm(`¿Vender ya la posición de ${ds.bot}?`)) return;
+    el.disabled = true;
+    await post(`/api/control?mode=${ds.close}`, { action: "close", bot: ds.bot });
+    toast("Orden de venta enviada.");
+  } else if (ds.pause) { await post(`/api/control?mode=${ds.pause}`, { action: "pause" }); toast("Bot en pausa."); }
+  else if (ds.resume) { await post(`/api/control?mode=${ds.resume}`, { action: "resume" }); toast("Bot operando de nuevo."); }
+  else if (ds.set === "paused") { await post(`/api/control?mode=${ds.mode}`, { action: ds.v === "true" ? "pause" : "resume" }); }
+  else if (ds.set === "compound") { await post(`/api/desk?mode=${ds.mode}`, { compound: ds.v !== "true" }); }
+  else if (ds.cap) {
+    if (!confirm(`¿Cambiar el capital inicial a $${ds.cap}? Se aplica desde el día siguiente.`)) return;
+    await post(`/api/desk?mode=${ds.mode}`, { capital: +ds.cap });
+  }
+  refresh(true);
+});
+
+// ------------------------------------------------------------------ bucle
+async function refresh(full = false) {
+  try {
+    S.ov = await api("/api/v2/overview");
+  } catch (e) {
+    $("#market").innerHTML = `<span class="neg"><span class="dot red"></span><b>No puedo hablar con el programa</b> (¿está cerrado?)</span>`;
+    return;
+  }
+  renderHeader();
+  renderNav();
+  notifyChanges();
+  if (S.view === "resumen") renderResumen();
+  else if (S.view === "bot") {
+    const b = S.ov.bots.find((x) => x.mode === S.mode);
+    if (b && S.det) $("#botOne").innerHTML = botCard(b, S.ov, true);
+    if (full || !S.det || (S.det.day === S.ov.now.slice(0, 10) && Date.now() - (S.detAt || 0) > 20000)) { S.detAt = Date.now(); await loadDetail(); }
+  } else if (S.view === "historial" && (full || !S.hist)) await loadHistorial();
+  else if (S.view === "ajustes" && full) await renderAjustes();
+  else if (S.view === "crear" && full) await renderCrear();
+}
+
+function fromHash() {
+  const h = location.hash.slice(1);
+  if (isBotMode(h)) { if (S.view !== "bot" || S.mode !== h) setView("bot", h); }
+  else if (h.startsWith("crear/")) {
+    const id = h.slice(6);
+    if (!S.cb || S.cb.id !== id) api(`/api/v2/custom/${id}`).then((b) => { S.view = null; openCb(b); setView("crear"); }).catch(() => setView("crear"));
+  } else if (["historial", "ajustes", "resumen", "crear"].includes(h)) { if (S.view !== h) { if (h === "crear") S.cb = null; setView(h); } }
+  else if (!S.ov) setView("resumen");
+}
+window.addEventListener("hashchange", fromHash);
+
+(async function boot() {
+  renderNotifyBtn();
+  S.view = null;
+  try { S.ov = await api("/api/v2/overview"); } catch (e) { /* refresh() lo dirá */ }
+  if (S.ov) { S.mode = fixedBots()[0] ? fixedBots()[0].mode : null; renderNav(); }
+  fromHash();
+  setInterval(() => refresh(false), 5000);
+})();
