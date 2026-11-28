@@ -21,7 +21,7 @@ from .telegram import Telegram
 log = logging.getLogger("qqqbots")
 
 
-def start_web() -> None:
+def start_web(open_browser: bool = False) -> None:
     import uvicorn
 
     from .web import create_app
@@ -31,9 +31,13 @@ def start_web() -> None:
     def serve():
         uvicorn.run(app, host=host, port=config.DASHBOARD_PORT, log_level="warning")
 
-    from .remote import bind_host, lan_ips
+    from .remote import announce, bind_host, lan_ips
+    announce()
     host = bind_host()
     threading.Thread(target=serve, daemon=True).start()
+    if open_browser:
+        import webbrowser
+        threading.Timer(2.5, webbrowser.open, [f"http://127.0.0.1:{config.DASHBOARD_PORT}"]).start()
     log.info("Panel web: http://127.0.0.1:%s", config.DASHBOARD_PORT)
     if host == "0.0.0.0":
         log.info("Acceso desde el móvil activado: http://%s:%s (pide el código de acceso)",
@@ -319,14 +323,14 @@ def connect(system: Store, tg: Telegram, wd: Watchdog, sleep=_time.sleep):
             sleep(2)
 
 
-def run_live(with_web: bool = True) -> None:
+def run_live(with_web: bool = True, open_browser: bool = False) -> None:
     from .telegram import CommandListener
 
     system = Store("system")
     tg = Telegram(store=system)
     wd = Watchdog(tg, system)
     if with_web:
-        start_web()
+        start_web(open_browser)
     if not tg.enabled:
         log.warning("Telegram sin conectar: se conecta en el panel (Ajustes → Conexiones)")
     broker = connect(system, tg, wd)
@@ -397,6 +401,12 @@ def run_live(with_web: bool = True) -> None:
                     bots.each(lambda t: t.flatten("End of day", now))
                     bots.each(lambda t: t.summary(now))
                     system.set_meta("summary_day", current_day.isoformat())
+                    try:  # copia de seguridad de los datos, una vez al día
+                        from .backup import backup_all
+                        b = backup_all()
+                        log.info("Copia de seguridad: backups/%s (%d bases)", b["folder"], len(b["dbs"]))
+                    except Exception as e:  # noqa: BLE001
+                        wd.alert(f"No pude hacer la copia de seguridad diaria: {str(e)[:120]}")
                     try:  # informes semanal / mensual en la última sesión de la semana o del mes
                         from . import reports
                         reports.maybe_send(system, tg, [(t.name, t.store) for t in bots.traders()], current_day)

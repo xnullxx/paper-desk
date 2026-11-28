@@ -1,0 +1,14 @@
+# Paper Desk con Docker Compose:   docker compose up -d   ·   docker compose logs -f   ·   docker compose down
+services:
+  paperdesk:
+    build: .
+    image: paper-desk:latest
+    container_name: paper-desk
+    restart: unless-stopped
+    ports:
+      # Solo este ordenador. Para verlo desde otros dispositivos de tu red cambia a "8050:8050"
+      # (el panel pide el código de acceso). Nunca lo abras a internet: usa una VPN como Tailscale.
+      - "127.0.0.1:8050:8050"
+    volumes:
+      - ./qqqbots_data:/app/qqqbots_data   # bases de datos, velas, copias, registro y el .env con tus claves
+      - ./privado:/app/privado             # tus estrategias privadas y plugins de Python

@@ -32,6 +32,23 @@ def new_token() -> str:
     return secrets.token_urlsafe(18)
 
 
+def ensure_token() -> str | None:
+    """Con el acceso remoto activado por el entorno (Docker) y sin código todavía, crea uno. Devuelve el nuevo."""
+    if config.REMOTE_ACCESS and not config.PANEL_TOKEN:
+        tok = new_token()
+        config.save_env({"PANEL_TOKEN": tok})
+        return tok
+    return None
+
+
+def announce() -> None:
+    """Enseña el código nuevo en la consola (no en el registro en archivo)."""
+    tok = ensure_token()
+    if tok:
+        print(f"\n  Código de acceso al panel desde otros dispositivos: {tok}\n"
+              "  (se ha guardado; lo ves también en Ajustes → Acceso desde el móvil)\n", flush=True)
+
+
 def token_ok(value: str | None) -> bool:
     tok = config.PANEL_TOKEN
     return bool(tok and value and hmac.compare_digest(value.encode(), tok.encode()))

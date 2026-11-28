@@ -1,2 +1,4 @@
-"""qqqbots: bots de opciones sobre QQQ (velas de 1 min, EMA 9/21/50, VWAP, ORB) en Alpaca paper,
-con panel web y avisos por Telegram."""
+"""Paper Desk (paquete qqqbots): bots de trading intradía con ETFs en una cuenta paper de Alpaca, con panel web,
+simulador minuto a minuto, creador de bots y avisos por Telegram."""
+
+__version__ = "1.0.0"

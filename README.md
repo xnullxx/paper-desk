@@ -7,6 +7,8 @@ y ponlos a operar en una cuenta paper de Alpaca, con tan solo $100.**
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Alpaca paper](https://img.shields.io/badge/Alpaca-cuenta%20paper-yellow)
 ![Contribuciones bienvenidas](https://img.shields.io/badge/contribuciones-bienvenidas-brightgreen)
+[![Pruebas](https://github.com/xnullxx/paper-desk/actions/workflows/tests.yml/badge.svg)](https://github.com/xnullxx/paper-desk/actions/workflows/tests.yml)
+![Versión 1.0.0](https://img.shields.io/badge/versi%C3%B3n-1.0.0-informational)
 
 ---
 
@@ -19,14 +21,15 @@ la ejecutas en tu propio ordenador, con tus propias claves.
 
 En concreto, el programa:
 
-1. **Vigila un índice** (Nasdaq-100, S&P 500, semiconductores, small caps o Dow Jones) minuto a minuto durante la
-   sesión de Nueva York.
+1. **Vigila un mercado** (Nasdaq-100, S&P 500, sectores, oro, bonos, acciones grandes o Bitcoin/Ether) minuto a
+   minuto durante la sesión de Nueva York.
 2. **Decide según tus reglas** si el índice va a seguir subiendo o bajando.
 3. **Opera con ETFs**: compra el ETF alcista del índice si cree que sube, o el ETF inverso si cree que baja (así se
    puede "apostar a la baja" sin ventas en corto). Puede usar ETFs sin apalancar, 2x o 3x.
 4. **Usa fracciones de acción**, así que funciona con capitales pequeños (desde $1 por orden).
 5. **Cierra todo antes del final del día**: nunca mantiene posiciones de un día para otro.
-6. **Te lo cuenta todo** en un panel web en español y, si quieres, por Telegram.
+6. **Te lo cuenta todo** en un panel web (en español o en inglés, también en el móvil) y, si quieres, por Telegram,
+   Discord o correo.
 
 Todo funciona sobre la **cuenta paper de Alpaca**, que es gratuita y usa dinero simulado con precios reales.
 
@@ -42,10 +45,12 @@ Todo funciona sobre la **cuenta paper de Alpaca**, que es gratuita y usa dinero 
 - [Qué puedes hacer](#qué-puedes-hacer)
 - [Cómo funciona, paso a paso](#cómo-funciona-paso-a-paso)
 - [Requisitos](#requisitos)
-- [Instalación](#instalación)
+- [Instalación](#instalación) (Windows, Mac/Linux, Docker)
 - [Primer arranque: conectar tus cuentas](#primer-arranque-conectar-tus-cuentas)
 - [Uso](#uso)
 - [Tus estrategias se quedan en tu ordenador](#tus-estrategias-se-quedan-en-tu-ordenador)
+- [Estrategias en Python](#estrategias-en-python)
+- [Copias de seguridad, registro y versiones](#copias-de-seguridad-registro-y-versiones)
 - [Estructura del proyecto](#estructura-del-proyecto)
 - [Preguntas frecuentes](#preguntas-frecuentes)
 - [Contribuir](#contribuir)
@@ -59,15 +64,25 @@ Todo funciona sobre la **cuenta paper de Alpaca**, que es gratuita y usa dinero 
 | | |
 |---|---|
 | 🧱 **Crear bots sin código** | Reglas por bloques del tipo *"SI el precio cruza hacia arriba el VWAP Y son más de las 10:00, ENTONCES compra"*. |
-| 🌎 **20 mercados** | Índices (QQQ, SPY, IWM, DIA), sectores (semiconductores, tecnología, financieras, energía, biotecnología, China), oro, bonos y 8 acciones grandes, con sus ETFs 1x, 2x o 3x. |
+| 🌎 **22 mercados** | Índices (QQQ, SPY, IWM, DIA), sectores (semiconductores, tecnología, financieras, energía, biotecnología, China), oro, bonos, 8 acciones grandes con sus ETFs 1x, 2x o 3x, y Bitcoin y Ether (en el horario de la bolsa). |
+| 🧩 **Reglas potentes** | Fórmulas (*apertura + 2 × ATR*), grupos *A Y (B O C)*, "hace N minutos", "durante N minutos", stop según el ATR, stop a precio de compra, venta parcial y entrada con retroceso. |
+| 🐍 **O tu propio código** | Si las reglas se quedan cortas, una estrategia en Python (`decide()`) que se simula y opera igual. |
+| 📡 **TradingView** | Un bot puede operar con las alertas de tu estrategia de TradingView (webhook con clave secreta). |
 | 📈 **Simular con datos reales** | Repite el pasado minuto a minuto (desde 2017) con exactamente tus reglas, con costes simples, realistas o pesimistas. |
 | 📊 **Métricas de verdad** | Ratio de Sharpe y de Sortino, rentabilidad y volatilidad anual, peor caída… y la comparación con **comprar y mantener** el índice. |
 | 🔍 **Comprobar si la estrategia aguanta** | Años antiguos frente a los 2 últimos, resultado de cada semestre y **prueba de sensibilidad** para detectar reglas que solo funcionaron por casualidad. |
+| 🧪 **Investigación** | Monte Carlo, resultado por tipo de día, por hora y por día de la semana, Sharpe ajustado por el número de pruebas, **optimización walk-forward** y **cartera** de varios bots con correlaciones. |
+| 🗓️ **Más datos** | Pre-apertura (4:00–9:15), días de resultados de empresas, IPC y empleo (para no operar esos días) y reuniones de la Fed. |
+| ▶️ **Repetir un día** | Cualquier operación simulada se puede ver minuto a minuto, con lo que el bot "veía" en cada momento. |
 | 🔁 **Compartir bots** | Exporta un bot a un archivo `.paperdesk.json` e impórtalo en otro ordenador. |
-| 🤖 **Operar en vivo (paper)** | Los bots compran y venden solos en tu cuenta paper de Alpaca, con stops vigilados cada ~2 segundos. |
+| 🤖 **Operar en vivo (paper)** | Los bots compran y venden solos en tu cuenta paper de Alpaca, con stops vigilados cada ~2 segundos (y, si quieres, también puestos dentro de Alpaca). |
+| 📣 **Modo "solo avisar"** | El bot decide igual pero no envía órdenes: te avisa de cada compra y venta que haría. |
+| 🛡️ **Riesgo de toda la cuenta** | Pérdida máxima del día y dinero invertido a la vez como máximo, sumando todos los bots. |
+| 🔄 **Funciona solo** | Supervisor que lo vuelve a arrancar si se cae, arranque al encender el ordenador e informe diario "real frente a simulado". |
 | 💰 **Capital propio por bot** | Cada bot tiene su dinero (por ejemplo $100) y puede reinvertir lo ganado cada día. |
-| 🖥️ **Panel web en español** | Resumen, detalle de cada bot con gráfico, historial mes a mes, ajustes y conexiones. |
-| 📱 **Telegram** | Avisos de cada compra y venta, resumen diario y comandos como `/estado`, `/pausa` o `/cerrar`. |
+| 🖥️ **Panel web** | En español o en inglés, tema oscuro o claro; se instala como app y se puede abrir desde el móvil (con código de acceso). |
+| 📒 **Diario e informes** | Notas y etiquetas en cada operación (y cuánto ganas con cada etiqueta); informes semanales y mensuales. |
+| 📱 **Telegram, Discord y correo** | Avisos de cada compra y venta, resumen diario y comandos como `/estado`, `/pausa` o `/cerrar`. |
 | 🔒 **Tus claves y estrategias, solo tuyas** | Todo se guarda en tu ordenador; el repositorio no contiene ninguna estrategia privada. |
 
 ---
@@ -196,14 +211,15 @@ lo ganado o perdido hasta ayer; sin él, opera siempre con el capital inicial. L
 - **Solo cuenta paper**: el programa rechaza las claves de una cuenta real.
 - **Las claves se quedan en tu ordenador**, en el archivo `.env`, y el panel nunca las vuelve a mostrar enteras.
 - **El panel solo escucha en tu ordenador** (`127.0.0.1`) y rechaza peticiones que no vengan de su propia página.
+  El acceso desde el móvil está apagado por defecto; si lo activas, pide un código de acceso y limita los intentos.
+- **El registro del programa nunca guarda claves**: se cambian por `***`.
 - **Telegram solo obedece a tu chat.** Cerrar todas las posiciones pide confirmación.
 
 ---
 
 ## Requisitos
 
-- **Windows 10 u 11.** También funciona en macOS y Linux ejecutando los comandos con `python -m qqqbots` en lugar
-  del lanzador `qqq.cmd`.
+- **Windows 10 u 11, macOS o Linux** (o cualquier sitio con Docker).
 - **Python 3.10 o superior** ([python.org](https://www.python.org/downloads/)). Al instalarlo en Windows, marca
   *"Add Python to PATH"*.
 - **Una cuenta gratuita de Alpaca** ([alpaca.markets](https://alpaca.markets)). Solo se usa su cuenta paper.
@@ -224,24 +240,42 @@ cd paper-desk
 
 O sin Git: pulsa **Code → Download ZIP** en esta página, descomprímelo y abre una terminal en esa carpeta.
 
-**2. Crea el entorno de Python e instala las dependencias:**
+**2. Instálalo.**
+
+- **Windows**: doble clic en **`instalar.cmd`**. Crea el entorno de Python, instala lo necesario y pone un acceso
+  **Paper Desk** en el escritorio. Se puede volver a ejecutar sin miedo.
+- **Mac o Linux**: `chmod +x instalar.sh qqq.sh && ./instalar.sh`
+
+**3. Arráncalo**: doble clic en **Paper Desk** en el escritorio (o `.\qqq.cmd supervise --open`; en Mac/Linux
+`./qqq.sh supervise --open`). Se abre el panel en **http://127.0.0.1:8050**.
+
+`supervise` lo vuelve a arrancar solo si se cae o se cuelga; `run` lo arranca sin supervisor.
+
+<details>
+<summary><b>A mano</b> (sin el instalador)</summary>
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\pip install -r qqqbots\requirements.txt
-```
-
-En macOS o Linux: `python3 -m venv .venv` y `.venv/bin/pip install -r qqqbots/requirements.txt`.
-
-**3. Arranca el programa:**
-
-```powershell
 .\qqq.cmd run
 ```
 
-En macOS o Linux: `.venv/bin/python -m qqqbots run`.
+En macOS o Linux: `python3 -m venv .venv`, `.venv/bin/pip install -r qqqbots/requirements.txt` y `./qqq.sh run`.
+</details>
 
-**4. Abre el panel** en tu navegador: **http://127.0.0.1:8050**
+<details>
+<summary><b>Con Docker</b> (servidor, NAS…; experimental)</summary>
+
+```bash
+mkdir -p qqqbots_data privado
+docker compose up -d
+docker compose logs -f      # la primera vez sale aquí el código de acceso al panel
+```
+
+Abre http://127.0.0.1:8050 y escribe el código. Los datos, el registro, las copias y el `.env` con tus claves
+quedan en `qqqbots_data/` (fuera del contenedor); tus estrategias en `privado/`. Por defecto el panel solo se ve
+desde la misma máquina: en `docker-compose.yml` está cómo abrirlo a tu red. Nunca lo abras a internet.
+</details>
 
 ---
 
@@ -268,6 +302,15 @@ sin reiniciar.
 3. Abre tu bot en Telegram y pulsa **Iniciar** (o escríbele "hola").
 4. Vuelve al panel y pulsa **Buscar mi chat**. Te llegará un mensaje de confirmación.
 
+### Otras conexiones (opcionales)
+
+- **Calendario de eventos**: los días de resultados de cada acción se descargan solos (Yahoo Finance). Para los del
+  IPC y el empleo hace falta una clave gratuita de [FRED](https://fred.stlouisfed.org/docs/api/api_key.html).
+- **Discord**: un webhook de un canal tuyo (ajustes del canal → Integraciones → Webhooks).
+- **Correo**: cualquier cuenta con SMTP. En Gmail, `smtp.gmail.com`, puerto 587 y una *contraseña de aplicación*.
+
+Todo se comprueba antes de guardarse (con un mensaje de prueba) y se queda en tu `.env`.
+
 > También puedes poner las claves a mano: copia `.env.example` como `.env` y rellénalo.
 
 ---
@@ -281,10 +324,17 @@ sin reiniciar.
 | **Resumen** | Capital total, resultado de hoy, posiciones abiertas, el estado de cada bot y lo último que ha pasado. |
 | **Una pestaña por bot fijo** | Gráfico del día con la zona normal del índice, cada comprobación y su decisión, operaciones y capital. |
 | **Crear bots** | El creador de bots: plantillas, reglas, simulación, comprobación y el botón para activarlo en paper. |
-| **Historial** | Capital de cada bot día a día, resultado mes a mes y comparación entre bots. |
-| **Ajustes** | Conexiones, pausa, reinversión, capital inicial y la configuración completa de la estrategia de cada bot. |
+| **Historial** | Capital de cada bot día a día, cartera simulada, resultado mes a mes, comparación entre bots y **diario de operaciones**. |
+| **Ajustes** | Conexiones, riesgo de la cuenta, copias de seguridad, registro, avisos, informes, acceso desde el móvil y la configuración de cada bot. |
 
-Arriba a la derecha está **Cerrar todo**, que vende todas las posiciones abiertas y pausa los bots.
+Arriba a la derecha están el idioma (**ES / EN**), el tema claro u oscuro, los avisos del navegador y **Cerrar todo**,
+que vende todas las posiciones abiertas y pausa los bots.
+
+### Desde el móvil
+
+En **Ajustes → Acceso desde el móvil** activa el acceso, reinicia el programa y abre en el móvil la dirección que
+aparece (misma Wi-Fi), con el código de acceso. En el menú del navegador, **Añadir a pantalla de inicio** lo deja
+como una app. Fuera de casa, usa una VPN como [Tailscale](https://tailscale.com); **no abras el puerto en el router**.
 
 ### Crear tu primer bot
 
@@ -310,11 +360,19 @@ Para compartir un bot, pulsa **Exportar** en su editor: se descarga un archivo `
 ### Línea de comandos
 
 ```powershell
-.\qqq.cmd run              # bots en vivo (paper) + panel
+.\qqq.cmd supervise --open # bots en vivo (paper) + panel, con reinicio automático, y abre el navegador
+.\qqq.cmd run              # lo mismo sin supervisor
+.\qqq.cmd autostart on     # arrancar solo al iniciar sesión en Windows (off / status)
 .\qqq.cmd dashboard        # solo el panel, sin operar
 .\qqq.cmd check            # comprueba la conexión con Alpaca
 .\qqq.cmd telegram-setup   # conecta Telegram desde la terminal
+.\qqq.cmd backup           # copia de seguridad ahora
+.\qqq.cmd restore          # lista las copias; restore CARPETA vuelve a una (con el programa parado)
+.\qqq.cmd plugins          # estrategias en Python disponibles
+.\qqq.cmd --version        # versión instalada
 ```
+
+En Mac/Linux, igual con `./qqq.sh`.
 
 ---
 
@@ -341,12 +399,58 @@ en `qqqbots_data/`, que tampoco se sube.
 
 ---
 
+## Estrategias en Python
+
+Si una idea no cabe en las reglas del panel, escríbela en Python. Un archivo en **`privado/python/`** (que nunca se
+sube) con una función:
+
+```python
+PARAMS = {"rapida": 9, "lenta": 21}        # números que se cambian desde el panel (y se optimizan)
+
+def decide(ctx, i, pos, p):
+    rapida, lenta = ctx.at("ema", i, n=p["rapida"]), ctx.at("ema", i, n=p["lenta"])
+    if rapida is None or lenta is None:
+        return None
+    if pos:                                 # hay una operación abierta
+        return "close" if (pos["side"] == "CALL") != (rapida > lenta) else None
+    return "long" if rapida > lenta else "short"
+```
+
+En el creador de bots elige **Quién decide → código Python** y el archivo. El bot sigue teniendo su dinero, horario,
+protecciones, filtros de días y límites; se simula, se comprueba y se optimiza igual que unas reglas. `ctx.at()` da
+cualquier indicador del panel (EMA, RSI, VWAP, zona de ruido, pre-apertura…). Hay un ejemplo completo en
+[`qqqbots/ejemplos/python/cruce_medias.py`](qqqbots/ejemplos/python/cruce_medias.py) y el contrato en
+[`qqqbots/plugins.py`](qqqbots/plugins.py).
+
+> Un plugin es código que se ejecuta en tu ordenador: usa solo archivos tuyos o que hayas leído. El panel nunca
+> descarga plugins.
+
+---
+
+## Copias de seguridad, registro y versiones
+
+- **Copias de seguridad**: cada día tras el cierre se copian las bases de datos (con la API de copias de SQLite), los
+  bots creados y tus estrategias privadas en `qqqbots_data/backups/` (se guardan las 14 últimas). También desde
+  **Ajustes** o con `qqq.cmd backup`. Para volver a una: `qqq.cmd restore CARPETA` con el programa parado (antes
+  guarda una copia de lo actual). Las claves (`.env`) no se copian.
+- **Registro**: `qqqbots_data/logs/paperdesk.log`, que rota solo (5 archivos de 2 MB) y nunca guarda claves. Las
+  últimas líneas se ven en **Ajustes**.
+- **Base de datos**: los cambios de estructura se aplican solos al abrir una base vieja (migraciones con
+  `PRAGMA user_version`), sin borrar nada.
+- **Versiones**: [CHANGELOG.md](CHANGELOG.md). La versión instalada sale en el pie del panel.
+
+---
+
 ## Estructura del proyecto
 
 ```
 paper-desk/
-├── qqq.cmd / qqq.ps1         lanzadores para Windows
+├── instalar.cmd / qqq.cmd    instalador y lanzador para Windows (también qqq.ps1)
+├── instalar.sh / qqq.sh      instalador y lanzador para Mac y Linux
+├── Dockerfile, docker-compose.yml
 ├── .env.example              plantilla de claves (o ponlas desde el panel)
+├── CHANGELOG.md              cambios de cada versión
+├── comunidad/bots/           bots de ejemplo para importar desde la galería
 ├── qqqbots/
 │   ├── engine.py             motor en vivo: velas cada minuto, precios cada ~2 s, vigilancia
 │   ├── noise_rules.py        reglas de zona de ruido (las mismas en vivo y en simulación)
@@ -359,8 +463,16 @@ paper-desk/
 │   ├── store.py              base de datos SQLite de cada bot
 │   ├── telegram.py           avisos y comandos
 │   ├── connections.py        Ajustes → Conexiones (claves de cada persona)
-│   ├── web*.py, static/      panel web
-│   └── ejemplos/             estrategia de ejemplo
+│   ├── market.py, events.py  velas diarias, Fed, resultados, IPC y empleo
+│   ├── lab.py, metrics.py, research.py   simulación, métricas, Monte Carlo, walk-forward y cartera
+│   ├── plugins.py            estrategias en Python
+│   ├── alerts.py, reports.py Discord, correo e informes
+│   ├── backup.py, logs.py    copias de seguridad y registro
+│   ├── remote.py             acceso desde el móvil
+│   ├── supervisor.py         reinicio automático y arranque con Windows
+│   ├── web*.py, static/      panel web (i18n_en.js: textos en inglés)
+│   └── ejemplos/             estrategia de ejemplo y plugin de ejemplo
+├── .github/workflows/        pruebas automáticas en cada cambio (Windows, Linux y Mac)
 └── tests/                    pruebas automáticas
 ```
 
@@ -399,7 +511,8 @@ Este proyecto es **abierto a contribuciones** y cualquier ayuda para mejorarlo e
 añadir indicadores, índices o plantillas, mejorar el panel, la documentación o las traducciones.
 
 1. Haz un **fork** del repositorio y crea una rama: `git checkout -b mi-mejora`.
-2. Haz tus cambios y pasa las pruebas:
+2. Haz tus cambios y pasa las pruebas (GitHub Actions las vuelve a pasar en Windows, Linux y Mac en cada pull
+   request):
 
    ```powershell
    .\.venv\Scripts\python.exe -m unittest tests.test_qqqbots -v
@@ -415,7 +528,8 @@ Algunas reglas:
   guarda las suyas en `privado/`.
 - Mantén la misma lógica para la simulación y el bot en vivo: si una regla decide distinto en los dos sitios, la
   simulación deja de ser fiable.
-- Los textos del panel están en español.
+- Los textos del panel están en español; si añades uno, añade su traducción en
+  [`qqqbots/static/i18n_en.js`](qqqbots/static/i18n_en.js). ¿Otro idioma? Es otra tabla como esa.
 
 ¿Tienes una idea o encontraste un error? Abre un **issue** en GitHub.
 

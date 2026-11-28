@@ -1,0 +1,51 @@
+# Cambios
+
+Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · versiones: [SemVer](https://semver.org/lang/es/)
+(MAYOR.MENOR.PARCHE: la MAYOR cambia si algo deja de ser compatible, la MENOR con funciones nuevas, la PARCHE con
+arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --version`.
+
+## 1.0.0 — 2026-11-28
+
+Primera versión numerada. Incluye todo lo anterior más:
+
+### Autonomía y riesgo de la cuenta
+- Supervisor que vuelve a arrancar el programa si se cae o se cuelga (y avisa), arranque automático al iniciar
+  sesión en Windows y el ordenador sin suspenderse con el mercado abierto.
+- Límites para toda la cuenta: pérdida máxima del día (vende todo y pausa) y dinero invertido a la vez como máximo.
+- Stop de protección también dentro de Alpaca (opcional).
+- Informe diario «real frente a simulado».
+
+### TradingView, solo avisar, repetición y galería
+- Señales de TradingView por webhook (con clave secreta y límite de peticiones).
+- Modo «solo avisar»: decide igual pero no envía órdenes.
+- Repetición de un día de la simulación, minuto a minuto.
+- Galería de bots de la comunidad e importar/exportar bots.
+
+### Reglas más potentes
+- Fórmulas (A ± n × B), grupos Y/O, «hace N min» y «durante N min».
+- Stop según el ATR, stop a precio de compra, venta parcial, entrada con retroceso.
+- Velas de 1, 5 o 15 minutos; filtros de días; tamaño según la volatilidad; 20 mercados.
+
+### Investigación
+- Monte Carlo, resultado por tipo de día, análisis de cada operación, por hora y día de la semana.
+- Contador de variantes probadas y Sharpe ajustado (deflated Sharpe).
+- Optimización con avance en el tiempo (walk-forward) y cartera de bots con correlaciones.
+
+### Más datos
+- Calendario de resultados (Yahoo Finance), IPC y empleo (FRED) para no operar esos días.
+- Pre-apertura (4:00–9:15) como condiciones.
+- Bitcoin y Ether en el horario de la bolsa.
+
+### Producto
+- Panel en inglés (selector ES/EN) y tema claro.
+- App instalable y acceso desde el móvil en la red de casa con código de acceso.
+- Informes semanales y mensuales; diario de operaciones con notas y etiquetas.
+- Avisos también por Discord y por correo.
+
+### Ingeniería
+- Pruebas automáticas en GitHub Actions (Windows, Linux y Mac).
+- Instalador de un clic para Windows (`instalar.cmd`) y lanzadores para Mac/Linux (`instalar.sh`, `qqq.sh`).
+- Docker y Docker Compose.
+- Registro en archivo con rotación y sin claves.
+- Copias de seguridad diarias (y `qqq.cmd backup` / `qqq.cmd restore`) y migraciones de la base de datos.
+- Estrategias en Python (plugins) en `privado/python/`.

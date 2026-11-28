@@ -1,0 +1,13 @@
+.git
+.github
+.venv
+.claude
+.env
+.env.*
+qqqbots_data
+privado
+tests
+**/__pycache__
+**/*.pyc
+*.db
+*.log

@@ -2,3 +2,7 @@
 # lanzadores de Windows: siempre con finales de línea de Windows
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+# lanzadores de Mac/Linux y Docker: siempre con finales de línea de Unix (si no, no arrancan)
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.yml text eol=lf

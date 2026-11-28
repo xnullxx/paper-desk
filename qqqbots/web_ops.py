@@ -38,9 +38,31 @@ def register(app: FastAPI, st) -> None:
                     pnl += p.get("unreal") or 0
                     invested += (p.get("bid") or p.get("entry") or 0) * (p.get("qty") or 0)
         health = json.loads(system.get_meta("health") or "null") or {}
+        from . import __version__
+        from .backup import list_backups
+        bks = list_backups()
         return {"risk": risk_settings(system), "today_pnl": round(pnl, 2), "invested": round(invested, 2),
                 "tripped": system.get_meta("risk_tripped") == today, "autostart": autostart("status"),
-                "supervised": bool(health.get("supervised"))}
+                "supervised": bool(health.get("supervised")), "version": __version__,
+                "backups": {"n": len(bks), "last": bks[0] if bks else None}}
+
+    @app.get("/api/v2/version")
+    def version():
+        from . import __version__
+        return {"version": __version__}
+
+    @app.get("/api/v2/logs")
+    def logs(lines: int = 200):
+        from .logs import tail
+        return {"lines": tail(lines)}
+
+    @app.post("/api/v2/backup")
+    def backup_now():
+        from .backup import backup_all
+        try:
+            return backup_all()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(400, f"No se pudo hacer la copia: {str(e)[:150]}") from None
 
     @app.post("/api/v2/risk")
     def set_risk(body: dict = Body(...)):

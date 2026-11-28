@@ -17,7 +17,22 @@ async function renderOps() {
       <span class="tog ${r.server_stops ? "on" : ""}" data-risk-tog="server_stops"><span class="sw"></span></span></div>
     <div class="setrow"><div><b>Arrancar solo al encender el ordenador</b><div class="muted small">Al iniciar sesión en Windows arranca el programa con el <b>supervisor</b>, que lo vuelve a arrancar y te avisa por Telegram si se cae o se queda colgado. Mientras el mercado está abierto, el programa impide que Windows se suspenda.
         ${o.supervised ? `<br><span class="pos">Ahora mismo funciona con supervisor.</span>` : `<br>Ahora mismo funciona sin supervisor (arrancado con <span class="mono">qqq.cmd run</span>).`}</div></div>
-      <span class="tog ${o.autostart.on ? "on" : ""}" data-autostart><span class="sw"></span></span></div>`;
+      <span class="tog ${o.autostart.on ? "on" : ""}" data-autostart><span class="sw"></span></span></div>
+    <div class="setrow"><div><b>Copias de seguridad</b><div class="muted small">Cada día tras el cierre se copian las operaciones, los bots creados y tus estrategias privadas en
+        <span class="mono">qqqbots_data/backups</span> (se guardan las 14 últimas). ${o.backups.last ? `Última: <span class="mono">${esc(o.backups.last.folder)}</span> (${(o.backups.last.bytes / 1e6).toFixed(1)} MB).` : "Todavía no hay ninguna."}
+        Para volver a una: <span class="mono">qqq.cmd restore</span> con el programa parado.</div></div>
+      <button class="btn small" data-backup>Hacer una copia ahora</button></div>
+    <div class="setrow"><div><b>Registro del programa</b><div class="muted small">Lo que va haciendo, con fecha y hora (<span class="mono">qqqbots_data/logs</span>, sin claves).</div></div>
+      <button class="btn small" data-logs>${S.showLogs ? "Ocultar" : "Ver las últimas líneas"}</button></div>
+    ${S.showLogs ? `<pre class="logbox" id="logBox">Cargando…</pre>` : ""}`;
+  $("#appVersion").textContent = `Paper Desk ${o.version}`;
+  if (S.showLogs) {
+    try {
+      const l = await api("/api/v2/logs?lines=150");
+      $("#logBox").textContent = l.lines.join("\n") || "Todavía no hay registro (se crea al arrancar con qqq.cmd run).";
+      $("#logBox").scrollTop = 1e9;
+    } catch (e) { $("#logBox").textContent = e.message; }
+  }
 }
 $("#ops").addEventListener("change", async (e) => {
   const el = e.target.closest("[data-risk]");
@@ -27,6 +42,14 @@ $("#ops").addEventListener("change", async (e) => {
   renderOps();
 });
 $("#ops").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-logs]")) { S.showLogs = !S.showLogs; return renderOps(); }
+  const bk = e.target.closest("[data-backup]");
+  if (bk) {
+    bk.disabled = true; bk.textContent = "Copiando…";
+    try { const r = await post("/api/v2/backup", {}); toast(`Copia hecha: ${r.dbs.length} bases y ${r.files.length} archivos`); }
+    catch (err) { toast(err.message); }
+    return renderOps();
+  }
   const t = e.target.closest("[data-risk-tog],[data-autostart]");
   if (!t) return;
   try {

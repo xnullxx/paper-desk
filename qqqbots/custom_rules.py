@@ -314,6 +314,20 @@ def rule_conds(rules: dict):
             yield g, c
 
 
+def plugin_uses(rules: dict) -> list[dict]:
+    """Operandos que un plugin de Python declara que va a pedir (USES): para cargar días anteriores, etc."""
+    if rules.get("source") != "python":
+        return []
+    from . import plugins
+    out = []
+    for u in plugins.info((rules.get("plugin") or {}).get("name", "")).get("uses") or []:
+        try:
+            out.append(_clean_operand(u, allow_expr=False))
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
 def iter_operands(c: dict):
     for o in (c["left"], c["right"]):
         yield o
@@ -343,7 +357,14 @@ def validate(d: dict) -> dict:
     except (TypeError, ValueError):
         tf = 1
     r["timeframe"] = tf if tf in TIMEFRAMES else 1
-    r["source"] = "webhook" if d.get("source") == "webhook" else "rules"
+    r["source"] = d.get("source") if d.get("source") in ("webhook", "python") else "rules"
+    if r["source"] == "python":  # estrategia en un archivo .py (qqqbots/plugins.py)
+        from . import plugins
+        pl = d.get("plugin") or {}
+        name = str(pl.get("name") or "")
+        if not plugins.NAME_RE.fullmatch(name):
+            name = next(iter(plugins.files()), "")
+        r["plugin"] = {"name": name, "params": plugins.clean_params(name, pl.get("params")) if name else {}}
     ev = d.get("eval") or {}
     r["eval"]["mode"] = "times" if ev.get("mode") == "times" else "every"
     try:
@@ -425,12 +446,14 @@ def validate(d: dict) -> dict:
 def needed_history(rules: dict) -> int:
     """Días de historia que necesitan los indicadores (zona de ruido, volumen relativo)."""
     n = 1
-    for _, c in rule_conds(rules):
-        for o in iter_operands(c):
-            if o["kind"] in ("zone_high", "zone_low"):
-                n = max(n, o["days"])
-            if o["kind"] == "relvol":
-                n = max(n, 20)
+    ops = [o for _, c in rule_conds(rules) for o in iter_operands(c)] + plugin_uses(rules)
+    if rules.get("source") == "python":
+        n = 20  # un plugin puede pedir cualquier indicador: historia de sobra
+    for o in ops:
+        if o["kind"] in ("zone_high", "zone_low"):
+            n = max(n, o["days"])
+        if o["kind"] == "relvol":
+            n = max(n, 20)
     if rules["limits"].get("size_mode") == "vol":
         n = max(n, rules["limits"]["vol_days"] + 1)
     return n
@@ -439,7 +462,7 @@ def needed_history(rules: dict) -> int:
 def daily_needs(rules: dict) -> tuple[bool, set, bool]:
     """¿Usa días anteriores del propio índice? ¿De qué otros mercados? ¿La pre-apertura?"""
     own, mkt, pre = False, set(), False
-    ops = [o for _, c in rule_conds(rules) for o in iter_operands(c)]
+    ops = [o for _, c in rule_conds(rules) for o in iter_operands(c)] + plugin_uses(rules)
     lvl = (rules.get("entry") or {}).get("level")
     if lvl and rules["entry"]["mode"] == "pullback":
         ops += [lvl] + ([lvl["a"], lvl["b"]] if lvl["kind"] == "expr" else [])
@@ -535,14 +558,19 @@ def describe(rules: dict) -> str:
                 + f"vende {p['close_before_min']} min antes del cierre.")
     parts = [f"Mira {rules['und']} {when}{f' con velas de {tf} min' if tf > 1 else ''} "
              f"(entradas de {rules['entry_start']} a {rules['entry_end']})."]
-    for g, etf in (("long", bull), ("short", bear)):
+    if rules.get("source") == "python":
+        pl = rules.get("plugin") or {}
+        ps = ", ".join(f"{k} {v:g}" for k, v in (pl.get("params") or {}).items())
+        parts.append(f"Decide el código Python «{pl.get('name', '')}»{f' ({ps})' if ps else ''}: compra con {bull}"
+                     + (f" y apuesta a la baja con {bear}." if bear else "."))
+    for g, etf in ((("long", bull), ("short", bear)) if rules.get("source") != "python" else ()):
         grp = rules[g]
         if etf is None:
             continue
         if grp["enabled"] and grp["conds"]:
             j = " Y " if grp["logic"] == "all" else " O "
             parts.append(f"{'Compra' if g == 'long' else 'Apuesta a la baja con'} {etf} si {j.join(cond_text(c) for c in grp['conds'])}.")
-    for g in ("exit_long", "exit_short"):
+    for g in (("exit_long", "exit_short") if rules.get("source") != "python" else ()):
         grp = rules[g]
         if grp["enabled"] and grp["conds"]:
             j = " Y " if grp["logic"] == "all" else " O "
@@ -580,6 +608,11 @@ def problems(rules: dict) -> list[str]:
     out = []
     if rules.get("source") == "webhook":
         return out
+    if rules.get("source") == "python":
+        from . import plugins
+        name = (rules.get("plugin") or {}).get("name", "")
+        m = plugins.load(name) if name else "no hay ningún plugin: pon un archivo .py en privado/python/"
+        return [m[0].upper() + m[1:] + "."] if isinstance(m, str) else []
     if not any(rules[g]["enabled"] and rules[g]["conds"] for g in ("long", "short")):
         out.append("No hay ninguna regla para abrir operaciones: el bot nunca operará.")
     for g, c in rule_conds(rules):
@@ -631,6 +664,12 @@ class DayCtx:
             b = (i + 1) // self.tf - 1 + w
             out.append(s[b] if 0 <= b < len(s) else None)
         return out
+
+    def at(self, kind: str, i: int, **params):
+        """Valor de un indicador en el minuto i: ctx.at("ema", i, n=9). Para los plugins de Python."""
+        o = {"kind": kind, **params}
+        s = self.series(o) if kind in OPERANDS else []
+        return s[i] if 0 <= i < len(s) else None
 
     def series(self, o: dict) -> list:
         key = json.dumps(o, sort_keys=True)
@@ -952,17 +991,34 @@ def decide(rules: dict, ctx: DayCtx, i: int, pos: dict | None, state: dict) -> l
     """Acciones en una comprobación (vela i). pos = {"side","gain_pct","minutes"} o None.
     state = {"trades": n, "stopped": bool, "last_exit_min": minuto o None}."""
     out: list[tuple[str, str]] = []
+    plug = rules.get("source") == "python"
+    if plug:  # decide un archivo .py (plugins.py); horario, filtros y límites son los del bot
+        from . import plugins
+        sig, why = plugins.signal(rules, ctx, i, pos)
     if pos:
-        g = rules["exit_long"] if pos["side"] == "CALL" else rules["exit_short"]
-        if group_true(ctx, g, i, pos):
+        if plug:
+            mine = "long" if pos["side"] == "CALL" else "short"
+            exit_now = sig == "close" or (sig in ("long", "short") and sig != mine)
+        else:
+            g = rules["exit_long"] if pos["side"] == "CALL" else rules["exit_short"]
+            exit_now = group_true(ctx, g, i, pos)
+        if exit_now:
             out.append(("close", "Rule exit"))
             pos = None
+            if plug and sig == "close":
+                return out
         else:
             return [("hold", "")]
     t = i + 1
     if not (R.minute_of(rules["entry_start"]) <= t <= R.minute_of(rules["entry_end"])):
         return out + [("idle", "fuera del horario de entradas")]
-    lg, sh = group_true(ctx, rules["long"], i), group_true(ctx, rules["short"], i)
+    if plug:
+        lg = sig == "long" and rules["long"]["enabled"]
+        sh = sig == "short" and rules["short"]["enabled"]
+        if not (lg or sh):
+            return out + [("idle", why or "el plugin no da señal")]
+    else:
+        lg, sh = group_true(ctx, rules["long"], i), group_true(ctx, rules["short"], i)
     if not (lg or sh):
         return out + [("idle", "no se cumplen las condiciones")]
     if lg and sh:
@@ -1310,6 +1366,12 @@ def param_space(rules: dict) -> list[dict]:
                     if o["kind"] == "number" and c["left"]["kind"] not in ("time", "weekday") and side == "right" and o["value"]:
                         add(f"valor de «{cond_text(c)}»", lambda o=o: o["value"],
                             lambda r, v, pth=cpath + ("right",): at(r, pth).__setitem__("value", v), False, -1e9, 1e9)
+    if rules.get("source") == "python":  # los números del plugin (PARAMS)
+        from . import plugins
+        spec = plugins.info((rules.get("plugin") or {}).get("name", "")).get("params") or {}
+        for k, v0 in (rules.get("plugin") or {}).get("params", {}).items():
+            add(f"plugin · {k}", lambda k=k: rules["plugin"]["params"][k],
+                lambda r, v, k=k: r["plugin"]["params"].__setitem__(k, v), isinstance(spec.get(k), int), -1e9, 1e9)
     for key, label in (("stop_loss", "stop de pérdida"), ("take_profit", "take profit"), ("trailing", "trailing"),
                        ("stop_atr_mult", "stop × ATR"), ("breakeven_at", "stop a precio de compra"),
                        ("partial_tp", "venta parcial")):

@@ -1,0 +1,48 @@
+# Pruebas automáticas en cada cambio: Windows, Linux y Mac, con dos versiones de Python.
+# No usan internet ni claves: Alpaca, Telegram, FRED, Discord y el correo se simulan.
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.os }} · Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: qqqbots/requirements.txt
+      - name: Instalar dependencias
+        run: python -m pip install -r qqqbots/requirements.txt
+      - name: Comprobar que todo compila
+        run: python -m compileall -q qqqbots tests
+      - name: Pruebas
+        run: python -m unittest tests.test_qqqbots -v
+        env:
+          PYTHONUTF8: "1"
+
+  panel:
+    name: Panel (sintaxis del JavaScript)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: node --check
+        run: for f in qqqbots/static/*.js; do node --check "$f" || exit 1; done

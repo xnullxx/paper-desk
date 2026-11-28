@@ -47,6 +47,14 @@ def gallery() -> list[dict]:
     return out
 
 
+def _plugins() -> list:
+    from . import plugins
+    try:
+        return plugins.catalog()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _events_summary() -> dict:
     from . import events
     try:
@@ -70,6 +78,7 @@ def _catalog() -> dict:
         "every": [1, 2, 5, 10, 15, 30, 60], "timeframes": list(CR.TIMEFRAMES), "palette": CB.PALETTE,
         "costs": MODELS, "fomc": {"from": fomc[0].isoformat(), "to": fomc[-1].isoformat(), "n": len(fomc)},
         "events": _events_summary(),
+        "plugins": _plugins(),
     }
 
 
@@ -256,8 +265,14 @@ def register(app: FastAPI, st) -> None:
     def activate(bot_id: str, body: dict = Body(...)):
         b = _bot(bot_id)
         on = bool(body.get("active"))
-        if on and b["rules"].get("source") != "webhook" and not any(b["rules"][g]["enabled"] and b["rules"][g]["conds"] for g in ("long", "short")):
+        src = b["rules"].get("source", "rules")
+        if on and src == "rules" and not any(b["rules"][g]["enabled"] and b["rules"][g]["conds"] for g in ("long", "short")):
             raise HTTPException(400, "Este bot no tiene reglas para abrir operaciones.")
+        if on and src == "python":
+            from . import plugins
+            m = plugins.load((b["rules"].get("plugin") or {}).get("name", ""))
+            if isinstance(m, str):
+                raise HTTPException(400, f"No se puede activar: {m}.")
         b = CB.update(bot_id, active=on, activated_at=datetime.now(config.ET).isoformat() if on else b.get("activated_at"))
         s = st(bot_id)
         if on:

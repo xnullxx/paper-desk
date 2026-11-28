@@ -1773,5 +1773,139 @@ class TestStage6(unittest.TestCase):
         self.assertLess(html.index("i18n_en.js"), html.index("i18n.js"))
 
 
+class TestStage7(unittest.TestCase):
+    """Ingeniería: plugins de Python, copias de seguridad, registro sin secretos y versión."""
+
+    PLUGIN = '''
+NAME = "Prueba"
+PARAMS = {"umbral": 0.5, "dias": 3}
+USES = [{"kind": "d_sma", "n": 5}]
+def decide(ctx, i, pos, p):
+    chg = (ctx.c[i] / ctx.op - 1) * 100
+    if pos:
+        return ("close", "gira") if chg < 0 else None
+    if chg > p["umbral"]:
+        return ("long", "sube más del umbral")
+    return None
+'''
+
+    def setUp(self):
+        d = config.PRIVATE_DIR / "python"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "prueba.py").write_text(self.PLUGIN, encoding="utf-8")
+        (d / "rota.py").write_text("def decide(ctx, i, pos, p):\n    return 1 / 0\n", encoding="utf-8")
+        (d / "mala.py").write_text("esto no es python (\n", encoding="utf-8")
+        from qqqbots import plugins
+        plugins._FILES["at"] = 0.0  # que vea los archivos recién escritos
+        plugins._CACHE.clear()
+
+    def test_plugin_catalog_and_validate(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots import plugins
+
+        cat = {p["name"]: p for p in plugins.catalog()}
+        self.assertIn("cruce_medias", cat)                                   # el ejemplo público
+        self.assertEqual(cat["prueba"]["params"], {"umbral": 0.5, "dias": 3})
+        self.assertTrue(cat["prueba"]["private"])
+        self.assertIn("error", cat["mala"])
+        r = CR.validate({"source": "python", "plugin": {"name": "prueba", "params": {"umbral": "1.5", "otro": 9}}})
+        self.assertEqual(r["plugin"], {"name": "prueba", "params": {"umbral": 1.5, "dias": 3}})  # solo los declarados
+        self.assertEqual(CR.validate({"source": "python", "plugin": {"name": "../x"}})["plugin"]["name"], "cruce_medias")
+        self.assertEqual(CR.daily_needs(r)[0], True)                         # USES pide días anteriores
+        self.assertIn("Python «prueba»", CR.describe(r))
+        self.assertEqual(CR.problems(r), [])
+        self.assertTrue(CR.problems(CR.validate({"source": "python", "plugin": {"name": "mala"}}))[0].startswith("El plugin"))
+        self.assertIn("plugin · umbral", [p["label"] for p in CR.param_space(r)])
+
+    def test_plugin_decides_in_simulation(self):
+        from qqqbots import custom_rules as CR
+
+        r = CR.validate({"source": "python", "plugin": {"name": "prueba", "params": {"umbral": 0.5}},
+                         "eval": {"mode": "every", "every_min": 1}, "entry_start": "09:31", "limits": {"max_trades_day": 1}})
+        c = [100.0 + 0.1 * i for i in range(30)]
+        ctx = CR.DayCtx(datetime(2026, 3, 10).date(), c, c, c, [1] * 30, [], 100.0, 100.0, [])
+        st = {"trades": 0, "stopped": False, "last_exit_min": None}
+        self.assertEqual(CR.decide(r, ctx, 3, None, st)[0], ("idle", "el plugin no da señal"))
+        self.assertEqual(CR.decide(r, ctx, 8, None, st), [("open", "CALL")])
+        self.assertEqual(CR.decide(r, ctx, 8, {"side": "CALL", "gain_pct": 0.0, "minutes": 1}, st), [("hold", "")])
+        down = CR.DayCtx(ctx.day, [99.0] * 30, [99.0] * 30, [99.0] * 30, [1] * 30, [], 100.0, 100.0, [])
+        self.assertEqual(CR.decide(r, down, 5, {"side": "CALL", "gain_pct": -0.01, "minutes": 1}, st), [("close", "Rule exit")])
+        rota = CR.validate({**r, "plugin": {"name": "rota"}})
+        acts = CR.decide(rota, ctx, 8, None, st)
+        self.assertIn("ZeroDivisionError", acts[0][1])                       # un plugin que falla no opera
+        self.assertEqual(ctx.at("ema", 0, n=3), 100.0)
+        self.assertIsNone(ctx.at("no_existe", 0))
+
+    def test_backup_and_restore(self):
+        old_dir = config.DATA_DIR
+        config.DATA_DIR = Path(tempfile.mkdtemp())  # carpeta propia: el resto de pruebas tiene bases abiertas
+        try:
+            self._backup_and_restore()
+        finally:
+            config.DATA_DIR = old_dir
+
+    def _backup_and_restore(self):
+        from qqqbots import backup
+
+        st = Store("bk_bot")
+        st.set_meta("valor", "antes")
+        (config.DATA_DIR / "custom_bots.json").write_text("[]", encoding="utf-8")
+        r = backup.backup_all()
+        self.assertIn("bk_bot.db", r["dbs"])
+        self.assertIn("privado/python/prueba.py", r["files"])
+        st.set_meta("valor", "después")
+        if __import__("os").name == "nt":  # en Windows una base abierta no se deja sustituir: se avisa y no se toca
+            with self.assertRaises(RuntimeError):
+                backup.restore(r["folder"])
+        st.conn().close()  # restaurar es con el programa parado: sin conexiones abiertas
+        st._local.c = None
+        out = backup.restore(r["folder"])
+        self.assertIn("bk_bot.db", out["restored"])
+        self.assertEqual(Store("bk_bot").get_meta("valor"), "antes")
+        self.assertIn("antes-de-restaurar", out["safety_copy"])
+        with self.assertRaises(ValueError):
+            backup.restore("../../etc")
+        for i in range(3):  # se guardan solo las últimas N automáticas; las etiquetadas se quedan
+            (backup.root() / f"2000-01-0{i + 1}_000000").mkdir(parents=True, exist_ok=True)
+        backup.prune(keep=1)
+        names = [b["folder"] for b in backup.list_backups()]
+        self.assertEqual(sum(1 for n in names if n.count("_") == 1), 1)
+        self.assertIn(out["safety_copy"], names)
+
+    def test_logs_redact_secrets(self):
+        import logging
+
+        from qqqbots import logs
+
+        old = config.TELEGRAM_BOT_TOKEN
+        config.TELEGRAM_BOT_TOKEN = "123456:SECRETOTOKENDEPRUEBA"
+        try:
+            logs.setup(to_file=True)
+            logging.getLogger("qqqbots").warning("fallo en https://api.telegram.org/bot%s/send", config.TELEGRAM_BOT_TOKEN)
+            for h in logging.getLogger().handlers:
+                h.flush()
+            text = "\n".join(logs.tail(20))
+            self.assertIn("bot***/send", text)
+            self.assertNotIn("SECRETOTOKEN", text)
+        finally:
+            config.TELEGRAM_BOT_TOKEN = old
+            for h in list(logging.getLogger().handlers):
+                if isinstance(h, logging.FileHandler):
+                    logging.getLogger().removeHandler(h)
+                    h.close()
+
+    def test_version_and_files(self):
+        import re as _re
+        from pathlib import Path as _P
+
+        from qqqbots import __version__
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+        root = _P(__file__).resolve().parent.parent
+        self.assertIn(f"## {__version__}", (root / "CHANGELOG.md").read_text(encoding="utf-8"))
+        for f in ("instalar.cmd", "instalar.sh", "qqq.sh", "Dockerfile", "docker-compose.yml", ".github/workflows/tests.yml"):
+            self.assertTrue((root / f).exists(), f)
+        self.assertTrue(_re.search(r"\*\.sh text eol=lf", (root / ".gitattributes").read_text(encoding="utf-8")))
+
+
 if __name__ == "__main__":
     unittest.main()

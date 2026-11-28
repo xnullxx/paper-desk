@@ -78,10 +78,15 @@ function rulesText(r) {
     if (!x.enabled || !x.conds.length) return;
     lines.push(`${verb} si ${x.conds.map(condText).join(x.logic === "all" ? " <b>Y</b> " : " <b>O</b> ")}.`);
   };
-  grp("long", `Compra <b>${bull}</b>`);
-  if (bear && !/solo compras/.test(pair)) grp("short", `Compra <b>${bear}</b> (apuesta a la baja)`);
-  grp("exit_long", "Cierra la compra");
-  grp("exit_short", "Cierra la apuesta a la baja");
+  if (r.source === "python") {
+    const pl = r.plugin || {}, ps = Object.entries(pl.params || {}).map(([k, v]) => `${esc(k)} ${v}`).join(", ");
+    lines.push(`Decide el código Python <b>${esc(pl.name || "—")}</b>${ps ? ` (${ps})` : ""}: compra <b>${bull}</b>${bear && !/solo compras/.test(pair) ? ` o <b>${bear}</b> (apuesta a la baja)` : ""} y cierra cuando él lo diga.`);
+  } else {
+    grp("long", `Compra <b>${bull}</b>`);
+    if (bear && !/solo compras/.test(pair)) grp("short", `Compra <b>${bear}</b> (apuesta a la baja)`);
+    grp("exit_long", "Cierra la compra");
+    grp("exit_short", "Cierra la apuesta a la baja");
+  }
   const p = r.protect, prot = [];
   if (p.stop_loss) prot.push(`stop −${+(p.stop_loss * 100).toFixed(2)} %`);
   if (p.take_profit) prot.push(`take profit +${+(p.take_profit * 100).toFixed(2)} %`);
@@ -191,6 +196,22 @@ function openCb(b) {
 }
 
 // ------------------------------------------------------------------ EDITOR
+function pluginGroup(r, cat) {  // estrategia en un archivo .py (qqqbots/plugins.py)
+  const list = cat.plugins || [], pl = r.plugin || { name: "", params: {} };
+  const cur = list.find((p) => p.name === pl.name);
+  const opts = list.map((p) => `<option value="${esc(p.name)}" ${p.name === pl.name ? "selected" : ""}>${esc(p.label || p.name)}${p.private ? "" : " (ejemplo)"}${p.error ? " ⚠" : ""}</option>`).join("");
+  return `<div class="cfgroup"><h3>Código Python</h3>
+    <div class="muted small">Un archivo <span class="mono">.py</span> con una función <span class="mono">decide(ctx, i, pos, p)</span> que dice en cada comprobación si comprar, apostar a la baja, cerrar o nada.
+      Los tuyos van en <span class="mono">privado/python/</span> (no se suben a GitHub); hay un ejemplo en <span class="mono">qqqbots/ejemplos/python/</span>. El horario, las protecciones, los filtros de días y los límites de abajo siguen funcionando.
+      Ejecuta código en tu ordenador: usa solo archivos tuyos o que hayas leído.</div>
+    ${list.length ? `<div class="cfrow"><div class="cflab"><b>Archivo</b>${cur && cur.description ? `<div class="muted small">${esc(cur.description)}</div>` : ""}</div>
+      <div class="cfctl"><select class="sel" data-cb-plugin>${opts}</select></div></div>
+      ${cur && cur.error ? `<div class="alert">⚠ ${esc(cur.error)}</div>` : ""}
+      ${Object.entries(pl.params || {}).map(([k, v]) => `<div class="cfrow"><div class="cflab"><b>${esc(k)}</b></div>
+        <div class="cfctl"><input class="num" type="number" step="any" data-cb-set="rules.plugin.params.${esc(k)}" data-num="1" value="${v}"></div></div>`).join("")}`
+      : `<div class="alert">⚠ No hay ningún archivo de Python. Copia el ejemplo de <span class="mono">qqqbots/ejemplos/python/</span> a <span class="mono">privado/python/</span> y vuelve a abrir el bot.</div>`}
+  </div>`;
+}
 function operandCtl(path, o, leftKind, sub = false) {
   const opts = OP_GROUPS.filter(([g, keys]) => !(sub && keys.includes("expr"))).map(([g, keys]) => `<optgroup label="${esc(g)}">${keys.map((k) => `<option value="${k}" ${o.kind === k ? "selected" : ""}>${esc(S.cat.operands[k].label)}</option>`).join("")}</optgroup>`).join("");
   const spec = S.cat.operands[o.kind];
@@ -281,9 +302,10 @@ function renderCbEditor() {
         <div class="cfctl"><span class="numwrap"><input class="num" type="number" min="10" max="100000" step="10" data-cb-set="capital" data-num="1" value="${draft.capital}"><span class="muted">$</span></span></div></div>
       ${togRow("Reinvertir ganancias", "Cada día opera con el capital inicial más todo lo ganado o perdido.", "compound", draft.compound)}
       ${togRow("Solo avisar (no operar)", "Decide igual pero no envía órdenes: te avisa por Telegram de cada compra y venta que haría. Sus operaciones salen como virtuales.", "signals_only", draft.signals_only)}
-      <div class="cfrow"><div class="cflab"><b>Quién decide</b><div class="muted small">Sus propias reglas (abajo), o las alertas de una estrategia tuya en TradingView.</div></div>
-        <div class="cfctl"><div class="seg">${[["rules", "mis reglas"], ["webhook", "señales de TradingView"]].map(([k, l]) => `<button class="${(r.source || "rules") === k ? "on" : ""}" data-cb-val="rules.source" data-v="${k}">${l}</button>`).join("")}</div></div></div>
+      <div class="cfrow"><div class="cflab"><b>Quién decide</b><div class="muted small">Sus propias reglas (abajo), las alertas de una estrategia tuya en TradingView o un archivo de Python tuyo.</div></div>
+        <div class="cfctl"><div class="seg">${[["rules", "mis reglas"], ["webhook", "señales de TradingView"], ["python", "código Python"]].map(([k, l]) => `<button class="${(r.source || "rules") === k ? "on" : ""}" data-cb-val="rules.source" data-v="${k}">${l}</button>`).join("")}</div></div></div>
     </div>
+    ${r.source === "python" ? pluginGroup(r, cat) : ""}
     <div class="cfgroup" id="cbHook" hidden></div>
 
     <div class="cfgroup" data-rules-only><h3>Cuándo mira el mercado</h3>
@@ -298,7 +320,7 @@ function renderCbEditor() {
         <div class="cfctl"><input class="num" type="time" step="60" min="09:31" max="15:59" data-cb-hhmm="rules.entry_start" value="${r.entry_start}"> a <input class="num" type="time" step="60" min="09:32" max="15:59" data-cb-hhmm="rules.entry_end" value="${r.entry_end}"></div></div>
     </div>
 
-    <div class="cfgroup" data-rules-only><h3>Reglas</h3><div class="muted small">Cada regla compara dos cosas. Elige qué mirar a la izquierda, la comparación y con qué compararlo a la derecha (otro indicador o un valor fijo).</div>
+    <div class="cfgroup" data-rules-only ${r.source === "python" ? "hidden" : ""}><h3>Reglas</h3><div class="muted small">Cada regla compara dos cosas. Elige qué mirar a la izquierda, la comparación y con qué compararlo a la derecha (otro indicador o un valor fijo).</div>
       ${["long", "short", "exit_long", "exit_short"].map((g) => ruleBlock(g, r, pair[0], pair[1])).join("")}
     </div>
 
@@ -441,6 +463,9 @@ $("#crEditor").addEventListener("change", (e) => {
     if (!isNaN(h)) setAt(d, t.dataset.cbTime, h * 60 + m);
   } else if (t.dataset.cbHhmm) {
     if (/^\d\d:\d\d$/.test(t.value)) setAt(d, t.dataset.cbHhmm, t.value);
+  } else if (t.dataset.cbPlugin !== undefined) {
+    const p = (S.cat.plugins || []).find((x) => x.name === t.value);
+    d.rules.plugin = { name: t.value, params: { ...((p && p.params) || {}) } };
   } else if (t.dataset.cbDates !== undefined) {
     const ok = [], bad = [];
     for (const x of t.value.split(/[\s,;]+/).filter(Boolean)) (/^\d{4}-\d{2}-\d{2}$/.test(x) && !isNaN(Date.parse(x)) ? ok : bad).push(x);
@@ -475,6 +500,10 @@ $("#crEditor").addEventListener("click", async (e) => {
   else if (ds.cbVal) {
     setAt(d, ds.cbVal, ds.num ? +ds.v : ds.v);
     if (ds.cbVal === "rules.timeframe" && d.rules.eval.every_min % d.rules.timeframe) d.rules.eval.every_min = d.rules.timeframe;
+    if (ds.cbVal === "rules.source" && ds.v === "python" && !(d.rules.plugin && d.rules.plugin.name)) {
+      const p = (S.cat.plugins || []).find((x) => !x.error) || (S.cat.plugins || [])[0];
+      if (p) d.rules.plugin = { name: p.name, params: { ...(p.params || {}) } };
+    }
     if (ds.cbVal === "rules.leverage") {
       const p = S.cat.underlyings[d.rules.und].pairs.find((x) => x.value === +ds.v);
       if (p && !p.short) { d.rules.short.enabled = false; d.rules.exit_short.enabled = false; }
