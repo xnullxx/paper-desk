@@ -13,7 +13,7 @@ y ponlos a operar en una cuenta paper de Alpaca, con tan solo $100.**
 ## ¿Qué es?
 
 Muchos servicios de bots de trading cobran una suscripción mensual, son una caja negra (no sabes qué reglas siguen)
-y no te dejan comprobar si su estrategia habría funcionado en el pasado. **Mis bots es una alternativa de código
+y no te dejan comprobar si su estrategia habría funcionado en el pasado. **Paper Desk es una alternativa de código
 abierto y gratuita**: tú ves y controlas cada regla, la pruebas contra años de datos reales antes de arriesgar nada y
 la ejecutas en tu propio ordenador, con tus propias claves.
 
@@ -189,8 +189,8 @@ lo ganado o perdido hasta ayer; sin él, opera siempre con el capital inicial. L
 **1. Descarga el proyecto.** Con Git:
 
 ```powershell
-git clone https://github.com/xnullxx/mis-bots.git
-cd mis-bots
+git clone https://github.com/xnullxx/paper-desk.git
+cd paper-desk
 ```
 
 O sin Git: pulsa **Code → Download ZIP** en esta página, descomprímelo y abre una terminal en esa carpeta.
@@ -311,7 +311,7 @@ en `qqqbots_data/`, que tampoco se sube.
 ## Estructura del proyecto
 
 ```
-mis-bots/
+paper-desk/
 ├── qqq.cmd / qqq.ps1         lanzadores para Windows
 ├── .env.example              plantilla de claves (o ponlas desde el panel)
 ├── qqqbots/
