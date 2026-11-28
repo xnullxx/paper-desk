@@ -34,6 +34,40 @@ CREATE TABLE IF NOT EXISTS signal_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts 
 CREATE INDEX IF NOT EXISTS ix_siglog_day ON signal_log(day);
 """
 
+# Cambios de la base de datos, en orden. PRAGMA user_version guarda cuántos se han aplicado: una base vieja se pone
+# al día sola al abrirla (nunca se borra nada). Añade siempre al final.
+MIGRATIONS = [
+    ["ALTER TABLE trades ADD COLUMN note TEXT", "ALTER TABLE trades ADD COLUMN tags TEXT"],  # 1: diario de operaciones
+]
+TAG_MAX, NOTE_MAX = 8, 2000
+
+
+def migrate(c: sqlite3.Connection) -> int:
+    """Aplica los cambios pendientes y devuelve la versión final."""
+    v = c.execute("PRAGMA user_version").fetchone()[0]
+    for i, steps in enumerate(MIGRATIONS[v:], start=v + 1):
+        cols = {r[1] for r in c.execute("PRAGMA table_info(trades)")}
+        for sql in steps:
+            col = sql.split("ADD COLUMN ")[1].split()[0] if "ADD COLUMN" in sql else None
+            if col and col in cols:
+                continue  # ya estaba (base creada a mano o migración a medias)
+            c.execute(sql)
+        c.execute(f"PRAGMA user_version={i}")
+        c.commit()
+    return c.execute("PRAGMA user_version").fetchone()[0]
+
+
+def clean_tags(tags) -> str:
+    """'Fed, gap,  Fed' -> 'fed,gap' (minúsculas, sin repetir, como mucho 8 de 24 letras)."""
+    if isinstance(tags, str):
+        tags = tags.replace(";", ",").split(",")
+    out = []
+    for t in tags or []:
+        t = " ".join(str(t).strip().lower().split())[:24]
+        if t and t not in out:
+            out.append(t)
+    return ",".join(out[:TAG_MAX])
+
 
 class Store:
     def __init__(self, mode: str):
@@ -43,6 +77,7 @@ class Store:
         with self.conn() as c:
             c.executescript(SCHEMA)
             c.execute("PRAGMA journal_mode=WAL")
+        migrate(self.conn())
 
     def conn(self) -> sqlite3.Connection:
         c = getattr(self._local, "c", None)
@@ -133,6 +168,17 @@ class Store:
     def trade(self, trade_id: int) -> dict | None:
         r = self.conn().execute("SELECT * FROM trades WHERE id=?", (trade_id,)).fetchone()
         return dict(r) if r else None
+
+    def set_journal(self, trade_id: int, note: str | None = None, tags=None) -> dict | None:
+        """Nota y etiquetas de una operación (diario). None = no cambiar ese campo."""
+        if not self.trade(trade_id):
+            return None
+        with self.conn() as c:
+            if note is not None:
+                c.execute("UPDATE trades SET note=? WHERE id=?", (str(note).strip()[:NOTE_MAX] or None, trade_id))
+            if tags is not None:
+                c.execute("UPDATE trades SET tags=? WHERE id=?", (clean_tags(tags) or None, trade_id))
+        return self.trade(trade_id)
 
     def days(self) -> list[str]:
         rows = self.conn().execute("SELECT DISTINCT day FROM bars UNION SELECT DISTINCT day FROM trades ORDER BY 1")

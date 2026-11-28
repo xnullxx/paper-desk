@@ -1562,5 +1562,216 @@ class TestStage5(unittest.TestCase):
             b.place_stop("BTC/USD", 0.001, 49000)
 
 
+def asgi_call(app, method, path, client="127.0.0.1", headers=None, body=b"", query=b""):
+    """Como asgi_status pero desde cualquier IP y devolviendo (código, cabeceras, cuerpo)."""
+    import asyncio
+
+    headers = {"host": "127.0.0.1:8050", **(headers or {})}
+    scope = {"type": "http", "method": method, "path": path, "raw_path": path.encode(), "query_string": query,
+             "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()], "http_version": "1.1",
+             "scheme": "http", "server": ("192.168.1.5", 8050), "client": (client, 50000), "root_path": "",
+             "asgi": {"version": "3.0"}}
+    out = []
+
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(m):
+        out.append(m)
+
+    asyncio.run(app(scope, receive, send))
+    hdrs = {}
+    for k, v in out[0].get("headers", []):
+        hdrs.setdefault(k.decode().lower(), []).append(v.decode())
+    return out[0]["status"], hdrs, b"".join(m.get("body", b"") for m in out[1:])
+
+
+class TestStage6(unittest.TestCase):
+    """Producto: diario, migraciones, informes, Discord/correo y acceso desde el móvil."""
+
+    def test_migrations_and_journal(self):
+        import sqlite3
+
+        from qqqbots import store as SM
+        p = config.DATA_DIR / "old_bot.db"
+        c = sqlite3.connect(p)
+        c.executescript(SM.SCHEMA)  # una base de antes del diario (sin note/tags, user_version 0)
+        c.execute("INSERT INTO trades (bot, contract, status, day, buy_time) VALUES ('X', 'TQQQ', 'closed', '2026-03-10', '2026-03-10T10:00')")
+        c.commit()
+        c.close()
+        st = Store("old_bot")
+        self.assertEqual(st.conn().execute("PRAGMA user_version").fetchone()[0], len(SM.MIGRATIONS))
+        self.assertEqual(SM.migrate(st.conn()), len(SM.MIGRATIONS))          # otra vez: no hace nada
+        t = st.set_journal(1, "  entró tarde  ", "Fed, gap,  FED, " + ",".join(f"t{i}" for i in range(20)))
+        self.assertEqual(t["note"], "entró tarde")
+        self.assertEqual(t["tags"].split(",")[:2], ["fed", "gap"])
+        self.assertEqual(len(t["tags"].split(",")), SM.TAG_MAX)
+        self.assertEqual(st.set_journal(1, None, "")["note"], "entró tarde")  # None no toca la nota
+        self.assertIsNone(st.trade(1)["tags"])
+        self.assertIsNone(st.set_journal(99, "x"))
+
+    def test_journal_endpoint(self):
+        from qqqbots.noise_live import FIRST, SPECS
+        from qqqbots.web import create_app
+
+        app = create_app()
+        ep = {(r.path, m): r.endpoint for r in app.routes for m in (getattr(r, "methods", None) or ())}
+        st = Store(FIRST)
+        st.clear_trades()
+        name = SPECS[FIRST]["name"]
+        a = st.open_trade({"bot": name, "contract": "TQQQ", "side": "CALL", "qty": 1, "buy_price": 10, "day": "2026-03-10",
+                           "buy_time": "2026-03-10T10:00"})
+        st.close_trade(a, {"pnl": 2.0, "pnl_pct": 0.2, "sell_price": 12})
+        b = st.open_trade({"bot": name, "contract": "SQQQ", "side": "PUT", "qty": 1, "buy_price": 10, "day": "2026-03-11",
+                           "buy_time": "2026-03-11T10:00"})
+        st.close_trade(b, {"pnl": -1.0, "pnl_pct": -0.1, "sell_price": 9})
+        ep[("/api/v2/journal/{mode}/{trade_id}", "POST")](FIRST, a, {"note": "buena", "tags": "fed"})
+        ep[("/api/v2/journal/{mode}/{trade_id}", "POST")](FIRST, b, {"tags": "fed, gap"})
+        j = ep[("/api/v2/journal", "GET")](None)
+        fed = next(x for x in j["tags"] if x["tag"] == "fed")
+        self.assertEqual((fed["n"], fed["pnl"], fed["wins"]), (2, 1.0, 1))
+        mine = [t["id"] for t in j["trades"] if t["mode"] == FIRST]
+        self.assertEqual(mine, [b, a])                                           # lo más reciente primero
+        self.assertEqual([t["id"] for t in ep[("/api/v2/journal", "GET")]("gap")["trades"] if t["mode"] == FIRST], [b])
+        with self.assertRaises(Exception):
+            ep[("/api/v2/journal/{mode}/{trade_id}", "POST")]("no_existe", a, {"note": "x"})
+        st.clear_trades()
+
+    def test_reports(self):
+        from datetime import date as _d
+
+        from qqqbots import reports
+
+        self.assertEqual(reports.period("week", _d(2026, 11, 26))[:2], (_d(2026, 11, 23), _d(2026, 11, 29)))
+        self.assertEqual(reports.period("month", _d(2026, 2, 10))[:2], (_d(2026, 2, 1), _d(2026, 2, 28)))
+        sessions = [_d(2026, 4, 1), _d(2026, 4, 2), _d(2026, 4, 6)]           # Viernes Santo (3/4) sin bolsa
+        self.assertTrue(reports.is_last_session("week", _d(2026, 4, 2), sessions))
+        self.assertFalse(reports.is_last_session("week", _d(2026, 4, 1), sessions))
+        self.assertTrue(reports.is_last_session("month", _d(2026, 4, 30), []))  # sin calendario: por el día
+        self.assertFalse(reports.is_last_session("month", _d(2026, 4, 29), []))
+        st = Store("rep_bot")
+        st.clear_trades()
+        for pnl in (3.0, -1.0):
+            i = st.open_trade({"bot": "R", "contract": "TQQQ", "side": "CALL", "qty": 1, "buy_price": 10, "day": "2026-04-01",
+                               "buy_time": "2026-04-01T10:00"})
+            st.close_trade(i, {"pnl": pnl})
+        v = st.open_trade({"bot": "R", "contract": "TQQQ", "kind": "virtual", "day": "2026-04-02", "buy_time": "2026-04-02T10:00"})
+        st.close_trade(v, {"pnl": 50.0})
+        rep = reports.build("week", _d(2026, 4, 2), [("R", st)])
+        r = rep["bots"][0]
+        self.assertEqual((r["n"], r["pnl"], r["wins"], r["virtual"], rep["total"]), (2, 2.0, 1, 1, 2.0))
+        self.assertIn("Informe semanal", reports.text(rep))
+        sent = []
+        tg = type("T", (), {"send": lambda self, t: sent.append(t)})()
+        system = Store("rep_system")
+        self.assertEqual(reports.maybe_send(system, tg, [("R", st)], _d(2026, 4, 2), sessions), ["week"])
+        self.assertEqual(reports.maybe_send(system, tg, [("R", st)], _d(2026, 4, 2), sessions), [])  # una sola vez
+        reports.save_settings(system, {"weekly": False})
+        self.assertEqual(reports.maybe_send(Store("rep_system"), tg, [("R", st)], _d(2026, 4, 9), [_d(2026, 4, 13)]), [])
+        self.assertEqual(len(sent), 1)
+
+    def test_alerts(self):
+        from qqqbots import alerts
+
+        self.assertEqual(alerts.to_text("🔴 <b>VENTA</b> &amp; <i>x</i>", markdown=True), "🔴 **VENTA** & *x*")
+        got = []
+        alerts.discord_send("https://discord.com/api/webhooks/1/abc", "<b>hola</b>", post=lambda u, p: got.append(p))
+        self.assertEqual(got[0]["content"], "**hola**")
+        self.assertEqual(got[0]["allowed_mentions"], {"parse": []})              # nunca @everyone
+        self.assertTrue(alerts.DISCORD_RE.fullmatch("https://discord.com/api/webhooks/123456/" + "a" * 60))
+        self.assertFalse(alerts.DISCORD_RE.fullmatch("https://evil.com/api/webhooks/123456/" + "a" * 60))
+        mails = []
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout):
+                mails.append(("open", host, port))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def starttls(self):
+                mails.append("tls")
+
+            def login(self, u, p):
+                mails.append(("login", u))
+
+            def send_message(self, m):
+                mails.append(("send", m["To"], m["Subject"]))
+        old = {k: getattr(config, k) for k in ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "ALERT_EMAIL_TO")}
+        try:
+            config.SMTP_HOST, config.SMTP_PORT, config.SMTP_USER, config.SMTP_PASSWORD, config.ALERT_EMAIL_TO = \
+                "smtp.x.com", "587", "a@x.com", "pw", "b@x.com"
+            alerts.email_send(alerts.subject_of("⚠️ <b>Problema</b>\nmás"), "⚠️ <b>Problema</b>", smtp=FakeSMTP)
+        finally:
+            for k, v in old.items():
+                setattr(config, k, v)
+        self.assertEqual(mails, [("open", "smtp.x.com", 587), "tls", ("login", "a@x.com"), ("send", "b@x.com", "Paper Desk · ⚠️ Problema")])
+        self.assertTrue("📅 x".startswith(alerts.IMPORTANT) and not "🟢 x".startswith(alerts.IMPORTANT))
+
+    def test_new_env_keys_allowed(self):
+        config.save_env({"DISCORD_WEBHOOK_URL": "https://discord.com/api/webhooks/1/x", "REMOTE_ACCESS": "1", "PANEL_TOKEN": "t" * 24})
+        self.assertTrue(config.REMOTE_ACCESS and config.PANEL_TOKEN == "t" * 24 and config.DISCORD_WEBHOOK_URL)
+        config.save_env({"DISCORD_WEBHOOK_URL": "", "REMOTE_ACCESS": "", "PANEL_TOKEN": ""})
+        self.assertFalse(config.REMOTE_ACCESS or config.PANEL_TOKEN or config.DISCORD_WEBHOOK_URL)
+
+    def test_remote_access(self):
+        from qqqbots import remote
+        from qqqbots.web import create_app
+
+        app = create_app()
+        phone = "192.168.1.30"
+        remote._FAILS.clear()
+        self.assertEqual(asgi_call(app, "GET", "/api/v2/remote", client=phone)[0], 403)    # apagado: nadie de fuera
+        self.assertEqual(asgi_call(app, "GET", "/", headers={"host": "evil.com"})[0], 403)  # este PC: Host ajeno, no
+        config.save_env({"REMOTE_ACCESS": "1", "PANEL_TOKEN": "secreto-de-prueba-123"})
+        try:
+            code, _, body = asgi_call(app, "GET", "/", client=phone, headers={"host": "192.168.1.5:8050"})
+            self.assertEqual(code, 401)
+            self.assertIn(b"digo de acceso", body)                                # página para escribir el código
+            self.assertEqual(asgi_call(app, "GET", "/api/v2/ops", client=phone, headers={"host": "192.168.1.5:8050"})[0], 401)
+            bad = asgi_call(app, "POST", "/login", client=phone, headers={"host": "192.168.1.5:8050",
+                            "content-type": "application/x-www-form-urlencoded"}, body=b"t=otro")
+            self.assertEqual(bad[0], 401)
+            ok = asgi_call(app, "POST", "/login", client=phone, headers={"host": "192.168.1.5:8050",
+                           "content-type": "application/x-www-form-urlencoded"}, body=b"t=secreto-de-prueba-123")
+            self.assertEqual(ok[0], 303)
+            cookie = ok[1]["set-cookie"][0]
+            self.assertIn("HttpOnly", cookie)
+            self.assertIn("SameSite=strict", cookie)
+            jar = {"host": "192.168.1.5:8050", "cookie": cookie.split(";")[0]}
+            self.assertEqual(asgi_call(app, "GET", "/api/v2/remote", client=phone, headers=jar)[0], 200)
+            r = asgi_call(app, "GET", "/api/v2/remote", client=phone, headers=jar)[2]
+            self.assertNotIn(b"secreto-de-prueba", r)                              # el código solo se ve en este PC
+            self.assertEqual(asgi_call(app, "POST", "/api/v2/remote", client=phone, headers={**jar, "content-type": "application/json"},
+                                       body=b'{"rotate": true}')[0], 403)
+            self.assertEqual(asgi_call(app, "GET", "/login", client=phone, headers={"host": "192.168.1.5:8050"},
+                                       query=b"t=secreto-de-prueba-123")[0], 303)
+            for _ in range(10):
+                remote.failed("10.0.0.9")
+            self.assertEqual(asgi_call(app, "POST", "/login", client="10.0.0.9", headers={"host": "192.168.1.5:8050"},
+                                       body=b"t=secreto-de-prueba-123")[0], 429)  # demasiados intentos
+            local = asgi_call(app, "GET", "/api/v2/remote")
+            self.assertIn(b"secreto-de-prueba-123", local[2])
+            self.assertEqual(remote.bind_host(), "0.0.0.0")
+        finally:
+            config.save_env({"REMOTE_ACCESS": "", "PANEL_TOKEN": ""})
+        self.assertEqual(asgi_call(app, "GET", "/api/v2/remote", client=phone, headers=jar)[0], 403)  # apagado otra vez
+
+    def test_static_assets(self):
+        import json as _j
+        import re as _re
+
+        from qqqbots.web import STATIC
+        m = _j.loads((STATIC / "manifest.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(m["start_url"], "/")
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        for f in _re.findall(r'src="/static/([\w.]+\.js)"', html):
+            self.assertTrue((STATIC / f).exists(), f)
+        self.assertLess(html.index("i18n_en.js"), html.index("i18n.js"))
+
+
 if __name__ == "__main__":
     unittest.main()

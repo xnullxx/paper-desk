@@ -7,7 +7,7 @@ import io
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -46,17 +46,31 @@ def create_app() -> FastAPI:
             stores[mode] = Store(mode)
         return stores[mode]
 
-    loopback = config.DASHBOARD_HOST in ("127.0.0.1", "localhost", "::1")
+    from . import remote
+    from .remote import bind_host
+    app.state.bind_host = bind_host()
 
     @app.middleware("http")
     async def no_cache(request, call_next):
         # El panel guarda claves y da órdenes: solo acepta cambios desde su propia página. Una web cualquiera
         # abierta en el navegador no puede mandarle nada (Origin ajeno), ni a través de otro nombre (Host ajeno).
+        # Otros dispositivos (móvil) solo con el acceso remoto activado y el código de acceso (cookie).
         host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
-        if request.url.path.startswith("/api/v2/hook/") and request.method == "POST":
+        path = request.url.path
+        if path.startswith("/api/v2/hook/") and request.method == "POST":
             return await call_next(request)  # señales de TradingView: llegan de fuera y exigen la clave secreta
-        if loopback and host not in ("127.0.0.1", "localhost", "::1"):
-            return Response("Host no permitido", status_code=403)
+        client = request.client.host if request.client else ""
+        if remote.is_local(client):
+            if host not in ("127.0.0.1", "localhost", "::1"):
+                return Response("Host no permitido", status_code=403)
+        else:
+            if not (config.REMOTE_ACCESS and config.PANEL_TOKEN):
+                return Response("Acceso desde otros dispositivos desactivado (Ajustes del panel)", status_code=403)
+            if not remote.token_ok(request.cookies.get(remote.COOKIE)) and path != "/login":
+                from fastapi.responses import HTMLResponse
+                if path.startswith("/api/") or path.startswith("/static/"):
+                    return Response("Falta el código de acceso", status_code=401)
+                return HTMLResponse(remote.login_page(), status_code=401)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             origin = request.headers.get("origin")
             if origin and origin.split("://", 1)[-1].lower() != (request.headers.get("host") or "").lower():
@@ -101,6 +115,41 @@ def create_app() -> FastAPI:
     register_hook(app, st)
     from .web_research import register as register_research
     register_research(app, st)
+    from .web_product import register as register_product
+    register_product(app, st)
+
+    @app.get("/login")
+    def login_get(request: Request, t: str | None = None):
+        from fastapi.responses import HTMLResponse, RedirectResponse
+        client = request.client.host if request.client else ""
+        if remote.is_local(client) or remote.token_ok(request.cookies.get(remote.COOKIE)):
+            return RedirectResponse("/", status_code=303)
+        if t:
+            return _login(client, t)
+        return HTMLResponse(remote.login_page())
+
+    @app.post("/login")
+    async def login_post(request: Request):
+        from urllib.parse import parse_qs
+        body = (await request.body())[:2000].decode("utf-8", "replace")
+        t = (parse_qs(body).get("t") or [""])[0]
+        return _login(request.client.host if request.client else "", t)
+
+    def _login(client: str, t: str):
+        from fastapi.responses import HTMLResponse, RedirectResponse
+        if remote.throttled(client):
+            return HTMLResponse(remote.login_page("Demasiados intentos. Espera unos minutos."), status_code=429)
+        if not remote.token_ok(t.strip()):
+            remote.failed(client)
+            return HTMLResponse(remote.login_page("Código incorrecto."), status_code=401)
+        r = RedirectResponse("/", status_code=303)
+        r.set_cookie(remote.COOKIE, config.PANEL_TOKEN, max_age=30 * 86400, httponly=True, samesite="strict", path="/")
+        return r
+
+    @app.get("/sw.js")
+    def service_worker():
+        # el service worker tiene que servirse desde la raíz para controlar todo el panel (app instalable)
+        return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Service-Worker-Allowed": "/"})
 
     def bot_store(mode: str | None) -> Store:
         if mode == "system":

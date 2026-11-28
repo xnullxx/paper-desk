@@ -1,0 +1,14 @@
+{
+  "name": "Paper Desk",
+  "short_name": "Paper Desk",
+  "description": "Bots de trading intradía en una cuenta paper de Alpaca",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12",
+  "icons": [
+    {"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+    {"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable"}
+  ]
+}

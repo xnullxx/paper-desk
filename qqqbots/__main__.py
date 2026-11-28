@@ -54,8 +54,9 @@ def main() -> None:
         from . import config
         from .web import create_app
         port = a.port or config.DASHBOARD_PORT
-        print(f"Panel: http://{config.DASHBOARD_HOST}:{port}  (Ctrl+C para salir)")
-        uvicorn.run(create_app(), host=config.DASHBOARD_HOST, port=port, log_level="warning")
+        from .remote import bind_host
+        print(f"Panel: http://127.0.0.1:{port}  (Ctrl+C para salir)")
+        uvicorn.run(create_app(), host=bind_host(), port=port, log_level="warning")
     elif a.cmd == "telegram-setup":
         from .telegram import setup_chat
         setup_chat()

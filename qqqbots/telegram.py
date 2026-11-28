@@ -61,6 +61,8 @@ class Telegram:
             self.store.event("telegram", "telegram", text)
         if self.enabled:
             self.q.put(text)
+        from .alerts import FORWARD
+        FORWARD.forward(text)  # Discord y correo, si están conectados
 
     def flush(self, timeout: float = 30) -> None:
         end = time.time() + timeout

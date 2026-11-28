@@ -32,13 +32,24 @@ ALPACA_DATA_FEED = env("ALPACA_DATA_FEED", "iex")
 TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
 FRED_API_KEY = env("FRED_API_KEY")  # opcional: calendario oficial del IPC y del empleo
+# opcionales, desde el panel: avisos por Discord y por correo, y acceso desde el móvil
+OPTIONAL_KEYS = ("FRED_API_KEY", "DISCORD_WEBHOOK_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD",
+                 "ALERT_EMAIL_TO", "PANEL_TOKEN")
+DISCORD_WEBHOOK_URL = env("DISCORD_WEBHOOK_URL")
+SMTP_HOST = env("SMTP_HOST")
+SMTP_PORT = env("SMTP_PORT")
+SMTP_USER = env("SMTP_USER")
+SMTP_PASSWORD = env("SMTP_PASSWORD")
+ALERT_EMAIL_TO = env("ALERT_EMAIL_TO")
+PANEL_TOKEN = env("PANEL_TOKEN")             # código para entrar desde otros dispositivos
+REMOTE_ACCESS = env("REMOTE_ACCESS") == "1"  # escuchar en la red de casa (apagado por defecto)
 DASHBOARD_HOST = env("DASHBOARD_HOST", "127.0.0.1")
 DASHBOARD_PORT = int(env("DASHBOARD_PORT", "8050"))
 
 # Claves que se pueden poner desde el panel (Ajustes → Conexiones). VERSION sube con cada cambio: el programa en
 # marcha la vigila y vuelve a conectar con las claves nuevas sin reiniciar.
 PANEL_KEYS = ("ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
-              "FRED_API_KEY")
+              "REMOTE_ACCESS") + OPTIONAL_KEYS
 VERSION = 0
 
 
@@ -81,13 +92,15 @@ def save_env(values: dict[str, str]) -> None:
 
 def reload() -> None:
     """Vuelve a leer las claves del entorno (tras save_env)."""
-    global ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_PAPER, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, FRED_API_KEY, VERSION
+    global ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_PAPER, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, REMOTE_ACCESS, VERSION
     ALPACA_API_KEY = env("ALPACA_API_KEY")
     ALPACA_SECRET_KEY = env("ALPACA_SECRET_KEY")
     ALPACA_PAPER = env("ALPACA_PAPER", "true").lower() != "false"
     TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN")
     TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
-    FRED_API_KEY = env("FRED_API_KEY")
+    for k in OPTIONAL_KEYS:
+        globals()[k] = env(k)
+    REMOTE_ACCESS = env("REMOTE_ACCESS") == "1"
     VERSION += 1
 
 # ----------------------------------------------------------------------------- órdenes con fracciones de ETF

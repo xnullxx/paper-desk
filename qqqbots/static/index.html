@@ -2,8 +2,16 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Paper Desk</title>
+<script>/* tema e idioma antes de pintar nada: sin destellos */
+document.documentElement.dataset.theme = localStorage.getItem("pd_theme") || "dark";
+document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script>
+<meta name="theme-color" content="#0b0d12">
+<link rel="manifest" href="/static/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/static/style.css">
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 </head>
@@ -19,6 +27,8 @@
   </nav>
   <div class="spacer"></div>
   <div class="market" id="market"></div>
+  <select class="langsel" id="langSel" title="Idioma / Language"><option value="es">ES</option><option value="en">EN</option></select>
+  <button class="iconbtn" id="btnTheme" title="Tema claro u oscuro">🌙</button>
   <button class="iconbtn" id="btnNotify" title="Avisos en este navegador">🔕</button>
   <button class="btn danger" id="btnCloseAll" title="Vende las posiciones abiertas de todos los bots y los pausa">Cerrar todo</button>
 </header>
@@ -106,12 +116,15 @@
     <div class="cardhead"><h2>Comparación</h2></div>
     <div class="tablewrap"><table class="tbl" id="histStats"></table></div>
   </section>
+  <section class="card" id="journal"></section>
 </main>
 
 <!-- ============================================================ AJUSTES -->
 <main id="v-ajustes" hidden>
   <section class="card conn" id="conn"></section>
   <section class="card conn" id="ops"></section>
+  <section class="card conn" id="notifyCard"></section>
+  <section class="card conn" id="remoteCard"></section>
   <section class="botgrid" id="setGrid"></section>
   <section class="card cfg" id="cfgEditor" hidden></section>
   <section class="card">
@@ -135,5 +148,8 @@
 <script src="/static/builder.js"></script>
 <script src="/static/conn.js"></script>
 <script src="/static/ops.js"></script>
+<script src="/static/product.js"></script>
+<script src="/static/i18n_en.js"></script>
+<script src="/static/i18n.js"></script>
 </body>
 </html>

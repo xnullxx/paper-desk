@@ -29,10 +29,15 @@ def start_web() -> None:
     app = create_app()
 
     def serve():
-        uvicorn.run(app, host=config.DASHBOARD_HOST, port=config.DASHBOARD_PORT, log_level="warning")
+        uvicorn.run(app, host=host, port=config.DASHBOARD_PORT, log_level="warning")
 
+    from .remote import bind_host, lan_ips
+    host = bind_host()
     threading.Thread(target=serve, daemon=True).start()
-    log.info("Panel web: http://%s:%s", config.DASHBOARD_HOST, config.DASHBOARD_PORT)
+    log.info("Panel web: http://127.0.0.1:%s", config.DASHBOARD_PORT)
+    if host == "0.0.0.0":
+        log.info("Acceso desde el móvil activado: http://%s:%s (pide el código de acceso)",
+                 (lan_ips() or ["<IP de este PC>"])[0], config.DASHBOARD_PORT)
 
 
 class _Side:
@@ -392,6 +397,11 @@ def run_live(with_web: bool = True) -> None:
                     bots.each(lambda t: t.flatten("End of day", now))
                     bots.each(lambda t: t.summary(now))
                     system.set_meta("summary_day", current_day.isoformat())
+                    try:  # informes semanal / mensual en la última sesión de la semana o del mes
+                        from . import reports
+                        reports.maybe_send(system, tg, [(t.name, t.store) for t in bots.traders()], current_day)
+                    except Exception:  # noqa: BLE001
+                        log.exception("No pude preparar el informe semanal/mensual")
                 bots.each(lambda t: t.process_commands(now, can_trade=False))
                 bots.each(lambda t: t.publish_status(now))
                 wd.refresh_account(broker)

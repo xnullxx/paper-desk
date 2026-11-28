@@ -122,7 +122,7 @@ function replayHtml(v) {
 function drawReplay(v) {
   const el = $("#replayChart");
   if (!el || !v || !v.bars) return;
-  const ch = C.createChart(el, { ...chartOpts(300), width: el.clientWidth, timeScale: { borderColor: "#232a3b", timeVisible: true, secondsVisible: false } });
+  const ch = C.createChart(el, { ...chartOpts(300), width: el.clientWidth, timeScale: { borderColor: cv("--line"), timeVisible: true, secondsVisible: false } });
   const candles = ch.addCandlestickSeries({ upColor: "#22c55e", downColor: "#f05252", wickUpColor: "#22c55e", wickDownColor: "#f05252", borderVisible: false });
   const lines = v.overlays.map((o) => ({ o, s: ch.addLineSeries({ color: o.color, lineWidth: 1, lineType: o.step ? 1 : 0, priceLineVisible: false, lastValueVisible: false }) }));
   const marks = v.markers.map((m) => m.kind === "in"
@@ -306,7 +306,7 @@ function portfolioRender() {
   box.innerHTML = portfolioHtml();
   const r = S.pf && S.pf.result;
   if (r && $("#pfChart")) {
-    const ch = C.createChart($("#pfChart"), { ...chartOpts(220), width: $("#pfChart").clientWidth, timeScale: { borderColor: "#232a3b" } });
+    const ch = C.createChart($("#pfChart"), { ...chartOpts(220), width: $("#pfChart").clientWidth, timeScale: { borderColor: cv("--line") } });
     ch.addLineSeries({ color: "#38bdf8", lineWidth: 2 }).setData(r.equal.curve.map((e) => ({ time: e.day, value: e.capital })));
     ch.addLineSeries({ color: "#facc15", lineWidth: 2 }).setData(r.risk.curve.map((e) => ({ time: e.day, value: e.capital })));
     ch.timeScale().fitContent();

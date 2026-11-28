@@ -286,10 +286,11 @@ function howTo(ov) {
 
 // ------------------------------------------------------------------ DETALLE DE UN BOT
 const C = LightweightCharts;
+const cv = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();  // colores del tema
 const chartOpts = (h) => ({
-  height: h, layout: { background: { color: "transparent" }, textColor: "#8a93a8" },
-  grid: { vertLines: { color: "#1b2131" }, horzLines: { color: "#1b2131" } },
-  rightPriceScale: { borderColor: "#232a3b" }, timeScale: { borderColor: "#232a3b", timeVisible: true, secondsVisible: false },
+  height: h, layout: { background: { color: "transparent" }, textColor: cv("--muted") },
+  grid: { vertLines: { color: cv("--grid") }, horzLines: { color: cv("--grid") } },
+  rightPriceScale: { borderColor: cv("--line") }, timeScale: { borderColor: cv("--line"), timeVisible: true, secondsVisible: false },
   crosshair: { mode: 0 },
 });
 function dayTime(day, minute) {  // el gráfico trabaja con la hora de Nueva York escrita como UTC
@@ -303,7 +304,7 @@ function ensureCharts() {
   const step = { lineWidth: 2, lineType: 1, lastValueVisible: false, priceLineVisible: false, lineStyle: 2 };
   const hiL = main.addLineSeries({ ...step, color: "#22c55e" });
   const loL = main.addLineSeries({ ...step, color: "#f05252" });
-  const eq = C.createChart($("#equityChart"), { ...chartOpts(220), timeScale: { borderColor: "#232a3b" } });
+  const eq = C.createChart($("#equityChart"), { ...chartOpts(220), timeScale: { borderColor: cv("--line") } });
   const eqS = eq.addAreaSeries({ lineColor: "#38bdf8", topColor: "rgba(56,189,248,.25)", bottomColor: "rgba(56,189,248,0)", lineWidth: 2 });
   S.charts = { ...S.charts, main, candles, hiL, loL, eq, eqS };
   new ResizeObserver(() => {
@@ -411,12 +412,12 @@ async function loadHistorial() {
     S.charts.hist = null;
   }
   if (!S.charts.hist) {
-    const h = C.createChart($("#histChart"), { ...chartOpts(320), timeScale: { borderColor: "#232a3b" },
-      leftPriceScale: { visible: true, borderColor: "#232a3b" } });
+    const h = C.createChart($("#histChart"), { ...chartOpts(320), timeScale: { borderColor: cv("--line") },
+      leftPriceScale: { visible: true, borderColor: cv("--line") } });
     S.charts.hist = h;
     S.charts.histS = dets.map((d) => h.addLineSeries({ color: d.color, lineWidth: 2 }));
     // el total (suma de todos) en su propio eje, a la izquierda: si no, aplasta las líneas de cada bot
-    S.charts.histT = h.addLineSeries({ color: "#e6e9f2", lineWidth: 2, lineStyle: 2, priceScaleId: "left" });
+    S.charts.histT = h.addLineSeries({ color: cv("--text"), lineWidth: 2, lineStyle: 2, priceScaleId: "left" });
     if (!S.histRO) {
       S.histRO = new ResizeObserver(() => { if (S.charts.hist) { S.charts.hist.applyOptions({ width: $("#histChart").clientWidth }); S.charts.hist.timeScale().fitContent(); } });
       S.histRO.observe($("#v-historial"));
@@ -431,7 +432,7 @@ async function loadHistorial() {
   dets.forEach((d, i) => S.charts.histS[i].setData(d.equity.map((e) => ({ time: e.day, value: e.capital }))));
   S.charts.histT.setData(total);
   S.charts.hist.timeScale().fitContent();
-  $("#histLegend").innerHTML = dets.map((d) => `<span><i style="background:${d.color}"></i>${esc(d.name)}</span>`).join("") + `<span><i style="background:#e6e9f2"></i>total (eje izquierdo)</span>` +
+  $("#histLegend").innerHTML = dets.map((d) => `<span><i style="background:${d.color}"></i>${esc(d.name)}</span>`).join("") + `<span><i style="background:var(--text)"></i>total (eje izquierdo)</span>` +
     (days.length ? "" : `<span>Las líneas aparecerán cuando los bots cierren sus primeras operaciones.</span>`);
   const months = [...new Set(dets.flatMap((d) => d.monthly.map((m) => m.month)))].sort().reverse();
   $("#histMonths").innerHTML = `<tr><th>Mes</th>${dets.map((d) => `<th class="r">${esc(d.name)}</th>`).join("")}<th class="r">Total</th></tr>` +
@@ -448,6 +449,7 @@ async function loadHistorial() {
     row("Días en positivo", (d) => `${d.stats.green_days} de ${d.stats.days}`) +
     row("Mejor / peor operación", (d) => (d.stats.n ? `${money(d.stats.best)} / ${money(d.stats.worst)}` : "—")) +
     row("Peor caída desde un máximo", (d) => pct(d.stats.max_dd_pct));
+  if (typeof renderJournal === "function" && !S.jEdit) renderJournal();  // product.js (no pisa una nota a medio escribir)
 }
 
 // ------------------------------------------------------------------ AJUSTES
@@ -470,6 +472,7 @@ async function renderAjustes() {
   $("#togNotify").classList.toggle("on", S.notify);
   await renderConn();  // conn.js
   await renderOps();   // ops.js
+  if (typeof renderProduct === "function") await renderProduct();  // product.js
 }
 
 // ------------------------------------------------------------------ EDITOR DE LA ESTRATEGIA DE UN BOT
@@ -563,7 +566,7 @@ function simHtml() {
     ${benchHtml(a, r.capital)}
     ${extrasHtml(a)}
     <div id="simChart" class="smallchart"></div>
-    <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:#8a93a8"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
+    <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:var(--muted)"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
     <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>
     ${tradesTailHtml(a)}
     <h4 class="labh">¿Aguanta fuera del periodo en que se diseñó? (tu configuración, toda la historia)</h4>
@@ -573,10 +576,10 @@ function simHtml() {
 function drawSimChart() {
   const r = S.sim;
   if (!r || r.loading || r.error || !$("#simChart")) return;
-  const ch = C.createChart($("#simChart"), { ...chartOpts(220), timeScale: { borderColor: "#232a3b" }, width: $("#simChart").clientWidth });
+  const ch = C.createChart($("#simChart"), { ...chartOpts(220), timeScale: { borderColor: cv("--line") }, width: $("#simChart").clientWidth });
   const a = ch.addLineSeries({ color: "#38bdf8", lineWidth: 2 });
   a.setData(r.config.equity.map((e) => ({ time: e.day, value: e.capital })));
-  if (!r.same) ch.addLineSeries({ color: "#8a93a8", lineWidth: 2, lineStyle: 2 }).setData(r.default.equity.map((e) => ({ time: e.day, value: e.capital })));
+  if (!r.same) ch.addLineSeries({ color: cv("--muted"), lineWidth: 2, lineStyle: 2 }).setData(r.default.equity.map((e) => ({ time: e.day, value: e.capital })));
   addBenchLine(ch, r.config);
   ch.timeScale().fitContent();
 }

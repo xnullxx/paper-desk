@@ -1,6 +1,6 @@
 /* Paper Desk — panel de los bots de zona de ruido */
 :root {
-  --bg: #0b0d12; --card: #131722; --card2: #181d2a; --line: #232a3b; --text: #e6e9f2; --muted: #8a93a8;
+  --bg: #0b0d12; --card: #131722; --card2: #181d2a; --line: #232a3b; --text: #e6e9f2; --muted: #8a93a8; --grid: #1b2131;
   --green: #22c55e; --red: #f05252; --yellow: #f5b83d; --blue: #38bdf8; --accent: #38bdf8;
   --radius: 12px;
 }
@@ -295,3 +295,61 @@ main { max-width: 1180px; margin: 0 auto; padding: 16px 18px 8px; display: flex;
 .subgroup .cond { border-top: 0; }
 .operand.expr { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .exprbox { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 8px; }
+
+/* ============================================================ diario, avisos, acceso remoto */
+.langsel { background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; font-size: 12px; }
+.hchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+.jtable td { vertical-align: top; }
+.jtable .jnote { max-width: 320px; white-space: pre-wrap; font-size: 13px; }
+.jtable tr.jediting td { background: var(--card2); }
+.jformbox { display: grid; gap: 6px; padding: 6px 2px 10px; }
+.jformbox textarea, .jformbox input { width: 100%; box-sizing: border-box; }
+.connform.grid2 { display: grid; grid-template-columns: 1fr 110px; gap: 8px; }
+.connform.grid2 .btnrow { grid-column: 1 / -1; }
+.codebox { padding: 4px 10px; border: 1px dashed var(--line); border-radius: 6px; user-select: all; }
+@media (max-width: 700px) {
+  .connform.grid2 { grid-template-columns: 1fr; }
+  .jtable .jnote { max-width: 180px; }
+  .langsel { padding: 3px 4px; }
+}
+
+/* ============================================================ tema claro */
+:root[data-theme="light"] {
+  --bg: #f4f6fa; --card: #ffffff; --card2: #f0f3f8; --line: #d8dde8; --text: #121826; --muted: #5b6475; --grid: #edf0f5;
+  --green: #15803d; --red: #dc2626; --yellow: #a16207; --blue: #0369a1; --accent: #0369a1;
+  color-scheme: light;
+}
+:root[data-theme="light"] header.top { background: rgba(244, 246, 250, .92); }
+:root[data-theme="light"] .brand .paper, :root[data-theme="light"] .badge.paused,
+:root[data-theme="light"] .badge.custom, :root[data-theme="light"] .verdict.warnc { border-color: #e7c873; }
+:root[data-theme="light"] .btn:hover { border-color: #aab3c5; }
+:root[data-theme="light"] .btn.danger { border-color: #f3b4bd; color: #b91c1c; background: #fff1f2; }
+:root[data-theme="light"] .btn.danger:hover { background: #ffe4e6; }
+:root[data-theme="light"] .alert { background: #fff1f2; border-color: #f3b4bd; color: #9f1239; }
+:root[data-theme="light"] .badge.live, :root[data-theme="light"] .chip.up, :root[data-theme="light"] .verdict.pos { border-color: #9bd8b0; }
+:root[data-theme="light"] .badge.inpos, :root[data-theme="light"] .cfg { border-color: #9cc7e6; }
+:root[data-theme="light"] .step.bought { background: #dcfce7; color: #166534; }
+:root[data-theme="light"] .step.bought.put { background: #ffe4e6; color: #9f1239; }
+:root[data-theme="light"] .gtrack .gl { background: #fde2e4; }
+:root[data-theme="light"] .gtrack .gm { background: #e5e9f0; }
+:root[data-theme="light"] .gtrack .gh { background: #d9f5e3; }
+:root[data-theme="light"] .posbox { background: #eef6fc; border-color: #9cc7e6; }
+:root[data-theme="light"] .howbody, :root[data-theme="light"] .rulelist { color: #2b3445; }
+:root[data-theme="light"] .chip.up { color: #166534; }
+:root[data-theme="light"] .chip.down, :root[data-theme="light"] .badge.bad, :root[data-theme="light"] .btn.ghost.danger { color: #b91c1c; border-color: #f3b4bd; }
+:root[data-theme="light"] .verdict.neg { border-color: #f3b4bd; }
+:root[data-theme="light"] .seg button.on { background: #dfe6f3; }
+:root[data-theme="light"] .tog { background: #cfd5e1; }
+:root[data-theme="light"] .tog .sw { background: #fff; }
+:root[data-theme="light"] .tog.on { background: #16a34a; }
+:root[data-theme="light"] .btn.primary, :root[data-theme="light"] .hchip.on { background: #e0f0fb; border-color: #7fb6dd; color: #0c3d63; }
+:root[data-theme="light"] .btn.primary:hover { background: #cfe7f8; }
+:root[data-theme="light"] .cfrow.changed { background: #fffbeb; }
+:root[data-theme="light"] .cfrow.dirty, :root[data-theme="light"] .tplcard:has(input:checked) { background: #eef6fc; }
+:root[data-theme="light"] .simwarn { color: #8a6d1d; }
+:root[data-theme="light"] .swatch.on { border-color: #121826; }
+:root[data-theme="light"] .ruleblock { background: #f8fafc; }
+:root[data-theme="light"] .opsel { color: #a16207; }
+:root[data-theme="light"] .toast { box-shadow: 0 8px 30px rgba(0, 0, 0, .15); }
+:root[data-theme="light"] .setupbar.warn { background: #fffbeb; border-color: #e7c873; color: #713f12; }
+:root[data-theme="light"] .subgroup { background: rgba(0, 0, 0, .02); }

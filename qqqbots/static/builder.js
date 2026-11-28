@@ -400,7 +400,7 @@ function cbSimHtml() {
 function drawCbChart() {
   const el = $("#cbSimChart");
   if (!el) return;
-  const ch = C.createChart(el, { ...chartOpts(220), timeScale: { borderColor: "#232a3b" }, width: el.clientWidth });
+  const ch = C.createChart(el, { ...chartOpts(220), timeScale: { borderColor: cv("--line") }, width: el.clientWidth });
   ch.addLineSeries({ color: S.cb.draft.color, lineWidth: 2 }).setData(S.cbSim.result.equity.map((e) => ({ time: e.day, value: e.capital })));
   addBenchLine(ch, S.cbSim.result);
   ch.timeScale().fitContent();
