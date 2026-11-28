@@ -26,6 +26,25 @@ from . import noise_rules as R
 
 
 EXPORT_FORMAT = "paper-desk-bot"
+GALLERY = config.ROOT / "comunidad" / "bots"
+
+
+def gallery() -> list[dict]:
+    """Bots compartidos en comunidad/bots/*.paperdesk.json (los que no se puedan leer se saltan)."""
+    import json as _json
+    out = []
+    for f in sorted(GALLERY.glob("*.paperdesk.json")) if GALLERY.exists() else []:
+        try:
+            d = _json.loads(f.read_text(encoding="utf-8"))
+            if d.get("format") != EXPORT_FORMAT or not isinstance(d.get("rules"), dict):
+                continue
+            r = CR.validate(d["rules"])
+            out.append({"file": f.name, "name": str(d.get("name") or f.stem)[:40], "author": str(d.get("author") or "")[:60],
+                        "notes": str(d.get("notes") or "")[:600], "und": r["und"], "color": d.get("color"),
+                        "describe": CR.describe(r), "doc": d})
+        except Exception:  # noqa: BLE001
+            continue
+    return out
 
 
 def _catalog() -> dict:
@@ -61,7 +80,7 @@ def register(app: FastAPI, st) -> None:
         realized = round(sum(t["pnl"] or 0 for t in closed), 2)
         pos = (s.statuses().get(b["name"], {}) or {}).get("position")
         return {**b, "rules": r, "describe": CR.describe(r), "problems": CR.problems(r),
-                "capital": ds.capital, "compound": ds.compound, "paused": ds.paused,
+                "capital": ds.capital, "compound": ds.compound, "paused": ds.paused, "signals_only": ds.signals_only,
                 "capital_now": round(ds.capital + realized, 2) if ds.compound else ds.capital,
                 "realized_total": realized, "n_trades": len(closed), "open_position": bool(pos),
                 "validation_fresh": bool(b.get("validation") and b["validation"].get("rules") == r)}
@@ -69,6 +88,17 @@ def register(app: FastAPI, st) -> None:
     @app.get("/api/v2/builder/catalog")
     def catalog():
         return _catalog()
+
+    @app.get("/api/v2/gallery")
+    def gallery_list():
+        return [{k: v for k, v in g.items() if k != "doc"} for g in gallery()]
+
+    @app.post("/api/v2/gallery/import")
+    def gallery_import(body: dict = Body(...)):
+        g = next((x for x in gallery() if x["file"] == body.get("file")), None)
+        if not g:
+            raise HTTPException(404, "Ese bot no está en la galería.")
+        return import_bot({"bot": g["doc"]})
 
     @app.get("/api/v2/custom")
     def list_bots():
@@ -108,6 +138,10 @@ def register(app: FastAPI, st) -> None:
             desk["capital"] = float(body["capital"])
         if "compound" in body:
             desk["compound"] = bool(body["compound"])
+        if "signals_only" in body and bool(body["signals_only"]) != s.get_desk().signals_only:
+            if (s.statuses().get(b["name"], {}) or {}).get("position") or s.open_trades():
+                raise HTTPException(409, "Tiene una operación abierta: espera a que se cierre para cambiar el modo.")
+            desk["signals_only"] = bool(body["signals_only"])
         if desk:
             s.update_desk(desk)
         s.event("desk", "cmd", f"bot guardado desde el panel ({', '.join(list(patch) + list(desk)) or 'sin cambios'})")
@@ -125,6 +159,8 @@ def register(app: FastAPI, st) -> None:
         from .costs import Costs
         b = _bot(bot_id)
         rules = CR.validate(body.get("rules") or b["rules"])
+        if rules.get("source") == "webhook":
+            raise HTTPException(400, "Este bot recibe sus decisiones de TradingView: simula la estrategia en TradingView.")
         model = lab.costs_model(body)
         costs = Costs(model)
         ds = st(bot_id).get_desk()
@@ -140,6 +176,29 @@ def register(app: FastAPI, st) -> None:
         return {"period": body.get("period", "1y"), "capital": capital, "compound": compound, "costs": model,
                 "result": lab.report(res, capital, compound, start, end, rules["und"], f"{bull} / {bear or '—'}"),
                 "validation": val, "saved_rules": rules == CR.validate(b["rules"])}
+
+    @app.post("/api/v2/custom/{bot_id}/replay")
+    def replay(bot_id: str, body: dict = Body(...)):
+        """Un día simulado con todo el detalle: velas, líneas de los indicadores, decisiones y operaciones."""
+        from datetime import date as _date
+
+        from . import lab
+        from .costs import Costs
+        b = _bot(bot_id)
+        rules = CR.validate(body.get("rules") or b["rules"])
+        q, etf, bull, bear, dd = _lab(rules)
+        try:
+            day = _date.fromisoformat(str(body.get("day")))
+        except ValueError:
+            raise HTTPException(400, "Fecha no válida.") from None
+        if day not in q:
+            raise HTTPException(404, "No hay datos de ese día (fin de semana, festivo o fuera de la historia).")
+        tr: dict = {}
+        res = CR.simulate(q, etf, rules, day, day, capital=float(st(bot_id).get_desk().capital), compound=False,
+                          costs=Costs(lab.costs_model(body)), daily=dd, trace=tr)
+        if not tr:
+            raise HTTPException(400, "Ese día no se pudo simular (faltan días de historia antes).")
+        return lab.day_view(q, res, tr, day, lab.ctx_lines(tr["ctx"], rules, day))
 
     @app.post("/api/v2/custom/{bot_id}/sensitivity")
     def sensitivity(bot_id: str, body: dict = Body(...)):
@@ -187,7 +246,7 @@ def register(app: FastAPI, st) -> None:
     def activate(bot_id: str, body: dict = Body(...)):
         b = _bot(bot_id)
         on = bool(body.get("active"))
-        if on and not any(b["rules"][g]["enabled"] and b["rules"][g]["conds"] for g in ("long", "short")):
+        if on and b["rules"].get("source") != "webhook" and not any(b["rules"][g]["enabled"] and b["rules"][g]["conds"] for g in ("long", "short")):
             raise HTTPException(400, "Este bot no tiene reglas para abrir operaciones.")
         b = CB.update(bot_id, active=on, activated_at=datetime.now(config.ET).isoformat() if on else b.get("activated_at"))
         s = st(bot_id)

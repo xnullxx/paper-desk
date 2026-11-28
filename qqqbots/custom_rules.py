@@ -131,7 +131,7 @@ MKT_KINDS = {"mkt_trend", "mkt_vol"}  # días anteriores de otro mercado
 
 def default_rules() -> dict:
     return {
-        "und": "QQQ", "leverage": 3, "timeframe": 1,
+        "und": "QQQ", "leverage": 3, "timeframe": 1, "source": "rules",
         "eval": {"mode": "every", "every_min": 5, "times": ["10:00", "11:00", "12:00", "13:00", "14:00", "15:00"]},
         "entry_start": "09:45", "entry_end": "15:30",
         "long": {"enabled": True, "logic": "all", "conds": []},
@@ -263,6 +263,7 @@ def validate(d: dict) -> dict:
     except (TypeError, ValueError):
         tf = 1
     r["timeframe"] = tf if tf in TIMEFRAMES else 1
+    r["source"] = "webhook" if d.get("source") == "webhook" else "rules"
     ev = d.get("eval") or {}
     r["eval"]["mode"] = "times" if ev.get("mode") == "times" else "every"
     try:
@@ -417,6 +418,13 @@ def describe(rules: dict) -> str:
     ev = rules["eval"]
     when = f"a las {', '.join(ev['times'])}" if ev["mode"] == "times" else f"cada {ev['every_min']} min"
     tf = rules.get("timeframe", 1)
+    if rules.get("source") == "webhook":
+        p = rules["protect"]
+        prot = [f"stop −{p['stop_loss'] * 100:g} %" if p["stop_loss"] else "", f"take profit +{p['take_profit'] * 100:g} %" if p["take_profit"] else "",
+                f"trailing −{p['trailing'] * 100:g} %" if p["trailing"] else ""]
+        return (f"Opera {bull}{' / ' + bear if bear else ''} cuando llegan señales de TradingView (alertas). "
+                f"Protección: " + ", ".join(x for x in prot if x) + ("; " if any(prot) else "")
+                + f"vende {p['close_before_min']} min antes del cierre.")
     parts = [f"Mira {rules['und']} {when}{f' con velas de {tf} min' if tf > 1 else ''} "
              f"(entradas de {rules['entry_start']} a {rules['entry_end']})."]
     for g, etf in (("long", bull), ("short", bear)):
@@ -450,6 +458,8 @@ def describe(rules: dict) -> str:
 def problems(rules: dict) -> list[str]:
     """Avisos de reglas que no tienen sentido (no impiden guardar)."""
     out = []
+    if rules.get("source") == "webhook":
+        return out
     if not any(rules[g]["enabled"] and rules[g]["conds"] for g in ("long", "short")):
         out.append("No hay ninguna regla para abrir operaciones: el bot nunca operará.")
     for g in ("long", "short"):
@@ -860,8 +870,9 @@ def daily_data(rules: dict, loader=None) -> dict:
 
 
 def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital: float = 100.0,
-             compound: bool = True, costs=None, daily: dict | None = None) -> dict:
+             compound: bool = True, costs=None, daily: dict | None = None, trace: dict | None = None) -> dict:
     """Repite días pasados minuto a minuto con estas reglas (como el bot en vivo, con el cierre de cada minuto).
+    `trace` (dict, para ver un día): guarda el contexto del día y cada decisión con su motivo.
     `costs` = costs.Costs (por defecto "simple"); `daily` = daily_data(rules) si las reglas miran días anteriores."""
     from .costs import Costs
     from .market import vol_fraction
@@ -888,6 +899,8 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
         warm = day_arrays(prev)[0][-400:]
         dctx = DailyCtx(d, daily.get("und"), pc, daily.get("mkt")) if daily else None
         ctx = DayCtx(d, c, h, l, v, warm, op, pc, [und[x] for x in dates[max(0, idx - 60): idx]], tf=tf, dctx=dctx)
+        if trace is not None:
+            trace.update(ctx=ctx, day=d, checks=[])
         n = q.n
         checks = set(eval_minutes(rules, n))
         pos = None
@@ -927,7 +940,10 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                 px = e.close_at(k) if e else None
                 pinfo = {"side": pos["side"], "gain_pct": (costs.bid(pos["etf"], px, k, n) / pos["buy"] - 1) if px else 0.0,
                          "minutes": k - pos["k"]}
-            for act, arg in decide(rules, ctx, k, pinfo, state):
+            acts = decide(rules, ctx, k, pinfo, state)
+            if trace is not None:
+                trace["checks"].append({"k": k, "price": c[k], "acts": acts})
+            for act, arg in acts:
                 if act == "close" and pos:
                     close(k, arg)
                 elif act == "open":

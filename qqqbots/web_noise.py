@@ -163,7 +163,8 @@ def bot_summary(s, mode: str, now: datetime) -> dict:
         "mode": mode, "name": name, "tab": spec.get("tab") or spec["und"], "und": spec["und"], "bull": meta["bull"], "bear": meta["bear"], "kind": meta["kind"],
         "color": spec["color"], "rules": meta["rules"], "cfg": meta["cfg"], "cfg_changed": meta["cfg_changed"],
         "day_note": st.get("day_note"), "sides": st.get("sides"),
-        "settings": {"paused": ds.paused, "compound": ds.compound, "capital": ds.capital},
+        "settings": {"paused": ds.paused, "compound": ds.compound, "capital": ds.capital,
+                     "signals_only": ds.signals_only},
         "capital_start": ds.capital, "capital_now": capital_now, "capital_today": st.get("capital") or capital_now,
         "realized_total": realized, "today_realized": round(today_closed, 2), "unrealized": round(unreal, 2),
         "position": pos, "zone": st.get("zone"), "zones": st.get("zones") or [], "und_price": st.get("und_price"),
@@ -350,6 +351,30 @@ def register(app: FastAPI, st) -> None:
         out["validation"] = {**val, "windows": {**w, "verdict": wv, "why": wwhy}}
         out["same"] = cfg.to_dict() == default_cfg(spec).to_dict()
         return out
+
+    @app.post("/api/v2/simulate/{mode}/replay")
+    def replay(mode: str, body: dict = Body(...)):
+        """Un día simulado con la zona de cada comprobación, las decisiones y las operaciones."""
+        from . import lab
+        from .costs import Costs
+        s = _mode(mode)
+        spec = SPECS[mode]
+        cfg = R.validate(body.get("config") or R.load(s, spec["config"]).to_dict(), spec["pairs"])
+        q, etf, bull, bear = _sim_data(spec, cfg.leverage)
+        try:
+            day = date.fromisoformat(str(body.get("day")))
+        except ValueError:
+            raise HTTPException(400, "Fecha no válida.") from None
+        if day not in q:
+            raise HTTPException(404, "No hay datos de ese día (fin de semana, festivo o fuera de la historia).")
+        tr: dict = {}
+        res = R.simulate(q, etf, bull, bear, day, day, cfg, capital=float(s.get_desk().capital), compound=False,
+                         costs=Costs(lab.costs_model(body)), trace=tr)
+        if not tr:
+            raise HTTPException(400, "Ese día no se pudo simular (faltan días de historia antes).")
+        view = lab.day_view(q, res, tr, day)
+        view["overlays"] = lab.zone_lines(view)
+        return view
 
     @app.post("/api/v2/simulate/{mode}/sensitivity")
     def sensitivity(mode: str, body: dict = Body(...)):

@@ -59,6 +59,35 @@ def label_of(m: int) -> str:
     return f"{9 + (30 + m) // 60}:{(30 + m) % 60:02d}"
 
 
+class VirtualBroker:
+    """Modo "solo avisar": las mismas decisiones, al precio de la cotización real, sin enviar ninguna orden."""
+
+    def __init__(self, real, store, bot: str):
+        self.real, self.store, self.bot = real, store, bot
+
+    def quote(self, sym):
+        return self.real.quote(sym)
+
+    def buy(self, sym, qty, bid, ask):
+        return ask, qty, "virtual"
+
+    def sell(self, sym, qty, bid, ask, urgent=True):
+        return bid, "virtual"
+
+    def _held(self) -> dict:
+        out: dict = {}
+        for t in self.store.open_trades():
+            if t["bot"] == self.bot and t["kind"] == "virtual":
+                out[t["contract"]] = out.get(t["contract"], 0) + (t["qty"] or 0)
+        return out
+
+    def has_position(self, sym):
+        return self._held().get(sym, 0)
+
+    def positions(self, symbols):
+        return {k: v for k, v in self._held().items() if k in set(symbols)}
+
+
 class NoiseTrader:
     def __init__(self, store, broker, notifier: tg.Telegram, history_loader=None, spec: dict | None = None,
                  session_fn=None):
@@ -110,6 +139,15 @@ class NoiseTrader:
     def active(self) -> bool:
         return not self.ds.paused
 
+    @property
+    def virtual(self) -> bool:
+        return bool(getattr(self.ds, "signals_only", False))
+
+    @property
+    def ob(self):
+        """El broker de las órdenes: el de verdad, o uno virtual en modo "solo avisar"."""
+        return VirtualBroker(self.broker, self.store, self.name) if self.virtual else self.broker
+
     def equity(self) -> float:
         ds = self.ds
         if not ds.compound:
@@ -157,13 +195,18 @@ class NoiseTrader:
         for tr in self.store.open_trades():
             if tr["bot"] != self.name:
                 continue
-            held = self.broker.has_position(tr["contract"])
+            if (tr["kind"] == "virtual") != self.virtual:  # de otro modo (real/virtual): se cierra sin más
+                self.store.close_trade(tr["id"], {"exit_reason": "Mode changed", "pnl": 0.0, "pnl_pct": 0.0,
+                                                  "sell_time": datetime.now(config.ET).isoformat()})
+                continue
+            held = self.ob.has_position(tr["contract"])
             qty = min(held, tr["qty"] or 0)
             if qty > 0 and tr["day"] == (self.day.isoformat() if self.day else None):
                 self.position = {"id": tr["id"], "etf": tr["contract"], "side": tr["side"], "qty": qty,
                                  "buy": tr["buy_price"], "time": datetime.fromisoformat(tr["buy_time"]),
                                  "und": tr["und_buy"], "bid": 0.0, "ask": 0.0, "peak": tr["buy_price"]}
-                oid = self.store.get_meta(f"stop_{tr['id']}")
+                self.position["virtual"] = self.virtual
+                oid = None if self.virtual else self.store.get_meta(f"stop_{tr['id']}")
                 try:
                     alive = bool(oid) and self.broker.order_state(oid)["status"] in ("new", "accepted", "held",
                                                                                    "pending_new", "accepted_for_bidding")
@@ -298,7 +341,7 @@ class NoiseTrader:
             self._log(now, label, side, f"skipped: {why}")
             return
         try:
-            fill = self.broker.buy(sym, qty, bid, ask)
+            fill = self.ob.buy(sym, qty, bid, ask)
         except Exception as e:  # noqa: BLE001
             self.alert(f"{self.name}: buy order for {sym} was rejected ({str(e)[:150]}).", now)
             self._log(now, label, side, "order error")
@@ -311,14 +354,15 @@ class NoiseTrader:
         mid = (bid + ask) / 2
         strategy, signal = self._trade_labels(side, label)
         row = {"bot": self.name, "side": side, "strategy": strategy, "signal": signal,
-               "signal_key": "noise", "kind": "trend", "marker": "N", "contract": sym, "strike": None, "expiry": None,
+               "signal_key": "noise", "kind": "virtual" if self.virtual else "trend", "marker": "N", "contract": sym,
+               "strike": None, "expiry": None,
                "qty": filled, "buy_time": now.isoformat(), "buy_price": price, "und_buy": und,
                "vwap": vw,
                "buy_order": order_id, "day": now.date().isoformat(),
                "spread_buy": round((ask - bid) / mid, 4) if mid else None, "slip_buy": round(price - mid, 3)}
         tid = self.store.open_trade(row)
         self.position = {"id": tid, "etf": sym, "side": side, "qty": filled, "buy": price, "time": now, "und": und,
-                         "bid": bid, "ask": ask, "peak": bid}
+                         "bid": bid, "ask": ask, "peak": bid, "virtual": self.virtual}
         self.trades_today += 1
         self._place_server_stop(cfg, now)
         self._log(now, label, side, "traded")
@@ -357,7 +401,7 @@ class NoiseTrader:
             return False
         q = self.broker.quote(p["etf"])
         bid, ask = q if q else (p["bid"], p["ask"] or p["bid"])
-        if p.get("stop_order"):  # primero quitar el stop de Alpaca (si no, las acciones están "reservadas")
+        if p.get("stop_order") and not p.get("virtual"):  # primero quitar el stop de Alpaca (si no, las acciones están "reservadas")
             try:
                 st = self.broker.cancel_stop(p["stop_order"])
             except Exception as e:  # noqa: BLE001
@@ -371,7 +415,8 @@ class NoiseTrader:
             p["stop_order"] = None
             self.store.set_meta(f"stop_{p['id']}", "")
         try:
-            fill = self.broker.sell(p["etf"], p["qty"], bid, ask, urgent=True)
+            fill = (VirtualBroker(self.broker, self.store, self.name) if p.get("virtual") else self.broker).sell(
+                p["etf"], p["qty"], bid, ask, urgent=True)
         except Exception as e:  # noqa: BLE001
             log.warning("%s: venta de %s falló: %s", self.name, p["etf"], e)
             fill = None
@@ -404,7 +449,7 @@ class NoiseTrader:
         """Deja también el stop de pérdida puesto en Alpaca (si está activado): así se ejecuta aunque el programa
         o el ordenador se apaguen. Si Alpaca no lo acepta, avisa una vez y el programa sigue vigilándolo."""
         p = self.position
-        if not (p and cfg.stop_loss and self.server_stops() and hasattr(self.broker, "place_stop")):
+        if not (p and cfg.stop_loss and not p.get("virtual") and self.server_stops() and hasattr(self.broker, "place_stop")):
             return
         try:
             oid = self.broker.place_stop(p["etf"], p["qty"], p["buy"] * (1 - cfg.stop_loss))
@@ -438,6 +483,8 @@ class NoiseTrader:
 
     # ------------------------------------------------------------------ vigilancia y estado
     def reconcile(self) -> None:
+        if self.virtual or (self.position and self.position.get("virtual")):
+            return
         mine_syms = {s for pair in self.spec["pairs"].values() for s in pair}
         held = self.broker.positions(mine_syms)
         mine = {self.position["etf"]: self.position["qty"]} if self.position else {}

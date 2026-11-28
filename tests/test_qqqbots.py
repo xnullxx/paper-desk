@@ -1008,5 +1008,134 @@ class TestStage1(unittest.TestCase):
         self.assertIn("livecheck", next(iter(nt.store.conn().execute("select k from meta where k like 'livecheck%'")))[0])
 
 
+class TestStage2(unittest.TestCase):
+    """Modo solo avisar, señales de TradingView, repetición de un día y galería."""
+
+    def test_signals_only_mode(self):
+        from qqqbots.engine import Bots, Risk
+
+        br = StopBroker()
+        nt, live = TestStage1().trader(br, server_stops=True, name="s2virt")
+        nt.store.update_desk({"signals_only": True})
+        nt.on_bars([], live.bars(29, lambda k: 100 + 0.05 * k), live.at(10, 0))
+        p = nt.position
+        self.assertTrue(p["virtual"])
+        self.assertEqual(br.held, {})                                         # ninguna orden real
+        self.assertEqual(br.orders, {})                                       # ni stop en Alpaca
+        tr = nt.store.trades()[-1]
+        self.assertEqual(tr["kind"], "virtual")
+        from qqqbots import telegram as tg
+        self.assertIn("SEÑAL", tg.msg_bought(tr, live.at(10, 0)))
+        nt.reconcile()                                                        # no compara con Alpaca
+        self.assertFalse(any(e["kind"] == "alert" for e in nt.store.events(20)))
+        risk = Risk(Store("test_risk2"))
+        risk.bots = type("B", (), {"traders": lambda self: [nt]})()
+        self.assertEqual(risk.invested(), 0)                                  # lo virtual no cuenta
+        self.assertTrue(nt.close("Manual close", live.at(10, 5)))
+        self.assertEqual(br.sold, [])
+        self.assertEqual(nt.store.trades()[-1]["status"], "closed")
+
+    def test_desk_refuses_mode_change_with_open_trade(self):
+        from fastapi import HTTPException
+
+        from qqqbots.web import create_app
+
+        post = {r.path: r.endpoint for r in create_app().routes if "POST" in (getattr(r, "methods", None) or ())}
+        s = Store("noise")
+        s.clear_trades()
+        s.set_meta("desk", "{}")
+        tid = s.open_trade({"bot": "Zona de ruido", "side": "CALL", "contract": "QQQ", "qty": 1.0, "buy_price": 50.0,
+                            "buy_time": T0.isoformat(), "day": T0.date().isoformat()})
+        with self.assertRaises(HTTPException):
+            post["/api/desk"](patch={"signals_only": True}, mode="noise")
+        s.close_trade(tid, {"exit_reason": "Manual close", "pnl": 0.0, "pnl_pct": 0.0, "sell_time": T0.isoformat()})
+        self.assertTrue(post["/api/desk"](patch={"signals_only": True}, mode="noise")["signals_only"])
+        post["/api/desk"](patch={"signals_only": False}, mode="noise")
+
+    def test_webhook_parsing(self):
+        from qqqbots.web_hook import parse, target_of
+
+        self.assertEqual(target_of({"position": "Long"}, None), "long")
+        self.assertEqual(target_of({"action": "sell"}, "long"), "flat")
+        self.assertEqual(target_of({"action": "short"}, None), "short")
+        self.assertEqual(target_of({"action": "cover"}, "short"), "flat")
+        self.assertIsNone(target_of({"action": "cover"}, "long"))
+        self.assertIsNone(target_of({"action": "hola"}, None))
+        self.assertEqual(parse(b'{"bot": "cb_1", "position": "flat"}'), {"bot": "cb_1", "position": "flat"})
+        self.assertEqual(parse(b"buy cb_abc123"), {"action": "buy", "bot": "cb_abc123"})
+
+    def test_webhook_endpoint_and_trader(self):
+        import json as _json
+
+        from qqqbots import custom_bots as CB
+        from qqqbots import custom_rules as CR
+        from qqqbots.telegram import Telegram
+        from qqqbots.web import create_app
+
+        app = create_app()
+        get = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+        b = CB.create("Señales TV", "blank", "QQQ")
+        CB.update(b["id"], rules=CR.validate({**b["rules"], "source": "webhook"}), active=True)
+        path = get["/api/v2/hook-info"]()["path"]
+        outside = {"host": "algo.trycloudflare.com", "content-type": "application/json"}
+        body = _json.dumps({"bot": b["id"], "position": "long"}).encode()
+        self.assertEqual(asgi_status(app, "POST", path, outside, body), 200)           # de fuera, con la clave: sí
+        self.assertEqual(asgi_status(app, "POST", "/api/v2/hook/otra-clave", outside, body), 404)
+        self.assertEqual(asgi_status(app, "POST", "/api/v2/risk", outside, b"{}"), 403)  # el resto del panel: no
+        self.assertEqual(asgi_status(app, "POST", path, outside, _json.dumps({"bot": b["id"], "position": "x"}).encode()), 400)
+        cmds = Store(b["id"]).pending_commands()
+        self.assertEqual([(c["cmd"], _json.loads(c["arg"])["target"]) for c in cmds], [("signal", "long")])
+        # el bot en vivo ejecuta la señal y luego la de cierre
+        live = TestNoiseLive()
+        live.setUp()
+        br = FakeEtfBroker()
+        ct = CB.CustomTrader(Store(b["id"]), br, Telegram(token="", store=None), b["id"],
+                             history_loader=lambda t, *a: live.hist, session_fn=lambda d: 390)
+        ct.start_day(live.today)
+        ct.on_bars([], live.bars(40, lambda k: 100.0), live.at(10, 11))
+        ct.process_commands(live.at(10, 11), can_trade=True)
+        self.assertEqual(ct.position["etf"], "TQQQ")
+        Store(b["id"]).push_command("signal", _json.dumps({"target": "flat"}), src="tradingview")
+        ct.process_commands(live.at(10, 30), can_trade=True)
+        self.assertIsNone(ct.position)
+        self.assertEqual(Store(b["id"]).trades()[-1]["exit_reason"], "Signal")
+
+    def test_replay_view(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots import lab
+        from qqqbots import noise_rules as R
+
+        qqq, etf, d = TestNoise()._days(lambda k: 100 + 0.01 * k)
+        tr = {}
+        res = R.simulate(qqq, etf, "TQQQ", "SQQQ", d, d, test_cfg(lookback=14, stop_loss=0), compound=False, trace=tr)
+        v = lab.day_view(qqq, res, tr, d)
+        self.assertEqual(len(v["bars"]), 390)
+        self.assertEqual(len(v["checks"]), 6)
+        self.assertIn("COMPRA", v["checks"][0]["text"])
+        self.assertEqual([m["kind"] for m in v["markers"]], ["in", "out"])
+        self.assertEqual(len(lab.zone_lines(v)), 2)
+        rules = CR.from_template("vwap")
+        tr2 = {}
+        res2 = CR.simulate(qqq, etf, rules, d, d, trace=tr2)
+        v2 = lab.day_view(qqq, res2, tr2, d, lab.ctx_lines(tr2["ctx"], rules, d))
+        self.assertEqual(v2["overlays"][0]["label"], "vwap del día")
+        self.assertTrue(v2["checks"])
+
+    def test_gallery(self):
+        from qqqbots.web import create_app
+
+        app = create_app()
+        post = {r.path: r.endpoint for r in app.routes if "POST" in (getattr(r, "methods", None) or ())}
+        get = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+        g = get["/api/v2/gallery"]()
+        self.assertGreaterEqual(len(g), 6)
+        self.assertTrue(all("doc" not in x and x["describe"] for x in g))
+        b = post["/api/v2/gallery/import"](body={"file": g[0]["file"]})
+        self.assertFalse(b["active"])
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            post["/api/v2/gallery/import"](body={"file": "../../.env"})
+
+
 if __name__ == "__main__":
     unittest.main()

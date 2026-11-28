@@ -1,0 +1,112 @@
+{
+ "format": "paper-desk-bot",
+ "version": 1,
+ "name": "Ruptura de apertura QQQ",
+ "color": "#60a5fa",
+ "template": "orb",
+ "author": "Paper Desk (ejemplo)",
+ "notes": "Compra si el Nasdaq-100 rompe el máximo de los primeros 15 minutos y apuesta a la baja si rompe el mínimo; sale al volver al VWAP. Una operación al día como máximo. Ejemplo educativo: simúlalo y compruébalo antes de usarlo.",
+ "rules": {
+  "und": "QQQ",
+  "leverage": 3,
+  "timeframe": 1,
+  "source": "rules",
+  "eval": {
+   "mode": "every",
+   "every_min": 1,
+   "times": [
+    "10:00",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00"
+   ]
+  },
+  "entry_start": "09:45",
+  "entry_end": "11:30",
+  "long": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "crosses_above",
+     "right": {
+      "kind": "or_high",
+      "n": 15
+     }
+    }
+   ]
+  },
+  "short": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "crosses_below",
+     "right": {
+      "kind": "or_low",
+      "n": 15
+     }
+    }
+   ]
+  },
+  "exit_long": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "<",
+     "right": {
+      "kind": "vwap"
+     }
+    }
+   ]
+  },
+  "exit_short": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": ">",
+     "right": {
+      "kind": "vwap"
+     }
+    }
+   ]
+  },
+  "protect": {
+   "stop_loss": 0.05,
+   "take_profit": 0,
+   "trailing": 0,
+   "max_hold_min": 0,
+   "close_before_min": 5
+  },
+  "limits": {
+   "max_trades_day": 1,
+   "reenter_after_stop": false,
+   "cooldown_min": 0,
+   "size_pct": 1.0,
+   "size_mode": "fixed",
+   "vol_target": 0.25,
+   "vol_days": 20
+  },
+  "filters": {
+   "skip_fomc": false,
+   "skip_dates": []
+  }
+ },
+ "describe": "Mira QQQ cada 1 min (entradas de 09:45 a 11:30). Compra TQQQ si precio del índice cruza hacia arriba máximo de los primeros 15 min. Apuesta a la baja con SQQQ si precio del índice cruza hacia abajo mínimo de los primeros 15 min. Cierra la compra si precio del índice es menor que vwap del día. Cierra la apuesta a la baja si precio del índice es mayor que vwap del día. Protección: stop −5 %; vende 5 min antes del cierre."
+}

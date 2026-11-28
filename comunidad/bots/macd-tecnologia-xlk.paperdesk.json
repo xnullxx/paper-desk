@@ -1,0 +1,154 @@
+{
+ "format": "paper-desk-bot",
+ "version": 1,
+ "name": "MACD en tecnología a favor del S&P",
+ "color": "#a78bfa",
+ "template": "blank",
+ "author": "Paper Desk (ejemplo)",
+ "notes": "Velas de 5 minutos: compra el cruce al alza del MACD solo si el S&P 500 está en tendencia alcista (y al revés). No opera los días de reunión de la Fed. Ejemplo educativo: simúlalo y compruébalo antes de usarlo.",
+ "rules": {
+  "und": "XLK",
+  "leverage": 3,
+  "timeframe": 5,
+  "source": "rules",
+  "eval": {
+   "mode": "every",
+   "every_min": 5,
+   "times": [
+    "10:00",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00"
+   ]
+  },
+  "entry_start": "10:00",
+  "entry_end": "14:30",
+  "long": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "macd",
+      "fast": 12,
+      "slow": 26,
+      "signal": 9
+     },
+     "op": "crosses_above",
+     "right": {
+      "kind": "macd_signal",
+      "fast": 12,
+      "slow": 26,
+      "signal": 9
+     }
+    },
+    {
+     "left": {
+      "kind": "mkt_trend",
+      "sym": "SPY",
+      "n": 50
+     },
+     "op": ">",
+     "right": {
+      "kind": "number",
+      "value": 0.0
+     }
+    }
+   ]
+  },
+  "short": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "macd",
+      "fast": 12,
+      "slow": 26,
+      "signal": 9
+     },
+     "op": "crosses_below",
+     "right": {
+      "kind": "macd_signal",
+      "fast": 12,
+      "slow": 26,
+      "signal": 9
+     }
+    },
+    {
+     "left": {
+      "kind": "mkt_trend",
+      "sym": "SPY",
+      "n": 50
+     },
+     "op": "<",
+     "right": {
+      "kind": "number",
+      "value": 0.0
+     }
+    }
+   ]
+  },
+  "exit_long": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "macd_hist",
+      "fast": 12,
+      "slow": 26,
+      "signal": 9
+     },
+     "op": "<",
+     "right": {
+      "kind": "number",
+      "value": 0.0
+     }
+    }
+   ]
+  },
+  "exit_short": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "macd_hist",
+      "fast": 12,
+      "slow": 26,
+      "signal": 9
+     },
+     "op": ">",
+     "right": {
+      "kind": "number",
+      "value": 0.0
+     }
+    }
+   ]
+  },
+  "protect": {
+   "stop_loss": 0.05,
+   "take_profit": 0,
+   "trailing": 0,
+   "max_hold_min": 0,
+   "close_before_min": 5
+  },
+  "limits": {
+   "max_trades_day": 0,
+   "reenter_after_stop": true,
+   "cooldown_min": 0,
+   "size_pct": 1.0,
+   "size_mode": "fixed",
+   "vol_target": 0.25,
+   "vol_days": 20
+  },
+  "filters": {
+   "skip_fomc": true,
+   "skip_dates": []
+  }
+ },
+ "describe": "Mira XLK cada 5 min con velas de 5 min (entradas de 10:00 a 14:30). Compra TECL si MACD (línea) 12/26/9 cruza hacia arriba MACD (señal) 12/26/9 Y tendencia del mercado SPY (50 días) es mayor que 0 %. Apuesta a la baja con TECS si MACD (línea) 12/26/9 cruza hacia abajo MACD (señal) 12/26/9 Y tendencia del mercado SPY (50 días) es menor que 0 %. Cierra la compra si MACD (histograma) 12/26/9 es menor que 0. Cierra la apuesta a la baja si MACD (histograma) 12/26/9 es mayor que 0. Protección: stop −5 %; vende 5 min antes del cierre. No abre operaciones los días de reunión de la Fed."
+}

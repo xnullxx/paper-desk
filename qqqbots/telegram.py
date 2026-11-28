@@ -92,7 +92,7 @@ DAYS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
 REASONS = {"End of day": "cierre del día", "Stop loss": "stop de pérdida", "Emergency stop": "stop de pérdida",
            "Take profit": "objetivo de ganancia", "Trailing stop": "stop que sigue al precio", "Time limit": "tiempo máximo",
            "Back in zone": "volvió a la zona", "VWAP cross": "cruzó el VWAP", "Reverse": "se dio la vuelta",
-           "Rule exit": "regla de cierre", "Manual close": "cierre manual"}
+           "Rule exit": "regla de cierre", "Manual close": "cierre manual", "Signal": "señal de TradingView"}
 
 
 def fmt_time(t: datetime) -> str:
@@ -117,12 +117,21 @@ def fmt_held(sec: float) -> str:
 
 def msg_bought(tr: dict, t: datetime) -> str:
     bet = "sube" if tr["side"] == "CALL" else "baja"
+    if tr.get("kind") == "virtual":
+        return (f"📣 <b>SEÑAL · compraría</b> {fmt_qty(tr['qty'])} {html.escape(tr['contract'])} a ~${tr['buy_price']:.2f}\n"
+                f"Apuesta a que el índice {bet} · {fmt_time(t)}\n<i>{html.escape(tr['bot'])} · modo solo avisar: "
+                "no se ha enviado ninguna orden</i>")
     return (f"🟢 <b>COMPRA</b> {fmt_qty(tr['qty'])} {html.escape(tr['contract'])} a ${tr['buy_price']:.2f} "
             f"(${tr['qty'] * tr['buy_price']:,.2f})\n"
             f"Apuesta a que el índice {bet} · {fmt_time(t)}\n<i>{html.escape(tr['bot'])}</i>")
 
 
 def msg_sold(tr: dict, t: datetime) -> str:
+    if tr.get("kind") == "virtual":
+        return (f"📣 <b>SEÑAL · vendería</b> {html.escape(tr['contract'])} a ~${tr['sell_price']:.2f} "
+                f"({tr['pnl_pct'] * 100:+.1f} %, virtual {money(tr['pnl'])}) · {fmt_time(t)}\n"
+                f"<i>{html.escape(tr['bot'])} · {html.escape(REASONS.get(tr['exit_reason'], tr['exit_reason']))} · "
+                "modo solo avisar</i>")
     return (f"🔴 <b>VENTA</b> {fmt_qty(tr['qty'])} {html.escape(tr['contract'])} a ${tr['sell_price']:.2f}\n"
             f"<b>{money(tr['pnl'])}</b> ({tr['pnl_pct'] * 100:+.1f} %) · {fmt_time(t)}\n"
             f"<i>{html.escape(tr['bot'])} · {html.escape(REASONS.get(tr['exit_reason'], tr['exit_reason']))} · "

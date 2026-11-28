@@ -97,7 +97,8 @@ class Risk:
 
     def invested(self, exclude=None) -> float:
         return sum(t.position["qty"] * (t.position.get("bid") or t.position["buy"])
-                   for t in (self.bots.traders() if self.bots else []) if t is not exclude and t.position)
+                   for t in (self.bots.traders() if self.bots else [])
+                   if t is not exclude and t.position and not t.position.get("virtual"))
 
     def gate(self, trader, cost: float) -> str | None:
         st = self.settings
@@ -113,6 +114,8 @@ class Risk:
     def today_pnl(self, day: date) -> float:
         total = 0.0
         for t in (self.bots.traders() if self.bots else []):
+            if getattr(t, "virtual", False):
+                continue
             total += t.today_stats(day)["pnl"]
             if t.position and t.position.get("bid"):
                 total += (t.position["bid"] - t.position["buy"]) * t.position["qty"]

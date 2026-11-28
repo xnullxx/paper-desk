@@ -107,7 +107,7 @@ async function renderCrear() {
   S.cbList = list;
   const cards = list.map((b) => `<article class="bot" style="--c:${b.color}">
       <div class="bothead"><span class="sw"></span><h3>${esc(b.name)}</h3><span class="tag">${esc(S.cat.underlyings[b.rules.und].label)}</span><div class="spacer"></div>
-        ${b.active ? `<span class="badge live">activo en paper</span>` : `<span class="badge">apagado</span>`}${verdictChip(b)}</div>
+        ${b.active ? `<span class="badge live">activo en paper</span>` : `<span class="badge">apagado</span>`}${b.signals_only ? `<span class="badge custom">solo avisa</span>` : ""}${verdictChip(b)}</div>
       <ul class="rulelist small">${rulesText(b.rules)}</ul>
       <div class="botkpis"><div><b class="mono">${usd(b.capital_now)}</b><span>capital ${b.compound ? "(reinvierte)" : "(fijo)"}</span></div>
         <div><b class="mono ${cls(b.realized_total)}">${money(b.realized_total)}</b><span>resultado en paper</span></div>
@@ -136,11 +136,13 @@ async function renderCrear() {
       <div class="tplgrid">${tpl}</div>
       <div class="cfgfoot"><span class="muted small">Se crea apagado: podrás editarlo y simularlo antes de activarlo.</span><div class="spacer"></div><button class="btn primary" id="cbCreate">Crear y editar</button></div>
     </section>
+    <section class="card" id="cbGallery"></section>
     <section class="card">
       <div class="cardhead"><h2>Importar un bot</h2><span class="muted small">Desde un archivo <span class="mono">.paperdesk.json</span> exportado con el botón «Exportar» (tuyo o de otra persona).</span></div>
       <div class="newrow"><input type="file" id="cbImportFile" accept=".json,application/json"><button class="btn" id="cbImport">Importar</button></div>
       <div class="muted small">Se crea apagado. Revisa sus reglas y simúlalo antes de activarlo.</div>
     </section>`;
+  renderGallery();
   $("#cbImport").onclick = async () => {
     const f = $("#cbImportFile").files[0];
     if (!f) return toast("Elige primero el archivo del bot.");
@@ -158,9 +160,10 @@ async function renderCrear() {
   };
 }
 function openCb(b) {
-  S.cb = { id: b.id, data: b, draft: { name: b.name, color: b.color, rules: clone(b.rules), capital: b.capital, compound: b.compound } };
+  S.cb = { id: b.id, data: b, draft: { name: b.name, color: b.color, rules: clone(b.rules), capital: b.capital, compound: b.compound, signals_only: !!b.signals_only } };
   S.cbSim = null;
   S.cbSens = null;
+  S.replay = null;
   history.replaceState(null, "", `#crear/${b.id}`);
   renderCrear();
   window.scrollTo(0, 0);
@@ -212,7 +215,7 @@ const togRow = (label, help, path, v) => `<div class="cfrow"><div class="cflab">
 
 function renderCbEditor() {
   const { data, draft } = S.cb, r = draft.rules, cat = S.cat;
-  const saved = { name: data.name, color: data.color, rules: data.rules, capital: data.capital, compound: data.compound };
+  const saved = { name: data.name, color: data.color, rules: data.rules, capital: data.capital, compound: data.compound, signals_only: !!data.signals_only };
   const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
   const pairs = cat.underlyings[r.und].pairs;
   const cur = pairs.find((p) => p.value === r.leverage) || pairs[0];
@@ -235,9 +238,13 @@ function renderCbEditor() {
       <div class="cfrow"><div class="cflab"><b>Capital inicial</b><div class="muted small">Dinero propio de este bot en la cuenta paper.</div></div>
         <div class="cfctl"><span class="numwrap"><input class="num" type="number" min="10" max="100000" step="10" data-cb-set="capital" data-num="1" value="${draft.capital}"><span class="muted">$</span></span></div></div>
       ${togRow("Reinvertir ganancias", "Cada día opera con el capital inicial más todo lo ganado o perdido.", "compound", draft.compound)}
+      ${togRow("Solo avisar (no operar)", "Decide igual pero no envía órdenes: te avisa por Telegram de cada compra y venta que haría. Sus operaciones salen como virtuales.", "signals_only", draft.signals_only)}
+      <div class="cfrow"><div class="cflab"><b>Quién decide</b><div class="muted small">Sus propias reglas (abajo), o las alertas de una estrategia tuya en TradingView.</div></div>
+        <div class="cfctl"><div class="seg">${[["rules", "mis reglas"], ["webhook", "señales de TradingView"]].map(([k, l]) => `<button class="${(r.source || "rules") === k ? "on" : ""}" data-cb-val="rules.source" data-v="${k}">${l}</button>`).join("")}</div></div></div>
     </div>
+    <div class="cfgroup" id="cbHook" hidden></div>
 
-    <div class="cfgroup"><h3>Cuándo mira el mercado</h3>
+    <div class="cfgroup" data-rules-only><h3>Cuándo mira el mercado</h3>
       <div class="cfrow"><div class="cflab"><b>Velas de los indicadores</b><div class="muted small">EMA, SMA, RSI, Bollinger, MACD y ATR se calculan con velas de este tamaño. Con 5 o 15 min decide al cerrar cada vela.</div></div>
         <div class="cfctl"><div class="seg">${cat.timeframes.map((n) => `<button class="${tf === n ? "on" : ""}" data-cb-val="rules.timeframe" data-v="${n}" data-num="1">${n} min</button>`).join("")}</div></div></div>
       <div class="cfrow"><div class="cflab"><b>Comprobar las reglas</b><div class="muted small">Con el cierre de cada vela (hora de Nueva York).</div></div>
@@ -249,7 +256,7 @@ function renderCbEditor() {
         <div class="cfctl"><input class="num" type="time" step="60" min="09:31" max="15:59" data-cb-hhmm="rules.entry_start" value="${r.entry_start}"> a <input class="num" type="time" step="60" min="09:32" max="15:59" data-cb-hhmm="rules.entry_end" value="${r.entry_end}"></div></div>
     </div>
 
-    <div class="cfgroup"><h3>Reglas</h3><div class="muted small">Cada regla compara dos cosas. Elige qué mirar a la izquierda, la comparación y con qué compararlo a la derecha (otro indicador o un valor fijo).</div>
+    <div class="cfgroup" data-rules-only><h3>Reglas</h3><div class="muted small">Cada regla compara dos cosas. Elige qué mirar a la izquierda, la comparación y con qué compararlo a la derecha (otro indicador o un valor fijo).</div>
       ${["long", "short", "exit_long", "exit_short"].map((g) => ruleBlock(g, r, pair[0], pair[1])).join("")}
     </div>
 
@@ -272,7 +279,7 @@ function renderCbEditor() {
         + numRow("Días para medir la volatilidad", "", "rules.limits.vol_days", r.limits.vol_days, "días", 5, 60) : ""}
     </div>
 
-    <div class="cfgroup"><h3>Días sin operar</h3>
+    <div class="cfgroup" data-rules-only><h3>Días sin operar</h3>
       ${togRow("No abrir operaciones los días de reunión de la Fed", `Esos días el mercado suele dar bandazos a las 14:00 con el anuncio de tipos. Calendario oficial ${cat.fomc.from.slice(0, 4)}–${cat.fomc.to.slice(0, 4)} (${cat.fomc.n} reuniones).`, "rules.filters.skip_fomc", (r.filters || {}).skip_fomc)}
       <div class="cfrow"><div class="cflab"><b>Otras fechas</b><div class="muted small">Por ejemplo, días de datos de inflación o de empleo. Una fecha por línea (AAAA-MM-DD).</div></div>
         <div class="cfctl"><textarea class="txt dates" rows="3" data-cb-dates placeholder="2026-12-10">${esc(((r.filters || {}).skip_dates || []).join("\n"))}</textarea></div></div>
@@ -285,7 +292,7 @@ function renderCbEditor() {
       <button class="btn" data-cb-discard ${dirty ? "" : "disabled"}>Descartar cambios</button>
       <button class="btn primary" data-cb-save ${dirty ? "" : "disabled"}>Guardar</button></div>
 
-    <div class="simbox">
+    <div class="simbox" data-rules-only>
       <div class="cardhead"><h3>Probar en simulación</h3><div class="spacer"></div>
         <div class="seg">${[["3m", "3 meses"], ["6m", "6 meses"], ["1y", "1 año"], ["3y", "3 años"], ["10y", "10 años"]].map(([k, l]) => `<button class="${S.cbPeriod === k ? "on" : ""}" data-cb-period="${k}">${l}</button>`).join("")}</div>
         ${costsSeg(S.cbCosts, "data-cb-costs")}
@@ -293,8 +300,13 @@ function renderCbEditor() {
       <div class="muted small">Repite el pasado minuto a minuto con precios reales y exactamente estas reglas (aunque no estén guardadas), la compara con comprar y mantener el mercado y hace la <b>comprobación</b>: si las reglas ganan en los años antiguos y en los 2 últimos, y en cuántos semestres. La primera vez con un mercado nuevo descarga años de datos (puede tardar unos minutos).</div>
       <div id="cbSimOut">${cbSimHtml()}</div>
     </div>
-    <div class="simbox">${sensBoxHtml(S.cbSens, "data-cb-sens")}</div>`;
+    <div class="simbox" data-rules-only>${sensBoxHtml(S.cbSens, "data-cb-sens")}</div>`;
   if (S.cbSim && S.cbSim.result) drawCbChart();
+  if (S.replay && S.replay.bars && S.cbSim && S.cbSim.result) drawReplay(S.replay);
+  if ((r.source || "rules") === "webhook") {
+    document.querySelectorAll("#crEditor [data-rules-only]").forEach((x) => (x.hidden = true));
+    renderHook(data);
+  }
 }
 function cbSimHtml() {
   const s = S.cbSim;
@@ -319,6 +331,7 @@ function cbSimHtml() {
     <div id="cbSimChart" class="smallchart"></div>
     ${a.benchmark ? `<div class="legend small"><span><i style="background:${S.cb.draft.color}"></i>este bot</span><span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span></div>` : ""}
     <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>
+    ${tradesTailHtml(a)}
     <div class="muted small simwarn">Que unas reglas hayan ganado en el pasado no garantiza que lo hagan en el futuro. Cuantas más pruebas hagas, más fácil es encontrar unas que solo tuvieron suerte: por eso la comprobación mira por separado los 2 últimos años y cada semestre, y la prueba de sensibilidad retoca los números. ${costsNote(s.costs)}</div>`;
 }
 function drawCbChart() {
@@ -404,7 +417,7 @@ $("#crEditor").addEventListener("click", async (e) => {
   } else if (ds.cbDiscard !== undefined) return openCb(S.cb.data);
   else if (ds.cbSave !== undefined) {
     try {
-      const b = await post(`/api/v2/custom/${S.cb.id}`, { name: d.name, color: d.color, rules: d.rules, capital: d.capital, compound: d.compound });
+      const b = await post(`/api/v2/custom/${S.cb.id}`, { name: d.name, color: d.color, rules: d.rules, capital: d.capital, compound: d.compound, signals_only: d.signals_only });
       const sim = S.cbSim;
       openCb(b);
       S.cbSim = sim;
@@ -461,4 +474,65 @@ document.addEventListener("click", async (e) => {
       renderCrear();
     }
   } catch (err) { toast("No se pudo: " + err.message); }
+});
+
+// ------------------------------------------------------------------ señales de TradingView
+async function renderHook(data) {
+  const box = $("#cbHook");
+  box.hidden = false;
+  let info = null;
+  try { info = await api("/api/v2/hook-info"); } catch (e) { /* abajo */ }
+  const msg = JSON.stringify({ bot: data.id, position: "{{strategy.market_position}}" });
+  box.innerHTML = `<h3>Conectar con TradingView</h3>
+    <div class="muted small">El bot abre y cierra cuando lo diga tu estrategia de TradingView, con su dinero, sus protecciones (stop, objetivo, venta antes del cierre) y sus avisos. Las señales que lleguen con el mercado cerrado se ignoran.</div>
+    <ol class="steps small">
+      <li>TradingView necesita una dirección pública que llegue a este ordenador. La forma más sencilla es <b>Cloudflare Tunnel</b> (gratis): instala <span class="mono">cloudflared</span> y ejecuta <span class="mono">cloudflared tunnel --url http://127.0.0.1:${location.port || 8050}</span>. Te dará una dirección como <span class="mono">https://algo.trycloudflare.com</span>. Por ese túnel solo se acepta esta ruta de señales: el resto del panel sigue siendo solo de tu ordenador.</li>
+      <li>En TradingView, crea una <b>alerta</b> de tu estrategia → Notificaciones → <b>Webhook URL</b>:<br><span class="mono hookurl">https://TU-TUNEL${info ? esc(info.path) : "/api/v2/hook/…"}</span></li>
+      <li>En el <b>mensaje</b> de la alerta pega exactamente:<br><span class="mono hookurl">${esc(msg)}</span><br>(<span class="mono">long</span> = comprar, <span class="mono">short</span> = apostar a la baja, <span class="mono">flat</span> = cerrar.)</li>
+      <li>Guarda y <b>activa</b> el bot (arriba). Puedes dejarlo en «solo avisar» mientras compruebas que las señales llegan bien.</li>
+    </ol>
+    <div class="btnrow"><button class="btn" data-hook-test>Enviar señal de prueba</button><button class="btn ghost small" data-hook-rotate title="La dirección anterior deja de funcionar">Cambiar la clave secreta</button></div>
+    <div class="muted small">La clave secreta de la dirección es lo único que protege las señales: no la compartas.</div>`;
+}
+$("#crEditor").addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-hook-test],[data-hook-rotate]");
+  if (!t || !S.cb) return;
+  e.preventDefault();
+  try {
+    if (t.dataset.hookTest !== undefined) {
+      if (JSON.stringify(S.cb.draft.rules) !== JSON.stringify(S.cb.data.rules)) return toast("Guarda los cambios antes de probar.");
+      const r = await post(`/api/v2/custom/${S.cb.id}/hook-test`, { position: "long" });
+      toast(r.ok ? "Señal de prueba aceptada (no opera). Para probar desde TradingView, usa una alerta con «test»: true." : "No se aceptó.");
+    } else {
+      if (!confirm("¿Cambiar la clave secreta? Tendrás que poner la dirección nueva en tus alertas de TradingView.")) return;
+      await post("/api/v2/hook-info/rotate", {});
+      renderHook(S.cb.data);
+    }
+  } catch (err) { toast("No se pudo: " + err.message); }
+});
+
+// ------------------------------------------------------------------ galería de la comunidad (comunidad/bots/)
+async function renderGallery() {
+  const box = $("#cbGallery");
+  if (!box) return;
+  let list = [];
+  try { list = await api("/api/v2/gallery"); } catch (e) { /* sin galería */ }
+  if (!list.length) { box.hidden = true; return; }
+  box.innerHTML = `<div class="cardhead"><h2>Bots de la comunidad</h2><span class="muted small">Ejemplos compartidos en el repositorio (carpeta <span class="mono">comunidad/bots</span>). Se importan apagados: simúlalos antes.</span></div>
+    <div class="botgrid">${list.map((g) => `<article class="bot" style="--c:${esc(g.color || "#38bdf8")}">
+      <div class="bothead"><span class="sw"></span><h3>${esc(g.name)}</h3><span class="tag">${esc((S.cat.underlyings[g.und] || {}).label || g.und)}</span></div>
+      <div class="small">${esc(g.notes)}</div>
+      <div class="muted small" style="margin-top:6px">${esc(g.describe)}</div>
+      <div class="botfoot"><span class="muted small">${esc(g.author)}</span><div class="spacer"></div><button class="btn small" data-gallery="${esc(g.file)}">Importar</button></div>
+    </article>`).join("")}</div>`;
+}
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-gallery]");
+  if (!t) return;
+  e.preventDefault();
+  try {
+    const b = await post("/api/v2/gallery/import", { file: t.dataset.gallery });
+    toast(`Importado: ${b.name} (apagado).`);
+    openCb(b);
+  } catch (err) { toast("No se pudo importar: " + err.message); }
 });

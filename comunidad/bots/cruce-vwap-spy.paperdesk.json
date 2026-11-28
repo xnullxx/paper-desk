@@ -1,0 +1,110 @@
+{
+ "format": "paper-desk-bot",
+ "version": 1,
+ "name": "Cruce del VWAP S&P 500",
+ "color": "#34d399",
+ "template": "vwap",
+ "author": "Paper Desk (ejemplo)",
+ "notes": "Sigue el lado del VWAP en el que está el S&P 500, comprobando cada 5 minutos, con pausa de 15 minutos tras cerrar. Ejemplo educativo: simúlalo y compruébalo antes de usarlo.",
+ "rules": {
+  "und": "SPY",
+  "leverage": 3,
+  "timeframe": 1,
+  "source": "rules",
+  "eval": {
+   "mode": "every",
+   "every_min": 5,
+   "times": [
+    "10:00",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00"
+   ]
+  },
+  "entry_start": "09:45",
+  "entry_end": "15:30",
+  "long": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "crosses_above",
+     "right": {
+      "kind": "vwap"
+     }
+    }
+   ]
+  },
+  "short": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "crosses_below",
+     "right": {
+      "kind": "vwap"
+     }
+    }
+   ]
+  },
+  "exit_long": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "<",
+     "right": {
+      "kind": "vwap"
+     }
+    }
+   ]
+  },
+  "exit_short": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": ">",
+     "right": {
+      "kind": "vwap"
+     }
+    }
+   ]
+  },
+  "protect": {
+   "stop_loss": 0.05,
+   "take_profit": 0,
+   "trailing": 0,
+   "max_hold_min": 0,
+   "close_before_min": 5
+  },
+  "limits": {
+   "max_trades_day": 3,
+   "reenter_after_stop": true,
+   "cooldown_min": 15,
+   "size_pct": 1.0,
+   "size_mode": "fixed",
+   "vol_target": 0.25,
+   "vol_days": 20
+  },
+  "filters": {
+   "skip_fomc": false,
+   "skip_dates": []
+  }
+ },
+ "describe": "Mira SPY cada 5 min (entradas de 09:45 a 15:30). Compra SPXL si precio del índice cruza hacia arriba vwap del día. Apuesta a la baja con SPXS si precio del índice cruza hacia abajo vwap del día. Cierra la compra si precio del índice es menor que vwap del día. Cierra la apuesta a la baja si precio del índice es mayor que vwap del día. Protección: stop −5 %; vende 5 min antes del cierre."
+}

@@ -300,7 +300,7 @@ def qty_for(capital: float, cfg: NoiseConfig, ask: float, frac: float | None = N
 # ============================================================================= simulación con las mismas reglas
 
 def simulate(und: dict, etf: dict, bull: str, bear: str | None, start: date, end: date, cfg: NoiseConfig,
-             capital: float = 100.0, compound: bool = True, costs=None) -> dict:
+             capital: float = 100.0, compound: bool = True, costs=None, trace: dict | None = None) -> dict:
     """Repite días pasados minuto a minuto con las reglas de arriba (como el bot en vivo, pero con el cierre de
     cada minuto). `und`/`etf` = {fecha: noise.Day}; `costs` = costs.Costs (por defecto el modelo "simple").
     Devuelve operaciones, capital de los días con operaciones (equity) y resultado de TODOS los días (daily)."""
@@ -338,6 +338,8 @@ def simulate(und: dict, etf: dict, bull: str, bear: str | None, start: date, end
         pos = None
         n_today, stopped = 0, False
         day_pnl = 0.0
+        if trace is not None:
+            trace.update(day=d, checks=[], vwap=vwap)
 
         def eday(sym: str):
             return etf[sym].get(d) if sym else None
@@ -370,7 +372,10 @@ def simulate(und: dict, etf: dict, bull: str, bear: str | None, start: date, end
             z = zone(hist, k, op, pc, cfg)
             if px is None or not z:
                 continue
-            for act, arg in at_check(cfg, pos["side"] if pos else None, px, z[0], z[1], vwap[k], sides, n_today, stopped):
+            acts = at_check(cfg, pos["side"] if pos else None, px, z[0], z[1], vwap[k], sides, n_today, stopped)
+            if trace is not None:
+                trace["checks"].append({"k": k, "price": px, "lb": z[0], "ub": z[1], "acts": acts})
+            for act, arg in acts:
                 if act == "close" and pos:
                     close(k, arg)
                 elif act == "open":

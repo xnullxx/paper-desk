@@ -1,0 +1,100 @@
+{
+ "format": "paper-desk-bot",
+ "version": 1,
+ "name": "Zona de ruido (estudio) QQQ",
+ "color": "#38bdf8",
+ "template": "noise",
+ "author": "Paper Desk (ejemplo)",
+ "notes": "La configuración neutra del estudio de Zarattini, Aziz y Barbon (2024): zona de 14 días, comprobación cada 30 minutos. Sin optimizar. Ejemplo educativo: simúlalo y compruébalo antes de usarlo.",
+ "rules": {
+  "und": "QQQ",
+  "leverage": 3,
+  "timeframe": 1,
+  "source": "rules",
+  "eval": {
+   "mode": "times",
+   "every_min": 30,
+   "times": [
+    "10:00",
+    "10:30",
+    "11:00",
+    "11:30",
+    "12:00",
+    "12:30",
+    "13:00",
+    "13:30",
+    "14:00",
+    "14:30",
+    "15:00",
+    "15:30"
+   ]
+  },
+  "entry_start": "09:45",
+  "entry_end": "15:30",
+  "long": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": ">",
+     "right": {
+      "kind": "zone_high",
+      "days": 14,
+      "mult": 1.0
+     }
+    }
+   ]
+  },
+  "short": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "<",
+     "right": {
+      "kind": "zone_low",
+      "days": 14,
+      "mult": 1.0
+     }
+    }
+   ]
+  },
+  "exit_long": {
+   "enabled": true,
+   "logic": "any",
+   "conds": []
+  },
+  "exit_short": {
+   "enabled": true,
+   "logic": "any",
+   "conds": []
+  },
+  "protect": {
+   "stop_loss": 0.05,
+   "take_profit": 0,
+   "trailing": 0,
+   "max_hold_min": 0,
+   "close_before_min": 5
+  },
+  "limits": {
+   "max_trades_day": 0,
+   "reenter_after_stop": true,
+   "cooldown_min": 0,
+   "size_pct": 1.0,
+   "size_mode": "fixed",
+   "vol_target": 0.25,
+   "vol_days": 20
+  },
+  "filters": {
+   "skip_fomc": false,
+   "skip_dates": []
+  }
+ },
+ "describe": "Mira QQQ a las 10:00, 10:30, 11:00, 11:30, 12:00, 12:30, 13:00, 13:30, 14:00, 14:30, 15:00, 15:30 (entradas de 09:45 a 15:30). Compra TQQQ si precio del índice es mayor que techo de la zona de ruido (14 días ×1). Apuesta a la baja con SQQQ si precio del índice es menor que suelo de la zona de ruido (14 días ×1). Protección: stop −5 %; vende 5 min antes del cierre."
+}

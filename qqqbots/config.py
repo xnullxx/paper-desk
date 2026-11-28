@@ -105,6 +105,7 @@ class DeskSettings:
     paused: bool = False             # en pausa: no abre operaciones nuevas (las abiertas se siguen gestionando)
     capital: float = 100.0           # capital inicial
     compound: bool = True            # capital del día = inicial + todo lo ganado o perdido hasta ayer
+    signals_only: bool = False       # solo avisar: decide igual pero no envía órdenes (operaciones virtuales)
 
     @classmethod
     def from_dict(cls, d: dict) -> "DeskSettings":

@@ -35,6 +35,87 @@ def report(res: dict, capital: float, compound: bool, start, end, und: str, etfs
         log.warning("Comprar y mantener %s no disponible: %s", und, e)
         bh = None
     out["benchmark"] = bh
+    out["trades_tail"] = [{"day": t["day"], "side": t["side"], "etf": t["etf"], "buy": t["buy"], "sell": t["sell"],
+                           "pnl": round(t["pnl"], 2), "reason": t["reason"]} for t in res["trades"][-40:]][::-1]
+    return out
+
+
+ACT_TEXT = {"open": "abre", "close": "cierra", "hold": "mantiene la operación", "inside": "dentro de la zona: no hace nada"}
+
+
+def act_text(acts: list) -> str:
+    parts = []
+    for act, arg in acts:
+        if act == "open":
+            parts.append("COMPRA" if arg == "CALL" else "APUESTA A LA BAJA")
+        elif act == "close":
+            parts.append(f"cierra ({arg})")
+        elif act in ("idle", "skip"):
+            parts.append(("no abre: " if act == "skip" else "") + str(arg))
+        else:
+            parts.append(ACT_TEXT.get(act, act))
+    return " · ".join(parts)
+
+
+def day_view(und: dict, res: dict, trace: dict, day, overlays: list | None = None) -> dict:
+    """Todo lo necesario para dibujar un día simulado: velas del índice, decisiones, entradas/salidas y líneas."""
+    import calendar
+    from datetime import datetime, time
+
+    q = und[day]
+    base = datetime.combine(day, time(9, 30))
+
+    def ct(k: int) -> int:
+        return calendar.timegm((base + timedelta(minutes=k)).timetuple())
+
+    bars = [{"time": ct(k), "open": q.o[k], "high": q.h[k], "low": q.l[k], "close": q.c[k]}
+            for k in range(q.n) if q.c[k] is not None and q.o[k] is not None]
+    checks = [{"time": ct(c["k"]), "hhmm": (base + timedelta(minutes=c["k"] + 1)).strftime("%H:%M"),
+               "price": round(c["price"], 2) if c.get("price") else None, "text": act_text(c["acts"]),
+               "zone": [round(c["lb"], 2), round(c["ub"], 2)] if c.get("lb") else None} for c in trace.get("checks", [])]
+    trades = [t for t in res["trades"] if t["day"] == day.isoformat()]
+    markers = []
+    for t in trades:
+        markers.append({"time": ct(t["k"] + 1), "kind": "in", "side": t["side"], "text": f"{t['etf']} {t['buy']:.2f}"})
+        markers.append({"time": ct(t["exit_k"]), "kind": "out", "win": t["pnl"] >= 0, "text": f"{t['reason']} {t['pnl']:+.2f} $"})
+    return {"day": day.isoformat(), "bars": bars, "checks": checks, "markers": sorted(markers, key=lambda m: m["time"]),
+            "overlays": overlays or [], "pnl": round(sum(t["pnl"] for t in trades), 2),
+            "trades": [{"side": t["side"], "etf": t["etf"], "buy": t["buy"], "sell": t["sell"], "pnl": round(t["pnl"], 2),
+                        "reason": t["reason"], "in": (base + timedelta(minutes=t["k"] + 1)).strftime("%H:%M"),
+                        "out": (base + timedelta(minutes=t["exit_k"] + 1)).strftime("%H:%M")} for t in trades]}
+
+
+def zone_lines(view: dict) -> list:
+    """Bots de zona de ruido: techo y suelo de cada comprobación como líneas escalonadas."""
+    up = [{"time": c["time"], "value": c["zone"][1]} for c in view["checks"] if c["zone"]]
+    lo = [{"time": c["time"], "value": c["zone"][0]} for c in view["checks"] if c["zone"]]
+    return [{"label": "techo de la zona", "color": "#22c55e", "points": up, "step": True},
+            {"label": "suelo de la zona", "color": "#f05252", "points": lo, "step": True}] if up else []
+
+
+def ctx_lines(ctx, rules: dict, day) -> list:
+    """Bots creados: las líneas de precio que usan sus reglas (medias, VWAP, Bollinger, zona…)."""
+    import calendar
+    import json as _json
+    from datetime import datetime, time
+
+    from . import custom_rules as CR
+    colors = ["#facc15", "#a78bfa", "#34d399", "#fb923c", "#e879f9", "#60a5fa"]
+    want, seen = [], set()
+    for g in CR.GROUPS:
+        for c in rules[g]["conds"]:
+            for o in (c["left"], c["right"]):
+                key = _json.dumps(o, sort_keys=True)
+                if CR.OPERANDS[o["kind"]]["unit"] == "price" and o["kind"] != "price" and key not in seen:
+                    seen.add(key)
+                    want.append(o)
+    base = datetime.combine(day, time(9, 30))
+    out = []
+    for i, o in enumerate(want[:6]):
+        ser = ctx.series(o)
+        pts = [{"time": calendar.timegm((base + timedelta(minutes=k)).timetuple()), "value": round(x, 4)}
+               for k, x in enumerate(ser) if x is not None]
+        out.append({"label": CR.operand_text(o), "color": colors[i % len(colors)], "points": pts})
     return out
 
 

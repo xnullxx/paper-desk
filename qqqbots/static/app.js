@@ -34,7 +34,7 @@ const REASON = { "End of day": "al cierre del día", "Emergency stop": "por el s
   "Manual close": "a mano", "Reconciled (no position at broker)": "(ajuste: no estaba en Alpaca)" };
 const reasonShort = { "End of day": "Cierre del día", "Emergency stop": "Stop de pérdida", "Stop loss": "Stop de pérdida", "Take profit": "Objetivo de ganancia",
   "Trailing stop": "Stop que sigue al precio", "Time limit": "Tiempo máximo", "Back in zone": "Volvió a la zona", "VWAP cross": "Cruzó el VWAP",
-  "Reverse": "Se dio la vuelta", "Rule exit": "Regla de cierre", "Manual close": "Cierre manual" };
+  "Reverse": "Se dio la vuelta", "Rule exit": "Regla de cierre", "Manual close": "Cierre manual", "Signal": "Señal de TradingView" };
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
@@ -198,7 +198,8 @@ function posBox(b, ov) {
 
 function botCard(b, ov, detail = false) {
   const today = b.today_realized + b.unrealized, tot = b.capital_now - b.capital_start;
-  const badge = b.settings.paused ? `<span class="badge paused">en pausa</span>` : b.position ? `<span class="badge inpos">con posición</span>` : `<span class="badge live">activo</span>`;
+  const badge = (b.settings.signals_only ? `<span class="badge custom" title="Decide igual pero no envía órdenes: te avisa de cada señal">solo avisa</span>` : "")
+    + (b.settings.paused ? `<span class="badge paused">en pausa</span>` : b.position ? `<span class="badge inpos">con posición</span>` : `<span class="badge live">activo</span>`);
   const st = b.stats;
   return `<article class="bot" style="--c:${b.color}">
     <div class="bothead"><span class="sw"></span><h3>${esc(b.name)}</h3><span class="tag">${INDEX[b.und] || b.und} · ${b.bull} ▲ / ${b.bear} ▼</span><div class="spacer"></div>
@@ -456,6 +457,8 @@ async function renderAjustes() {
       <span class="tog ${b.settings.paused ? "" : "on"}" data-set="paused" data-mode="${b.mode}" data-v="${!b.settings.paused}"><span class="sw"></span></span></div>
     <div class="setrow"><div><b>Reinvertir ganancias</b><div class="muted small">Cada día opera con el capital inicial más todo lo ganado o perdido. Apagado: siempre con el capital inicial.</div></div>
       <span class="tog ${b.settings.compound ? "on" : ""}" data-set="compound" data-mode="${b.mode}" data-v="${b.settings.compound}"><span class="sw"></span></span></div>
+    <div class="setrow"><div><b>Solo avisar (no operar)</b><div class="muted small">Decide exactamente igual pero no envía órdenes: te avisa por Telegram de cada compra y venta que haría, para operar a mano o vigilarlo antes de dejarle el dinero. Sus operaciones salen como virtuales.</div></div>
+      <span class="tog ${b.settings.signals_only ? "on" : ""}" data-set="signals_only" data-mode="${b.mode}" data-v="${b.settings.signals_only}"><span class="sw"></span></span></div>
     <div class="setrow"><div><b>Capital inicial</b><div class="muted small">Ahora opera con ${usd(b.capital_now)}${b.settings.compound ? " (inicial + resultado acumulado)" : ""}.</div></div>
       <div class="seg">${[100, 250, 500, 1000].map((v) => `<button class="${b.settings.capital === v ? "on" : ""}" data-cap="${v}" data-mode="${b.mode}">$${v}</button>`).join("")}</div></div>
     <div class="setrow"><div><b>Estrategia</b> ${b.cfg_changed ? `<span class="badge custom">personalizada</span>` : `<span class="badge">por defecto</span>`}
@@ -476,6 +479,7 @@ async function openEditor(mode) {
   S.cfg = { mode, data, draft: JSON.parse(JSON.stringify(data.config)) };
   S.sim = null;
   S.sens = null;
+  S.replay = null;
   $("#cfgEditor").hidden = false;
   renderEditor();
   $("#cfgEditor").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -529,6 +533,7 @@ function renderEditor() {
     </div>
     <div class="simbox">${sensBoxHtml(S.sens, "data-cf-sens")}</div>`;
   if (S.sim) drawSimChart();
+  if (S.replay && S.replay.bars) drawReplay(S.replay);
 }
 function simHtml() {
   const r = S.sim;
@@ -554,6 +559,7 @@ function simHtml() {
     <div id="simChart" class="smallchart"></div>
     <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:#8a93a8"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
     <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>
+    ${tradesTailHtml(a)}
     <h4 class="labh">¿Aguanta fuera del periodo en que se diseñó? (tu configuración, toda la historia)</h4>
     ${validationHtml(r.validation)}
     <div class="muted small simwarn">Ojo: que una configuración haya ganado más en el pasado no garantiza que lo haga en el futuro. Cuantas más combinaciones pruebes, más fácil es dar con una que solo tuvo suerte: fíate más de los periodos largos (3–10 años), de la comprobación en el tiempo y de la prueba de sensibilidad. ${costsNote(r.costs)}</div>`;
@@ -715,6 +721,10 @@ document.addEventListener("click", async (e) => {
   else if (ds.resume) { await post(`/api/control?mode=${ds.resume}`, { action: "resume" }); toast("Bot operando de nuevo."); }
   else if (ds.set === "paused") { await post(`/api/control?mode=${ds.mode}`, { action: ds.v === "true" ? "pause" : "resume" }); }
   else if (ds.set === "compound") { await post(`/api/desk?mode=${ds.mode}`, { compound: ds.v !== "true" }); }
+  else if (ds.set === "signals_only") {
+    try { await post(`/api/desk?mode=${ds.mode}`, { signals_only: ds.v !== "true" }); toast(ds.v !== "true" ? "Modo solo avisar: no enviará órdenes." : "Vuelve a operar de verdad (en paper)."); }
+    catch (err) { toast(err.message); }
+  }
   else if (ds.cap) {
     if (!confirm(`¿Cambiar el capital inicial a $${ds.cap}? Se aplica desde el día siguiente.`)) return;
     await post(`/api/desk?mode=${ds.mode}`, { capital: +ds.cap });

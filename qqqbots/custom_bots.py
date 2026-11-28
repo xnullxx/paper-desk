@@ -123,10 +123,55 @@ class CustomTrader(NoiseTrader):
     def _trade_labels(self, side: str, label: str) -> tuple[str, str]:
         return self.name, f"Regla {'de compra' if side == 'CALL' else 'a la baja'} ({label})"
 
+    # ------------------------------------------------------------------ señales de TradingView
+    def process_commands(self, now: datetime, can_trade: bool = True) -> None:
+        for c in self.store.pending_commands():
+            if c["cmd"] != "signal":
+                continue
+            try:
+                target = json.loads(c["arg"] or "{}").get("target")
+            except ValueError:
+                target = None
+            result = self._apply_signal(target, now, can_trade)
+            self.store.finish_command(c["id"], result)
+            self.store.event("desk", "signal", f"TradingView → {target}: {result}", now)
+            self._log(now, "TradingView", None, f"signal {target}: {result}")
+        super().process_commands(now, can_trade)
+
+    def _apply_signal(self, target: str | None, now: datetime, can_trade: bool) -> str:
+        if target not in ("long", "short", "flat"):
+            return "señal no válida"
+        if not can_trade:
+            return "mercado cerrado: señal ignorada"
+        p = self.position
+        cur = None if not p else ("long" if p["side"] == "CALL" else "short")
+        if target == cur:
+            return "ya tenía esa posición"
+        if p:
+            if not self.close("Signal", now):
+                return "no se pudo vender: se reintentará con la próxima señal"
+        if target == "flat":
+            return "cerrado" if p else "no había posición"
+        prot = CR.Protect(self.rules)
+        close_dt = datetime.combine(now.date(), time(9, 30), now.tzinfo) + timedelta(minutes=self.session_min)
+        if close_dt - now <= timedelta(minutes=prot.close_before_min + 1):
+            return "entradas cerradas (final del día)"
+        if not self.active:
+            return "bot apagado o en pausa"
+        side = "CALL" if target == "long" else "PUT"
+        if side == "PUT" and not self.etfs[1]:
+            return "este mercado no tiene ETF inverso: solo compras"
+        self._open(side, self.last_und or 0.0, now, "TradingView", prot)
+        return "abierto" if self.position else "no se pudo abrir (ver decisiones)"
+
     def on_bars(self, warm: list, today_bars: list, now: datetime, entries_open: bool = True) -> None:
         if not today_bars or self.prev_close is None:
             return
         rules = self.rules
+        if rules.get("source") == "webhook":  # decide TradingView: aquí solo se sigue el precio
+            self.last_und = today_bars[-1].c
+            self._today = today_bars
+            return
         prot = CR.Protect(rules)
         times_mode = rules["eval"]["mode"] == "times"
         self.last_und = today_bars[-1].c

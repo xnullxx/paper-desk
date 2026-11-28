@@ -61,6 +61,8 @@ class Store:
         d = self.get_desk().to_dict()
         if "paused" in patch:
             d["paused"] = bool(patch["paused"])
+        if "signals_only" in patch:
+            d["signals_only"] = bool(patch["signals_only"])
         if "compound" in patch:
             d["compound"] = bool(patch["compound"])
         if "capital" in patch:

@@ -89,3 +89,103 @@ function addBenchLine(chart, a) {
   chart.addLineSeries({ color: "#5b6478", lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false })
     .setData(a.benchmark.curve.map((e) => ({ time: e.day, value: e.capital })));
 }
+
+
+// ------------------------------------------------------------------ ver un día de la simulación (repetición)
+function tradesTailHtml(a) {
+  const rows = (a.trades_tail || []).slice(0, 15).map((t) => `<tr><td class="mono">${dYear(t.day)}</td>
+      <td>${t.side === "CALL" ? "compra" : "a la baja"} ${esc(t.etf)}</td><td class="r mono">${usd(t.buy)} → ${usd(t.sell)}</td>
+      <td class="r mono ${cls(t.pnl)}">${money(t.pnl)}</td><td class="small">${esc(reasonShort[t.reason] || t.reason)}</td>
+      <td><button class="btn ghost small" data-replay="${t.day}">Ver el día</button></td></tr>`).join("");
+  return `<h4 class="labh">Últimas operaciones simuladas</h4>
+    <div class="tablewrap"><table class="tbl">${rows || `<tr><td class="muted">Sin operaciones en este periodo.</td></tr>`}</table></div>
+    <div class="replaypick small"><span class="muted">O cualquier día:</span> <input class="num" type="date" id="replayDay" value="${a.to || ""}">
+      <button class="btn small" data-replay-pick>Ver ese día</button></div>
+    <div id="replayBox">${replayHtml(S.replay)}</div>`;
+}
+
+function replayHtml(v) {
+  if (!v) return "";
+  if (v.loading) return `<div class="muted" style="padding:10px 0">Preparando el día…</div>`;
+  if (v.error) return `<div class="neg" style="padding:10px 0">${esc(v.error)}</div>`;
+  const checks = v.checks.map((c) => `<li data-t="${c.time}"><span class="mono muted">${c.hhmm}</span> ${c.price ? `<span class="mono">${c.price}</span>` : ""}${c.zone ? ` <span class="muted small">(zona ${c.zone[0]}–${c.zone[1]})</span>` : ""} · ${esc(c.text)}</li>`).join("");
+  const trades = v.trades.map((t) => `<div class="small mono">${t.in} ${t.side === "CALL" ? "compra" : "a la baja"} ${esc(t.etf)} ${usd(t.buy)} → ${t.out} ${usd(t.sell)} · <b class="${cls(t.pnl)}">${money(t.pnl)}</b> (${esc(reasonShort[t.reason] || t.reason)})</div>`).join("");
+  return `<div class="replay"><div class="cardhead"><h3>${dayLabel(v.day)}</h3><span class="mono ${cls(v.pnl)}">${money(v.pnl)}</span><div class="spacer"></div>
+      <button class="btn small" data-replay-play>▶ Repetir minuto a minuto</button><button class="btn ghost small" data-replay-close>Cerrar</button></div>
+    <div id="replayChart" class="replaychart"></div>
+    <input type="range" id="replaySlider" min="1" max="${v.bars.length}" value="${v.bars.length}" class="replayslider">
+    <div class="legend small">${v.overlays.map((o) => `<span><i style="background:${o.color}"></i>${esc(o.label)}</span>`).join("")}<span><i style="background:#3ddc84"></i>entrada / salida con ganancia</span><span><i style="background:#ff4d6a"></i>salida con pérdida</span></div>
+    ${trades || `<div class="muted small">Ese día no operó.</div>`}
+    <details class="small"><summary>Decisiones del día (${v.checks.length})</summary><ul class="checklist">${checks}</ul></details></div>`;
+}
+
+function drawReplay(v) {
+  const el = $("#replayChart");
+  if (!el || !v || !v.bars) return;
+  const ch = C.createChart(el, { ...chartOpts(300), width: el.clientWidth, timeScale: { borderColor: "#232a3b", timeVisible: true, secondsVisible: false } });
+  const candles = ch.addCandlestickSeries({ upColor: "#22c55e", downColor: "#f05252", wickUpColor: "#22c55e", wickDownColor: "#f05252", borderVisible: false });
+  const lines = v.overlays.map((o) => ({ o, s: ch.addLineSeries({ color: o.color, lineWidth: 1, lineType: o.step ? 1 : 0, priceLineVisible: false, lastValueVisible: false }) }));
+  const marks = v.markers.map((m) => m.kind === "in"
+    ? { time: m.time, position: m.side === "CALL" ? "belowBar" : "aboveBar", color: "#3ddc84", shape: m.side === "CALL" ? "arrowUp" : "arrowDown", text: m.text }
+    : { time: m.time, position: "aboveBar", color: m.win ? "#3ddc84" : "#ff4d6a", shape: "circle", text: m.text });
+  const show = (n) => {
+    const last = v.bars[Math.max(0, n - 1)].time;
+    candles.setData(v.bars.slice(0, n));
+    lines.forEach(({ o, s }) => s.setData(o.points.filter((p) => p.time <= last)));
+    candles.setMarkers(marks.filter((m) => m.time <= last));
+    document.querySelectorAll(".checklist li").forEach((li) => li.classList.toggle("past", +li.dataset.t <= last));
+  };
+  show(v.bars.length);
+  ch.timeScale().fitContent();
+  S.rp = { show, n: v.bars.length, timer: null };
+  const sl = $("#replaySlider");
+  if (sl) sl.oninput = () => { clearInterval(S.rp.timer); show(+sl.value); };
+}
+
+function replayPlay() {
+  if (!S.rp) return;
+  clearInterval(S.rp.timer);
+  let i = 30;
+  const sl = $("#replaySlider");
+  S.rp.timer = setInterval(() => {
+    i = Math.min(S.rp.n, i + 2);
+    S.rp.show(i);
+    if (sl) sl.value = i;
+    if (i >= S.rp.n) clearInterval(S.rp.timer);
+  }, 40);
+}
+
+// `url` y `body` los pone cada editor (bot fijo o creado); `rerender` vuelve a dibujar su caja de resultados
+async function loadReplay(url, body, rerender) {
+  if (S.rp) clearInterval(S.rp.timer);
+  S.replay = { loading: true };
+  rerender();
+  try { S.replay = await post(url, body); }
+  catch (err) { S.replay = { error: "No se pudo preparar el día: " + err.message }; }
+  rerender();
+  const box = $("#replayBox");
+  if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function replayRender() {
+  const box = $("#replayBox");
+  if (!box) return;
+  box.innerHTML = replayHtml(S.replay);
+  if (S.replay && S.replay.bars) drawReplay(S.replay);
+}
+
+// botones de la repetición (en cualquiera de los dos editores)
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-replay],[data-replay-pick],[data-replay-play],[data-replay-close]");
+  if (!t) return;
+  e.preventDefault();
+  if (t.dataset.replayPlay !== undefined) return replayPlay();
+  if (t.dataset.replayClose !== undefined) { if (S.rp) clearInterval(S.rp.timer); S.replay = null; return replayRender(); }
+  const day = t.dataset.replay || ($("#replayDay") || {}).value;
+  if (!day) return toast("Elige un día.");
+  if (S.cb && !$("#crEditor").hidden) {
+    const d = S.cb.draft;
+    return loadReplay(`/api/v2/custom/${S.cb.id}/replay`, { rules: d.rules, day, costs: S.cbCosts }, replayRender);
+  }
+  if (S.cfg) return loadReplay(`/api/v2/simulate/${S.cfg.mode}/replay`, { config: S.cfg.draft, day, costs: S.simCosts }, replayRender);
+});

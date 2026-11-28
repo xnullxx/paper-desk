@@ -1,0 +1,104 @@
+{
+ "format": "paper-desk-bot",
+ "version": 1,
+ "name": "Bollinger Nvidia (solo compras)",
+ "color": "#facc15",
+ "template": "blank",
+ "author": "Paper Desk (ejemplo)",
+ "notes": "Compra Nvidia cuando vuelve a entrar por la banda inferior de Bollinger en un día de tendencia alcista, y vende al tocar la banda superior. Tamaño ajustado a la volatilidad. Ejemplo educativo: simúlalo y compruébalo antes de usarlo.",
+ "rules": {
+  "und": "NVDA",
+  "leverage": 1,
+  "timeframe": 1,
+  "source": "rules",
+  "eval": {
+   "mode": "every",
+   "every_min": 5,
+   "times": [
+    "10:00",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00"
+   ]
+  },
+  "entry_start": "09:45",
+  "entry_end": "15:30",
+  "long": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "crosses_above",
+     "right": {
+      "kind": "bb_lower",
+      "n": 20,
+      "k": 2.0
+     }
+    },
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": ">",
+     "right": {
+      "kind": "d_sma",
+      "n": 20
+     }
+    }
+   ]
+  },
+  "short": {
+   "enabled": true,
+   "logic": "all",
+   "conds": []
+  },
+  "exit_long": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": ">",
+     "right": {
+      "kind": "bb_upper",
+      "n": 20,
+      "k": 2.0
+     }
+    }
+   ]
+  },
+  "exit_short": {
+   "enabled": true,
+   "logic": "any",
+   "conds": []
+  },
+  "protect": {
+   "stop_loss": 0.03,
+   "take_profit": 0,
+   "trailing": 0,
+   "max_hold_min": 0,
+   "close_before_min": 5
+  },
+  "limits": {
+   "max_trades_day": 0,
+   "reenter_after_stop": true,
+   "cooldown_min": 0,
+   "size_pct": 1.0,
+   "size_mode": "vol",
+   "vol_target": 0.3,
+   "vol_days": 20
+  },
+  "filters": {
+   "skip_fomc": false,
+   "skip_dates": []
+  }
+ },
+ "describe": "Mira NVDA cada 5 min (entradas de 09:45 a 15:30). Compra NVDA si precio del índice cruza hacia arriba Bollinger inferior (20, 2) Y precio del índice es mayor que media de los últimos días (cierres) (20 días). Cierra la compra si precio del índice es mayor que Bollinger superior (20, 2). Protección: stop −3 %; vende 5 min antes del cierre. Tamaño ajustado a una volatilidad del 30 % (20 días)."
+}

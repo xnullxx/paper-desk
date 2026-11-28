@@ -1,0 +1,138 @@
+{
+ "format": "paper-desk-bot",
+ "version": 1,
+ "name": "Rebote RSI a favor de la tendencia IWM",
+ "color": "#fb923c",
+ "template": "rsi",
+ "author": "Paper Desk (ejemplo)",
+ "notes": "Compra caídas fuertes (RSI < 25) solo si las small caps están por encima de su media de 50 días, y apuesta a la baja en subidas fuertes solo si están por debajo. Ejemplo educativo: simúlalo y compruébalo antes de usarlo.",
+ "rules": {
+  "und": "IWM",
+  "leverage": 3,
+  "timeframe": 1,
+  "source": "rules",
+  "eval": {
+   "mode": "every",
+   "every_min": 5,
+   "times": [
+    "10:00",
+    "11:00",
+    "12:00",
+    "13:00",
+    "14:00",
+    "15:00"
+   ]
+  },
+  "entry_start": "09:45",
+  "entry_end": "15:30",
+  "long": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "rsi",
+      "n": 14
+     },
+     "op": "<",
+     "right": {
+      "kind": "number",
+      "value": 25.0
+     }
+    },
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": ">",
+     "right": {
+      "kind": "d_sma",
+      "n": 50
+     }
+    }
+   ]
+  },
+  "short": {
+   "enabled": true,
+   "logic": "all",
+   "conds": [
+    {
+     "left": {
+      "kind": "rsi",
+      "n": 14
+     },
+     "op": ">",
+     "right": {
+      "kind": "number",
+      "value": 75.0
+     }
+    },
+    {
+     "left": {
+      "kind": "price"
+     },
+     "op": "<",
+     "right": {
+      "kind": "d_sma",
+      "n": 50
+     }
+    }
+   ]
+  },
+  "exit_long": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "rsi",
+      "n": 14
+     },
+     "op": ">",
+     "right": {
+      "kind": "number",
+      "value": 50.0
+     }
+    }
+   ]
+  },
+  "exit_short": {
+   "enabled": true,
+   "logic": "any",
+   "conds": [
+    {
+     "left": {
+      "kind": "rsi",
+      "n": 14
+     },
+     "op": "<",
+     "right": {
+      "kind": "number",
+      "value": 50.0
+     }
+    }
+   ]
+  },
+  "protect": {
+   "stop_loss": 0.03,
+   "take_profit": 0,
+   "trailing": 0,
+   "max_hold_min": 120,
+   "close_before_min": 5
+  },
+  "limits": {
+   "max_trades_day": 0,
+   "reenter_after_stop": true,
+   "cooldown_min": 0,
+   "size_pct": 1.0,
+   "size_mode": "fixed",
+   "vol_target": 0.25,
+   "vol_days": 20
+  },
+  "filters": {
+   "skip_fomc": false,
+   "skip_dates": []
+  }
+ },
+ "describe": "Mira IWM cada 5 min (entradas de 09:45 a 15:30). Compra TNA si RSI 14 es menor que 25 Y precio del índice es mayor que media de los últimos días (cierres) (50 días). Apuesta a la baja con TZA si RSI 14 es mayor que 75 Y precio del índice es menor que media de los últimos días (cierres) (50 días). Cierra la compra si RSI 14 es mayor que 50. Cierra la apuesta a la baja si RSI 14 es menor que 50. Protección: stop −3 %, máx. 120 min; vende 5 min antes del cierre."
+}
