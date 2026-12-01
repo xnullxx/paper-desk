@@ -12,6 +12,8 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
 - «Cerrar todo» y «Vender ya» dicen si se vendió de verdad, y nunca dejan ventas en cola para más tarde.
 - Una casilla vacía o no válida (límites, stop, capital) ya no quita la protección: se mantiene el valor anterior.
 - El panel ya no se queda en «Sin conexión» (se retira el service worker) y funciona sin internet, sin gráficos.
+- Diseño nuevo de la cabecera y la navegación: una línea, estado desplegable, menú de idioma/tema/avisos, pestaña para
+  cada bot activo y, en el móvil, barra inferior y operaciones en fichas.
 - Aviso antes de perder cambios sin guardar, botón Atrás, estados sinceros con el programa parado y errores claros.
 
 ## 1.0.0 — 2026-11-28

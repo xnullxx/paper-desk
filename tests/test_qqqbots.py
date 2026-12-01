@@ -479,6 +479,21 @@ class TestPanelControls(unittest.TestCase):
         self.assertEqual(e.exception.status_code, 400)
         self.post["/api/v2/custom/{bot_id}/delete"](b["id"])
 
+    def test_panel_ids_exist(self):
+        """Todo lo que el JavaScript busca por id al cargar existe en la página (un id mal escrito rompe el panel)."""
+        import re
+
+        from qqqbots.web import STATIC
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        ids = set(re.findall(r'id="([\w-]+)"', html))
+        for f in STATIC.glob("*.js"):
+            src = f.read_text(encoding="utf-8")
+            for m in re.findall(r'\$\("#([\w-]+)"\)\.(?:addEventListener|onclick)', src):
+                if m not in ("cbImport", "cbCreate"):                            # estos los pinta el propio JavaScript
+                    self.assertIn(m, ids, f"{f.name}: #{m}")
+        for p in re.findall(r'data-pop="(\w+)"', html):
+            self.assertIn(p, ids)
+
     def test_service_worker_removes_itself(self):
         from qqqbots.web import STATIC
         sw = (STATIC / "sw.js").read_text(encoding="utf-8")

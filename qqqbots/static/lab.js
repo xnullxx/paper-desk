@@ -281,7 +281,7 @@ function portfolioHtml() {
   const bots = (S.ov ? S.ov.bots : []);
   const st = S.pf;
   const head = `<div class="cardhead"><h2>Cartera simulada</h2><span class="muted small">Varios bots juntos: cuánto se parecen y si conviene repartir el dinero según el riesgo de cada uno</span></div>
-    <div class="wfparams small">${bots.map((b) => `<label><input type="checkbox" data-pf-m="${esc(b.mode)}" checked> <span style="color:${b.color}">${esc(b.name)}</span></label>`).join("")}</div>
+    <div class="wfparams small">${bots.map((b) => `<label><input type="checkbox" data-pf-m="${esc(b.mode)}" checked> <span class="bname2" style="--c:${b.color}" data-noi18n>${esc(b.name)}</span></label>`).join("")}</div>
     <div class="btnrow">${["1y", "3y", "10y"].map((k) => `<button class="btn small ${S.pfPeriod === k ? "primary" : "ghost"}" data-pf-period="${k}">${{ "1y": "1 año", "3y": "3 años", "10y": "10 años" }[k]}</button>`).join("")}
       <button class="btn" data-pf-run>Simular la cartera</button></div>`;
   if (!st) return head;
@@ -292,7 +292,7 @@ function portfolioHtml() {
       ${r.corr.map((row, i) => `<tr><td>${esc(r.names[i])}</td>${row.map((c) => `<td class="r mono">${c == null ? "—" : c.toFixed(2)}</td>`).join("")}</tr>`).join("")}</table>` : "";
   return head + `<div class="bench small">${esc(r.note)}${r.avg_corr != null ? ` (correlación media ${r.avg_corr.toFixed(2)})` : ""}</div>
     <table class="tbl"><tr><th>Bot</th><th class="r">Capital</th><th class="r">Resultado</th><th class="r">Sharpe</th><th class="r">Peor caída</th><th class="r">Peso según riesgo</th></tr>
-    ${r.bots.map((b) => `<tr><td style="color:${b.color}">${esc(b.name)}</td><td class="r mono">${usd(b.capital, 0)}</td><td class="r mono ${cls(b.pnl)}">${money(b.pnl)}</td><td class="r mono">${num2(b.sharpe)}</td><td class="r mono">${pct(b.max_dd_pct)}</td><td class="r mono">×${b.weight}</td></tr>`).join("")}
+    ${r.bots.map((b) => `<tr><td class="bname2" style="--c:${b.color}" data-noi18n>${esc(b.name)}</td><td class="r mono">${usd(b.capital, 0)}</td><td class="r mono ${cls(b.pnl)}">${money(b.pnl)}</td><td class="r mono">${num2(b.sharpe)}</td><td class="r mono">${pct(b.max_dd_pct)}</td><td class="r mono">×${b.weight}</td></tr>`).join("")}
     <tr><td><b>Todos, mismo capital</b></td><td class="r mono">${usd(r.capital, 0)}</td><td class="r mono ${cls(r.equal.pnl)}"><b>${money(r.equal.pnl)}</b></td><td class="r mono">${num2(r.equal.sharpe)}</td><td class="r mono">${pct(r.equal.max_dd_pct)}</td><td></td></tr>
     <tr><td><b>Todos, repartido según el riesgo</b></td><td class="r mono">${usd(r.capital, 0)}</td><td class="r mono ${cls(r.risk.pnl)}"><b>${money(r.risk.pnl)}</b></td><td class="r mono">${num2(r.risk.sharpe)}</td><td class="r mono">${pct(r.risk.max_dd_pct)}</td><td></td></tr></table>
     <div id="pfChart" class="smallchart"></div>

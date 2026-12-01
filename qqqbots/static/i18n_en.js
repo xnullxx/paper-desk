@@ -10,6 +10,11 @@ const MRE = "(ene|feb|mar|abr|may|jun|jul|ago|sept|sep|oct|nov|dic)";
 const I18N_EN = {
   exact: {
     // ---------------------------------------------------------------- cabecera y navegación
+    "Tiene": "Holds", "Va": "It's at", ". Va": ". It's at", "Hoy": "Today", "Hoy ya": "Today it already",
+    "Idioma": "Language", "Cambiar a tema oscuro": "Switch to dark theme", "Cambiar a tema claro": "Switch to light theme", "Quitar los avisos de este navegador": "Turn off alerts in this browser",
+    "Cerrar todo y pausar los bots": "Close all and pause the bots", "Menú: idioma, tema y avisos": "Menu: language, theme and alerts", "Estado del mercado y del programa": "Market and program status", "Secciones": "Sections", "Crear": "Build", "Bots": "Bots",
+    "Programa parado": "Program stopped", "Programa": "Program", "Mercado": "Market", "conectado": "connected", "sin conectar": "not connected", "parado": "stopped", "Sin respuesta": "No answer", "¿está cerrado el programa?": "is the program closed?", "No mostrar más": "Don't show again",
+    "Todavía no hay bots en marcha.": "No bots running yet.",
     "Resumen": "Overview", "Crear bots": "Build bots", "Historial": "History", "Ajustes": "Settings", "Semis": "Semis",
     "cuenta paper": "paper account", "Cerrar todo": "Close all", "Vende las posiciones abiertas de todos los bots y los pausa": "Sells every bot's open positions and pauses them",
     "Avisos en este navegador": "Alerts in this browser", "Idioma / Language": "Idioma / Language",
@@ -322,6 +327,8 @@ const I18N_EN = {
     [/\b(\d+) de (\d+)\b/g, "$1 of $2"],
     [/ está en (\d)/g, " is at $1"],
     [/^si /, "if "],
+    [/\. Va$/, ". It's at"], [/(^| )y vendió /g, "$1and sold "], [/(^|· )entró /g, "$1entered "],
+    [/^Ver las (\d+) operaciones$/, "Show all $1 trades"], [/^abre en (.+)$/, "opens in $1"], [/^parado · última señal hace (.+)$/, "stopped · last signal $1 ago"], [/^abierto · cierra en (.+)$/, "open · closes in $1"], [/^cerrado · /, "closed · "],
     [/^(\S+) y su zona normal, hora a hora$/, "$1 and its normal zone, hour by hour"],
     [/^(\S+) y los indicadores de sus reglas$/, "$1 and its rules' indicators"],
     [/^techo de la zona: por encima compra (\S+)$/, "top of the zone: above it buys $1"],

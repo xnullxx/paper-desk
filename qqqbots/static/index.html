@@ -12,26 +12,37 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon.svg">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/static/style.css">
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo"></span>Paper Desk <span class="paper">cuenta paper</span></div>
-  <nav class="nav" id="nav">
-    <button data-v="resumen" class="on">Resumen</button>
+  <a class="brand" href="#resumen" aria-label="Paper Desk"><span class="logo"></span><span class="bname">Paper Desk</span> <span class="paper">cuenta paper</span></a>
+  <nav class="nav" id="nav" aria-label="Secciones">
+    <button data-v="resumen" class="on"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/></svg><span>Resumen</span></button>
+    <button id="navBotsBtn" data-pop="popBots" aria-haspopup="true" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5M9 13v1.5M15 13v1.5"/></svg><span>Bots</span><svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
     <span class="navbots" id="navBots"></span>
-    <button data-v="crear">Crear bots</button>
-    <button data-v="historial">Historial</button>
-    <button data-v="ajustes">Ajustes</button>
+    <button data-v="crear"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 8.2v7.6M8.2 12h7.6"/></svg><span class="full">Crear bots</span><span class="short">Crear</span></button>
+    <button data-v="historial"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.5v15h16"/><path d="m7.5 15 3.5-4 3 2.5 5-6"/></svg><span>Historial</span></button>
+    <button data-v="ajustes"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg><span>Ajustes</span></button>
   </nav>
   <div class="spacer"></div>
-  <div class="market" id="market"></div>
-  <select class="langsel" id="langSel" title="Idioma / Language"><option value="es">ES</option><option value="en">EN</option></select>
-  <button class="iconbtn" id="btnTheme" title="Tema claro u oscuro">🌙</button>
-  <button class="iconbtn" id="btnNotify" title="Avisos en este navegador">🔕</button>
-  <button class="btn danger" id="btnCloseAll" title="Vende las posiciones abiertas de todos los bots y los pausa">Cerrar todo</button>
+  <button class="market" id="market" data-pop="popStatus" aria-haspopup="true" aria-expanded="false" aria-label="Estado del mercado y del programa"></button>
+  <button class="iconbtn" id="btnMenu" data-pop="popMenu" aria-haspopup="true" aria-expanded="false" aria-label="Menú: idioma, tema y avisos" title="Menú: idioma, tema y avisos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <span class="hsep" aria-hidden="true"></span>
+  <button class="btn danger closeall" id="btnCloseAll" title="Vende las posiciones abiertas de todos los bots y los pausa"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><span>Cerrar todo</span></button>
 </header>
+<div class="popback" id="popBack" hidden></div>
+<div class="pop" id="popBots" hidden></div>
+<div class="pop" id="popStatus" hidden></div>
+<div class="pop" id="popMenu" hidden>
+  <label class="popitem"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/></svg><span>Idioma</span><select class="langsel" id="langSel" aria-label="Idioma / Language"><option value="es">Español</option><option value="en">English</option></select></label>
+  <button class="popitem" id="btnTheme"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/></svg><span id="themeText">Tema</span></button>
+  <button class="popitem" id="btnNotify"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15Z"/><path d="M10 20.5h4"/></svg><span id="notifyText">Avisos en este navegador</span></button>
+  <div class="popsep onlymobile"></div>
+  <button class="popitem dangeritem onlymobile" id="btnCloseAll2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><span>Cerrar todo y pausar los bots</span></button>
+</div>
 <div class="alerts" id="alerts"></div>
 <div class="setupbar" id="setupBar" hidden></div>
 
@@ -90,7 +101,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
   </section>
   <section class="card">
     <div class="cardhead"><h2>Operaciones</h2><div class="spacer"></div><a class="btn ghost small" id="csvLink" href="#">Descargar CSV</a></div>
-    <div class="tablewrap"><table class="tbl" id="tradeTable"></table></div>
+    <div class="tablewrap"><table class="tbl cardsm" id="tradeTable"></table></div>
   </section>
 </main>
 

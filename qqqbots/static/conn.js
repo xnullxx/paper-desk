@@ -9,15 +9,19 @@ S.connMsg = {};
 // aviso arriba en todas las pestañas mientras falte algo (lo llama renderHeader)
 function renderSetupBar() {
   const su = S.ov && S.ov.setup, bar = $("#setupBar");
-  if (!su || S.view === "ajustes") { bar.hidden = true; return; }
+  const skip = su && su.alpaca.configured && localStorage.getItem("pd_skip_tg") === "1";  // Telegram es opcional: se puede ocultar
+  if (!su || S.view === "ajustes" || skip) { bar.hidden = true; return; }
   let html = "";
   if (!su.alpaca.configured) html = `<b>Falta conectar tu cuenta de Alpaca</b>: sin ella los bots no pueden operar.`;
   else if (!su.telegram.ready) html = `Telegram sin conectar (opcional): no te llegarán avisos al móvil.`;
   bar.hidden = !html;
   bar.classList.toggle("warn", !su.alpaca.configured);
-  if (html) bar.innerHTML = `<span>${html}</span><button class="btn small primary" data-goset>Conectar</button>`;
+  if (html) bar.innerHTML = `<span>${html}</span><span class="btnrow"><button class="btn small primary" data-goset>Conectar</button>${su.alpaca.configured ? `<button class="btn small ghost" data-skiptg>No mostrar más</button>` : ""}</span>`;
 }
-$("#setupBar").addEventListener("click", (e) => { if (e.target.closest("[data-goset]")) setView("ajustes"); });
+$("#setupBar").addEventListener("click", (e) => {
+  if (e.target.closest("[data-goset]")) setView("ajustes");
+  if (e.target.closest("[data-skiptg]")) { localStorage.setItem("pd_skip_tg", "1"); renderSetupBar(); }
+});
 
 function connMsg(k) {
   const m = S.connMsg[k];

@@ -39,18 +39,20 @@ function i18nTr(s) { return s; }  // se rellena abajo si el idioma no es el espa
 
   const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "CODE", "PRE"]);
   const own = (el) => el && el.closest && el.closest("[data-noi18n]");  // lo que escribe la persona no se traduce
-  const ATTRS = ["placeholder", "title", "aria-label"];
+  const ATTRS = ["placeholder", "title", "aria-label", "data-l"];
   function walk(root) {
     if (root.nodeType === 3) {
       const p = root.parentNode;
       if (p && !SKIP.has(p.nodeName) && !own(p)) { const v = tr(root.nodeValue); if (v !== root.nodeValue) root.nodeValue = v; }
       return;
     }
-    if (root.nodeType !== 1 || SKIP.has(root.nodeName) || own(root)) return;
+    if (root.nodeType !== 1 || SKIP.has(root.nodeName)) return;
     for (const a of ATTRS) {
+      if (a !== "data-l" && own(root)) continue;  // el nombre de la columna sí se traduce; lo que escribió la persona, no
       const v = root.getAttribute && root.getAttribute(a);
       if (v) { const w = tr(v); if (w !== v) root.setAttribute(a, w); }
     }
+    if (own(root)) return;
     for (let n = root.firstChild; n; n = n.nextSibling) walk(n);
   }
   document.documentElement.lang = "en";

@@ -226,17 +226,20 @@ function botCard(b, ov, detail = false) {
 function renderHeader() {
   const ov = S.ov, m = ov.market;
   const age = m.updated ? Date.parse(ov.now) - Date.parse(m.updated) : Infinity;
-  const parts = [];
-  if (age > 90000) parts.push(`<span class="neg"><span class="dot red"></span><b>El programa no está en marcha</b>${m.updated ? ` (última señal hace ${dur(age)})` : ""}</span>`);
-  else if (m.is_open) parts.push(`<span><span class="dot green"></span><b>Mercado abierto</b> · cierra en ${dur(Date.parse(m.next_close) - Date.parse(ov.now))}</span>`);
-  else parts.push(`<span><span class="dot"></span><b>Mercado cerrado</b> · ${openText(ov).replace("Abre", "abre")}</span>`);
+  const till = (iso) => dur(Date.parse(iso) - Date.parse(ov.now));
   const down = age > 90000;  // parado: no se sabe cómo están Alpaca y Telegram (no se enseña el último verde)
   const ok = (v) => (down || v === "off" ? "" : v === "ok" ? "green" : "red");
   const tip = (v) => (down ? "sin datos (el programa está parado)" : esc(v || "?"));
-  parts.push(`<span class="health"><span title="Programa: ${down ? "parado" : "en marcha"}"><span class="dot ${down ? "red" : "green"}"></span>programa</span>` +
-    `<span title="Conexión con Alpaca: ${tip(m.alpaca)}"><span class="dot ${ok(m.alpaca)}"></span>Alpaca</span>` +
-    `<span title="Telegram: ${tip(m.telegram)} ${down ? "" : esc(m.telegram_error || "")}"><span class="dot ${ok(m.telegram)}"></span>Telegram</span></span>`);
-  $("#market").innerHTML = parts.join("");
+  const bad = !down && [m.alpaca, m.telegram].some((v) => v && v !== "ok" && v !== "off");
+  const pill = down ? ["red", "Programa parado", ""] : m.is_open ? [bad ? "yellow" : "green", "Mercado abierto", m.next_close ? `cierra en ${till(m.next_close)}` : ""]
+    : [bad ? "yellow" : "", "Mercado cerrado", m.next_open ? `abre en ${till(m.next_open)}` : ""];
+  $("#market").innerHTML = `<span class="dot ${pill[0]}"></span><b>${pill[1]}</b>${pill[2] ? `<span class="mwhen">${pill[2]}</span>` : ""}`;
+  $("#market").classList.toggle("bad", down);
+  const line = (c, name, text) => `<div class="popitem stat"><span class="dot ${c}"></span><span><b>${name}</b><br><span class="muted small">${text}</span></span></div>`;
+  $("#popStatus").innerHTML = line(down ? "red" : "green", "Programa", down ? (m.updated ? `parado · última señal hace ${dur(age)}` : "parado") : "en marcha")
+    + line(m.is_open && !down ? "green" : "", "Mercado", m.is_open ? `abierto · cierra en ${m.next_close ? till(m.next_close) : "—"}` : `cerrado · ${openText(ov).replace("Abre", "abre")}`)
+    + line(ok(m.alpaca), "Alpaca", tip(m.alpaca === "ok" ? "conectado" : m.alpaca)) + line(ok(m.telegram), "Telegram", tip(m.telegram === "ok" ? "conectado" : m.telegram === "off" ? "sin conectar" : m.telegram) + (down || !m.telegram_error ? "" : " · " + esc(m.telegram_error)));
+  document.body.classList.toggle("haspos", ov.bots.some((b) => b.position));
   const recent = (ov.alerts || []).filter((a) => Date.parse(ov.now) - Date.parse(a.ts) < 2 * 3600e3);
   $("#alerts").innerHTML = recent.slice(0, 2).map((a) => `<div class="alert">⚠ ${hm(a.ts)} · ${esc(a.text)}</div>`).join("");
   if (typeof renderSetupBar === "function") renderSetupBar();  // conn.js
@@ -284,7 +287,7 @@ function howTo(ov) {
     <li><b>Salida.</b> Venden unos minutos antes del cierre: nunca se quedan nada de un día para otro. Antes, si salta el stop de pérdida u otra salida que hayas activado.</li>
     <li><b>Dinero.</b> Si "reinvertir" está activo, el capital de cada día es el inicial más todo lo ganado o perdido.</li>
   </ol>
-  ${ov.bots.map((b) => `<p><b style="color:${b.color}">${esc(b.name)}</b> ${b.cfg_changed ? "(personalizada)" : "(por defecto)"}: ${esc(b.rules)}</p>`).join("")}
+  ${ov.bots.map((b) => `<p><b class="bname2" style="--c:${b.color}" data-noi18n>${esc(b.name)}</b> ${b.cfg_changed ? "(personalizada)" : "(por defecto)"}: ${esc(b.rules)}</p>`).join("")}
   <p class="muted">Una estrategia así puede pasar semanas o meses en negativo: simula antes de cambiar nada. Es una cuenta paper: dinero simulado.</p>`;
 }
 
@@ -401,13 +404,16 @@ function renderDetail() {
     (d.monthly.length ? d.monthly.slice().reverse().map((m) => `<tr><td>${monthLabel(m.month)}</td><td class="r mono">${m.n}</td><td class="r mono">${m.wins}</td><td class="r mono ${cls(m.pnl)}">${money(m.pnl)}</td></tr>`).join("")
       : `<tr><td colspan="4" class="empty">Sin operaciones todavía.</td></tr>`);
   $("#tradeTable").innerHTML = `<tr><th>Día</th><th>Compró</th><th class="r">Entrada</th><th class="r">Salida</th><th class="r">Tiempo</th><th>Motivo de la venta</th><th class="r">%</th><th class="r">Resultado</th></tr>` +
-    (d.trades.length ? d.trades.map((t) => `<tr><td>${dayLabel(t.day)}</td><td><span class="chip ${t.side === "CALL" ? "up" : "down"}">${t.side === "CALL" ? "▲" : "▼"} ${t.contract}</span> <span class="muted mono">${fq(t.qty)}</span></td>
-      <td class="r mono">${hm(t.buy_time)} · ${usd(t.buy_price)}</td><td class="r mono">${t.sell_time ? hm(t.sell_time) + " · " + usd(t.sell_price) : "abierta"}</td>
-      <td class="r mono">${t.held_s != null ? held(t.held_s) : "—"}</td><td>${reasonShort[t.exit_reason] || esc(t.exit_reason || "—")}</td>
-      <td class="r mono ${cls(t.pnl_pct)}">${t.status === "closed" ? pct(t.pnl_pct) : "—"}</td><td class="r mono ${cls(t.pnl)}"><b>${t.status === "closed" ? money(t.pnl) : "—"}</b></td></tr>`).join("")
+    (d.trades.length ? d.trades.slice(0, S.trAll === S.mode ? 1e9 : 15).map((t) => `<tr><td data-l="Día">${dayLabel(t.day)}</td><td data-l="Compró"><span class="chip ${t.side === "CALL" ? "up" : "down"}">${t.side === "CALL" ? "▲" : "▼"} ${t.contract}</span> <span class="muted mono">${fq(t.qty)}</span></td>
+      <td class="r mono" data-l="Entrada">${hm(t.buy_time)} · ${usd(t.buy_price)}</td><td class="r mono" data-l="Salida">${t.sell_time ? hm(t.sell_time) + " · " + usd(t.sell_price) : "abierta"}</td>
+      <td class="r mono" data-l="Tiempo">${t.held_s != null ? held(t.held_s) : "—"}</td><td data-l="Motivo de la venta">${reasonShort[t.exit_reason] || esc(t.exit_reason || "—")}</td>
+      <td class="r mono ${cls(t.pnl_pct)}" data-l="%">${t.status === "closed" ? pct(t.pnl_pct) : "—"}</td><td class="r mono ${cls(t.pnl)}" data-l="Resultado"><b>${t.status === "closed" ? money(t.pnl) : "—"}</b></td></tr>`).join("")
+      + (d.trades.length > 15 && S.trAll !== S.mode ? `<tr class="more"><td colspan="8"><button class="btn" data-trall>Ver las ${d.trades.length} operaciones</button></td></tr>` : "")
       : `<tr><td colspan="8" class="empty">Todavía no hay operaciones. La primera llegará cuando ${d.und} salga de su zona normal en una de las comprobaciones.</td></tr>`);
   $("#csvLink").href = `/api/export/trades.csv?mode=${S.mode}&range=all`;
 }
+
+$("#tradeTable").addEventListener("click", (e) => { if (e.target.closest("[data-trall]")) { S.trAll = S.mode; renderDetail(); } });
 
 // ------------------------------------------------------------------ HISTORIAL
 async function loadHistorial() {
@@ -675,9 +681,8 @@ function notifyChanges() {
   S.seenAlerts = ids;
 }
 function renderNotifyBtn() {
-  $("#btnNotify").textContent = S.notify ? "🔔" : "🔕";
+  $("#notifyText").textContent = S.notify ? "Quitar los avisos de este navegador" : "Activar avisos con sonido en este navegador";
   $("#btnNotify").classList.toggle("on", S.notify);
-  $("#btnNotify").title = S.notify ? "Avisos del navegador activados (clic para quitarlos)" : "Activar avisos con sonido en este navegador";
   $("#togNotify").classList.toggle("on", S.notify);
 }
 async function toggleNotify() {
@@ -717,12 +722,49 @@ function setView(v, mode, replace = false) {
   window.scrollTo(0, 0);
   refresh(true);
 }
-// una pestaña por bot fijo (vienen del servidor: privado/estrategias.json o el ejemplo)
+// una pestaña por bot en marcha (los fijos y los creados que estén activos); con más de 3, un menú
 function renderNav() {
-  const html = fixedBots().map((b) => `<button data-v="bot" data-m="${esc(b.mode)}">${esc(b.tab || b.und)}</button>`).join("");
-  if ($("#navBots").innerHTML !== html) $("#navBots").innerHTML = html;
-  document.querySelectorAll("#nav button").forEach((b) => b.classList.toggle("on", b.dataset.v === S.view && (S.view !== "bot" || b.dataset.m === S.mode)));
+  const bots = S.ov ? S.ov.bots : [], key = JSON.stringify(bots.map((b) => [b.mode, b.name, b.tab, b.color]));
+  if ($("#navBots").dataset.key !== key) {
+    $("#navBots").dataset.key = key;
+    $("#navBots").innerHTML = bots.map((b) => `<button data-v="bot" data-m="${esc(b.mode)}" data-noi18n title="${esc(b.name)}">${esc((b.kind === "custom" ? b.name : b.tab || b.und).slice(0, 16))}</button>`).join("");
+  }
+  $("#nav").classList.toggle("many", bots.length > 3);
+  $("#popBots").innerHTML = bots.map((b) => {
+    const today = b.today_realized + b.unrealized;
+    return `<button class="popitem" data-v="bot" data-m="${esc(b.mode)}"><span class="dot" style="background:${esc(b.color)}"></span><span class="grow" data-noi18n>${esc(b.name)}</span>
+      <span class="muted small">${b.settings.paused ? "en pausa" : b.position ? "con posición" : "activo"}</span><b class="mono ${cls(today)}">${money(today)}</b></button>`;
+  }).join("") || `<div class="popitem muted">Todavía no hay bots en marcha.</div>`;
+  const on = (b) => b.dataset.v === S.view && (S.view !== "bot" || b.dataset.m === S.mode);
+  document.querySelectorAll("#nav button[data-v], #popBots button").forEach((b) => { b.classList.toggle("on", on(b)); if (on(b)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); });
+  $("#navBotsBtn").classList.toggle("on", S.view === "bot");
 }
+// menús que se despliegan (en el móvil, desde abajo)
+function closePops() {
+  document.querySelectorAll(".pop").forEach((p) => (p.hidden = true));
+  document.querySelectorAll("[data-pop]").forEach((b) => b.setAttribute("aria-expanded", "false"));
+  $("#popBack").hidden = true;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-pop]");
+  if (b) {
+    const p = $("#" + b.dataset.pop), open = p.hidden;
+    closePops();
+    if (open) {
+      p.hidden = false;
+      $("#popBack").hidden = false;
+      b.setAttribute("aria-expanded", "true");
+      const r = b.getBoundingClientRect();
+      p.style.top = `${r.bottom + 8}px`;
+      p.style.left = `${Math.max(8, Math.min(r.left, innerWidth - p.offsetWidth - 8))}px`;
+      const f = p.querySelector("button, select");
+      if (f && e.detail === 0) f.focus();  // abierto con el teclado
+    }
+  } else if (!e.target.closest(".pop") || e.target.closest("#popBots button, #popMenu button")) closePops();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(); });
+window.addEventListener("resize", closePops);
+$("#popBots").addEventListener("click", (e) => { const b = e.target.closest("button[data-m]"); if (b) setView("bot", b.dataset.m); });
 $("#nav").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-v]");
   if (!b) return;
@@ -736,6 +778,7 @@ $("#dPrev").onclick = () => { const i = S.det.days.indexOf(S.det.day); if (i > 0
 $("#dNext").onclick = () => { const i = S.det.days.indexOf(S.det.day); if (i < S.det.days.length - 1) { S.day = S.det.days[i + 1]; loadDetail(); } };
 $("#btnNotify").onclick = toggleNotify;
 $("#togNotify").onclick = toggleNotify;
+$("#btnCloseAll2").onclick = () => $("#btnCloseAll").click();
 $("#btnCloseAll").onclick = async () => {
   if (!confirm("¿Vender ya las posiciones abiertas de TODOS los bots y pausarlos?\n\nPara que vuelvan a operar, actívalos en Ajustes.")) return;
   const res = await Promise.all(S.ov.bots.map(async (b) => {
@@ -799,7 +842,8 @@ async function refresh(full = false) {
   try {
     S.ov = await api("/api/v2/overview");
   } catch (e) {
-    $("#market").innerHTML = `<span class="neg"><span class="dot red"></span><b>No puedo hablar con el programa</b> (¿está cerrado?)</span>`;
+    $("#market").innerHTML = `<span class="dot red"></span><b>Sin respuesta</b><span class="mwhen">¿está cerrado el programa?</span>`;
+    $("#market").classList.add("bad");
     S.offline = true;
     return;
   }
