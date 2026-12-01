@@ -114,7 +114,7 @@ def register(app: FastAPI, st) -> None:
         closed = [t for t in trades if t["status"] == "closed"]
         realized = round(sum(t["pnl"] or 0 for t in closed), 2)
         pos = (s.statuses().get(b["name"], {}) or {}).get("position")
-        return {**b, "rules": r, "describe": CR.describe(r), "problems": CR.problems(r),
+        return {**b, "rules": r, "describe": CR.describe(r), "problems": CR.problems(r), "issues": CR.issues(r),
                 "capital": ds.capital, "compound": ds.compound, "paused": ds.paused, "signals_only": ds.signals_only,
                 "capital_now": round(ds.capital + realized, 2) if ds.compound else ds.capital,
                 "realized_total": realized, "n_trades": len(closed), "open_position": bool(pos),
@@ -123,6 +123,16 @@ def register(app: FastAPI, st) -> None:
     @app.get("/api/v2/builder/catalog")
     def catalog():
         return _catalog()
+
+    @app.post("/api/v2/builder/check")
+    def check(body: dict = Body(...)):
+        """Avisos de unas reglas sin guardarlas (mientras se editan)."""
+        raw = body.get("rules")
+        r = clean_rules(raw)
+        a, b = str(raw.get("entry_start") or ""), str(raw.get("entry_end") or "")
+        if len(a) == len(b) == 5 and a >= b:  # al guardar se vuelve al horario por defecto: mejor decirlo antes
+            r = {**r, "entry_start": a, "entry_end": b}
+        return {"issues": CR.issues(r)}
 
     @app.get("/api/v2/gallery")
     def gallery_list():

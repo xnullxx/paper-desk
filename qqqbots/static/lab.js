@@ -32,6 +32,30 @@ function metricRows(row, cmp) {
   ].join("");
 }
 
+const simLoading = (s) => `<div class="simload" role="status"><span class="spin" aria-hidden="true"></span><span>Simulando…</span> <b class="mono" data-secs="${s.at || Date.now()}">0 s</b><span class="muted small">Los periodos largos tardan unos segundos; la primera vez con un mercado nuevo, unos minutos.</span></div>`;
+const staleHtml = (attr) => `<div class="stale"><span>Has cambiado algo desde esta simulación: el resultado es de antes.</span><button class="btn small primary" ${attr}>Simular otra vez</button></div>`;
+// lo más importante, en fichas
+function simCards(a, capital) {
+  const b = a.benchmark, k = (v, l, c = "") => `<div><b class="mono ${c}">${v}</b><span>${l}</span></div>`;
+  const diff = b ? a.pnl / capital - b.pct : null;
+  return `<div class="statgrid opsk simk">${k(`${money(a.pnl)} (${pct(a.pct)})`, "resultado", cls(a.pnl))}${b ? k(pct(diff), "frente a comprar y mantener", cls(diff)) : ""}${k(pct(a.max_dd_pct), "peor caída", a.max_dd_pct < 0 ? "neg" : "")}
+    ${k(a.n, a.n === 1 ? "operación" : "operaciones")}${k(a.win_rate != null ? Math.round(a.win_rate * 100) + " %" : "—", "ganadoras")}${k(a.pf != null ? a.pf.toFixed(2) : "—", "factor de beneficio")}</div>`;
+}
+// y qué significa, en frases
+function simPlain(a, capital, v) {
+  const li = [], add = (c, t) => li.push(`<li class="${c}"><span aria-hidden="true">${{ ok: "✓", mid: "!", bad: "✗" }[c]}</span><span>${t}</span></li>`);
+  const b = a.benchmark, mc = a.monte_carlo, tr = a.trials;
+  if (!a.n) add("bad", "No hizo ninguna operación en este periodo.");
+  else if (a.n < 30) add("mid", `Solo ${a.n} operaciones: son muy pocas para fiarse del resultado.`);
+  if (v) add(v.verdict === "pasa" ? "ok" : v.verdict === "no pasa" ? "bad" : "mid", v.verdict === "pasa" ? "Gana en los años antiguos y también en los 2 últimos." : v.verdict === "no pasa" ? "No gana en los dos tramos de la historia: puede haber sido suerte." : "Hay pocos datos para comprobar si aguanta en el tiempo.");
+  if (b && a.n) add(a.pnl / capital > b.pct ? "ok" : "mid", a.pnl / capital > b.pct ? `Gana más que comprar y mantener ${esc(b.sym)} (${pct(a.pnl / capital)} frente a ${pct(b.pct)}).` : `Gana menos que comprar y mantener ${esc(b.sym)} (${pct(a.pnl / capital)} frente a ${pct(b.pct)}).`);
+  const dd = Math.abs(a.max_dd_pct || 0) * 100;
+  if (a.n) add(dd < 20 ? "ok" : dd < 35 ? "mid" : "bad", `En su peor momento llegó a caer un ${dd.toFixed(0)} % desde su máximo.`);
+  if (mc) add(mc.prob_loss < 0.1 ? "ok" : mc.prob_loss < 0.3 ? "mid" : "bad", `Barajando los mismos días, acaba perdiendo en el ${Math.round(mc.prob_loss * 100)} % de los casos.`);
+  if (tr && tr.prob != null && tr.trials > 1) add(tr.prob >= 0.95 ? "ok" : tr.prob >= 0.8 ? "mid" : "bad", `Has probado ${tr.trials} variantes: la probabilidad de que no sea suerte es del ${Math.round(tr.prob * 100)} %.`);
+  return `<div class="plain"><h4>En pocas palabras</h4><ul>${li.join("")}</ul></div>`;
+}
+
 function benchHtml(a, capital) {
   const b = a && a.benchmark;
   if (!b) return `<div class="muted small">Comparación con comprar y mantener: no disponible (faltan las velas diarias).</div>`;
@@ -71,10 +95,10 @@ function validationHtml(v) {
 
 function sensBoxHtml(s, btnAttr) {
   const head = `<div class="cardhead"><h3>Prueba de sensibilidad</h3><div class="spacer"></div>
-    <button class="btn" ${btnAttr}>${s && !s.loading ? "Repetir" : "Probar"} (3 años)</button></div>
+    <button class="btn" ${btnAttr} ${s && s.loading ? "disabled" : ""}>${s && !s.loading ? "Repetir" : "Probar"} (3 años)</button></div>
     <div class="muted small">Simula otra vez cambiando cada número importante (días, medias, stops…) un 25 % arriba y abajo. Si el resultado se hunde con retoques pequeños, la estrategia es frágil: probablemente se ajustó a la suerte del pasado.</div>`;
   if (!s) return head;
-  if (s.loading) return head + `<div class="muted" style="padding:10px 0">Probando variantes… (puede tardar medio minuto)</div>`;
+  if (s.loading) return head + `<div class="simload" role="status"><span class="spin" aria-hidden="true"></span><span>Probando variantes… (puede tardar medio minuto)</span> <b class="mono" data-secs="${s.at || Date.now()}">0 s</b></div>`;
   if (s.error) return head + `<div class="neg" style="padding:10px 0">${esc(s.error)}</div>`;
   const rows = s.rows.map((r) => `<tr><td>${esc(r.param)}</td><td>${esc(r.change)}</td><td class="r mono ${cls(r.pnl)}">${money(r.pnl)}</td>
       <td class="r mono">${r.n}</td><td class="r mono">${r.pf ?? "—"}</td></tr>`).join("");
@@ -99,7 +123,7 @@ function tradesTailHtml(a) {
       <td><button class="btn ghost small" data-replay="${t.day}">Ver el día</button></td></tr>`).join("");
   return `<h4 class="labh">Últimas operaciones simuladas</h4>
     <div class="tablewrap"><table class="tbl">${rows || `<tr><td class="muted">Sin operaciones en este periodo.</td></tr>`}</table></div>
-    <div class="replaypick small"><span class="muted">O cualquier día:</span> <input class="num" type="date" id="replayDay" value="${a.to || ""}">
+    <div class="replaypick small"><span class="muted">O cualquier día:</span> <input class="num" type="date" id="replayDay" aria-label="Día que quieres ver" value="${a.to || ""}">
       <button class="btn small" data-replay-pick>Ver ese día</button></div>
     <div id="replayBox">${replayHtml(S.replay)}</div>`;
 }
@@ -112,8 +136,8 @@ function replayHtml(v) {
   const trades = v.trades.map((t) => `<div class="small mono">${t.in} ${t.side === "CALL" ? "compra" : "a la baja"} ${esc(t.etf)} ${usd(t.buy)} → ${t.out} ${usd(t.sell)} · <b class="${cls(t.pnl)}">${money(t.pnl)}</b> (${esc(reasonShort[t.reason] || t.reason)})</div>`).join("");
   return `<div class="replay"><div class="cardhead"><h3>${dayLabel(v.day)}</h3><span class="mono ${cls(v.pnl)}">${money(v.pnl)}</span><div class="spacer"></div>
       <button class="btn small" data-replay-play>▶ Repetir minuto a minuto</button><button class="btn ghost small" data-replay-close>Cerrar</button></div>
-    <div id="replayChart" class="replaychart"></div>
-    <input type="range" id="replaySlider" min="1" max="${v.bars.length}" value="${v.bars.length}" class="replayslider">
+    <div id="replayChart" class="replaychart" role="img" aria-label="Velas del día con las entradas y salidas"></div>
+    <input type="range" id="replaySlider" aria-label="Minuto del día" min="1" max="${v.bars.length}" value="${v.bars.length}" class="replayslider">
     <div class="legend small">${v.overlays.map((o) => `<span><i style="background:${o.color}"></i>${esc(o.label)}</span>`).join("")}<span><i style="background:#3ddc84"></i>entrada / salida con ganancia</span><span><i style="background:#ff4d6a"></i>salida con pérdida</span></div>
     ${trades || `<div class="muted small">Ese día no operó.</div>`}
     <details class="small"><summary>Decisiones del día (${v.checks.length})</summary><ul class="checklist">${checks}</ul></details></div>`;
@@ -158,10 +182,13 @@ function replayPlay() {
 // `url` y `body` los pone cada editor (bot fijo o creado); `rerender` vuelve a dibujar su caja de resultados
 async function loadReplay(url, body, rerender) {
   if (S.rp) clearInterval(S.rp.timer);
-  S.replay = { loading: true };
+  const mine = (S.replay = { loading: true });
   rerender();
-  try { S.replay = await post(url, body); }
-  catch (err) { S.replay = { error: "No se pudo preparar el día: " + err.message }; }
+  let out;
+  try { out = await post(url, body); }
+  catch (err) { out = { error: "No se pudo preparar el día: " + err.message }; }
+  if (S.replay !== mine) return;  // se ha pedido otro día o se ha cambiado de bot
+  S.replay = out;
   rerender();
   const box = $("#replayBox");
   if (box) box.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -195,7 +222,7 @@ document.addEventListener("click", async (e) => {
 function extrasHtml(a) {
   if (!a) return "";
   const mc = a.monte_carlo, an = a.analysis || {}, tr = a.trials;
-  const mcHtml = mc ? `<details class="small labd" open><summary><b>Monte Carlo</b> · ${mc.runs} repeticiones con los mismos días en otro orden</summary>
+  const mcHtml = mc ? `<details class="small labd"><summary><b>Monte Carlo</b> · ${mc.runs} repeticiones con los mismos días en otro orden</summary>
       <table class="tbl"><tr><td>Capital final: 1 de cada 20 casos malos / normal / 1 de cada 20 buenos</td><td class="r mono">${usd(mc.final_p5)} / ${usd(mc.final_p50)} / ${usd(mc.final_p95)}</td></tr>
       <tr><td>Peor caída: normal / 1 de cada 20 casos</td><td class="r mono">${pct(mc.dd_p50)} / ${pct(mc.dd_p95)}</td></tr>
       <tr><td>Probabilidad de acabar perdiendo</td><td class="r mono">${Math.round(mc.prob_loss * 100)} %</td></tr>
@@ -250,11 +277,14 @@ function wfBoxHtml(st, params) {
 async function wfStart(mode, body, rerender) {
   const sel = [...document.querySelectorAll("[data-wf-p]:checked")].map((x) => +x.dataset.wfP).slice(0, 2);
   if (!sel.length) return toast("Marca 1 o 2 números para optimizar.");
+  const run = (S.wfRun = {});
+  const put = (x) => { if (S.wfRun === run && S.wf) { S.wf = x; rerender(); } };  // si se cambia de bot, S.wf se vacía
   S.wf = { status: "running", progress: 0, msg: "empezando…" };
   rerender();
-  try { S.wf = await runJob(`/api/v2/research/walkforward/${mode}`, { ...body, params: sel }, (j) => { S.wf = j; rerender(); }); }
-  catch (err) { S.wf = { status: "error", error: err.message }; }
-  rerender();
+  let last;
+  try { last = await runJob(`/api/v2/research/walkforward/${mode}`, { ...body, params: sel }, put); }
+  catch (err) { last = { status: "error", error: err.message }; }
+  put(last);
 }
 
 function wfRender() {
@@ -264,7 +294,11 @@ function wfRender() {
 
 async function wfLoadParams(mode) {
   S.wfParams = null;
-  try { S.wfParams = await api(`/api/v2/research/params/${mode}`); } catch (e) { S.wfParams = []; }
+  S.wfMode = mode;
+  let p;
+  try { p = await api(`/api/v2/research/params/${mode}`); } catch (e) { p = []; }
+  if (S.wfMode !== mode) return;
+  S.wfParams = p;
   wfRender();
 }
 

@@ -603,28 +603,56 @@ def describe(rules: dict) -> str:
     return " ".join(parts)
 
 
-def problems(rules: dict) -> list[str]:
-    """Avisos de reglas que no tienen sentido (no impiden guardar)."""
-    out = []
-    if rules.get("source") == "webhook":
-        return out
-    if rules.get("source") == "python":
+def issues(rules: dict) -> list[dict]:
+    """Avisos de reglas que no tienen sentido (no impiden guardar), con el paso del editor donde se arreglan:
+    [{"step", "level": "error" | "aviso", "text"}]. Los "error" hacen que no opere o que una condición no sirva."""
+    out: list[dict] = []
+
+    def add(step, text, level="error"):
+        out.append({"step": step, "level": level, "text": text})
+
+    src = rules.get("source")
+    if src == "python":
         from . import plugins
         name = (rules.get("plugin") or {}).get("name", "")
         m = plugins.load(name) if name else "no hay ningún plugin: pon un archivo .py en privado/python/"
-        return [m[0].upper() + m[1:] + "."] if isinstance(m, str) else []
-    if not any(rules[g]["enabled"] and rules[g]["conds"] for g in ("long", "short")):
-        out.append("No hay ninguna regla para abrir operaciones: el bot nunca operará.")
-    for g, c in rule_conds(rules):
-        if g in ("long", "short") and (c["left"]["kind"] in POSITION_ONLY or c["right"]["kind"] in POSITION_ONLY):
-            out.append(f"'{GROUPS[g]}' usa datos de la operación abierta: al abrir todavía no hay operación, así que nunca se cumplirá.")
-        lu, ru = unit_of(c["left"]), unit_of(c["right"])
-        if "number" not in (lu, ru) and lu != ru:
-            out.append(f"'{cond_text(c)}' compara cosas de distinto tipo ({lu} con {ru}).")
-    lvl = (rules.get("entry") or {}).get("level")
-    if (rules.get("entry") or {}).get("mode") == "pullback" and lvl and unit_of(lvl) != "price":
-        out.append("El nivel de la entrada con retroceso tiene que ser un precio (VWAP, media, apertura…).")
+        if isinstance(m, str):
+            add("bot", m[0].upper() + m[1:] + ".")
+    if src == "rules" or not src:
+        if not any(rules[g]["enabled"] and rules[g]["conds"] for g in ("long", "short")):
+            add("reglas", "No hay ninguna regla para abrir operaciones: el bot nunca operará.")
+        for g, c in rule_conds(rules):
+            step = "salida" if g.startswith("exit") else "reglas"
+            if g in ("long", "short") and (c["left"]["kind"] in POSITION_ONLY or c["right"]["kind"] in POSITION_ONLY):
+                add(step, f"'{GROUPS[g]}' usa datos de la operación abierta: al abrir todavía no hay operación, así que nunca se cumplirá.")
+            lu, ru = unit_of(c["left"]), unit_of(c["right"])
+            if "number" not in (lu, ru) and lu != ru:
+                add(step, f"'{cond_text(c)}' compara cosas de distinto tipo ({lu} con {ru}).")
+            if c["left"] == c["right"]:
+                add(step, f"'{cond_text(c)}' compara una cosa consigo misma.", "aviso")
+        for g in ("long", "short", "exit_long", "exit_short"):
+            if rules[g]["conds"] and not rules[g]["enabled"]:
+                add("salida" if g.startswith("exit") else "reglas", f"'{GROUPS[g]}' tiene condiciones pero está apagada.", "aviso")
+    if src != "webhook":
+        lvl = (rules.get("entry") or {}).get("level")
+        if (rules.get("entry") or {}).get("mode") == "pullback" and lvl and unit_of(lvl) != "price":
+            add("reglas", "El nivel de la entrada con retroceso tiene que ser un precio (VWAP, media, apertura…).")
+        a, b = rules["entry_start"], rules["entry_end"]
+        if a >= b:
+            add("cuando", "El horario para abrir operaciones está vacío: la hora de inicio es igual o posterior a la de fin.")
+        elif rules["eval"]["mode"] == "times" and not any(a <= t <= b for t in rules["eval"]["times"]):
+            add("cuando", "Ninguna de las horas elegidas cae dentro del horario para abrir: el bot nunca operará.")
+    p = rules["protect"]
+    if not p["stop_loss"] and not p["trailing"] and p.get("stop_mode") != "atr":
+        add("salida", "No tiene ningún stop: una operación puede perder mucho antes de cerrarse.", "aviso")
+    if p["take_profit"] and p["partial_tp"] and p["partial_tp"] >= p["take_profit"]:
+        add("salida", "La venta parcial está igual o más lejos que el objetivo: nunca se hará.", "aviso")
     return out
+
+
+def problems(rules: dict) -> list[str]:
+    """Solo los avisos graves, en texto."""
+    return [x["text"] for x in issues(rules) if x["level"] == "error"]
 
 
 # ============================================================================= indicadores del día (sin mirar el futuro)

@@ -498,6 +498,32 @@ class TestPanelControls(unittest.TestCase):
             self.assertIn(sec, secs)
             self.assertTrue(re.search(rf'data-s="{row}[":]|row\("{row}"', everything), row)
 
+    def test_builder_issues_by_step(self):
+        """Creador: cada aviso dice en qué paso se arregla, también sin guardar, y los leves no cuentan como errores."""
+        from qqqbots import custom_rules as CR
+
+        r = CR.from_template("orb")
+        self.assertEqual([x for x in CR.issues(r) if x["level"] == "error"], [])
+        blank = CR.issues(CR.from_template("blank"))
+        self.assertIn(("reglas", "error"), [(x["step"], x["level"]) for x in blank])
+        r["protect"]["stop_loss"] = 0
+        r["protect"]["trailing"] = 0
+        r["long"]["enabled"] = False
+        got = {(x["step"], x["level"]) for x in CR.issues(r)}
+        self.assertIn(("salida", "aviso"), got)
+        self.assertIn(("reglas", "aviso"), got)
+        self.assertEqual(CR.problems(r), [])
+        t = CR.from_template("orb")
+        t["eval"] = {"mode": "times", "every_min": 5, "times": ["15:00"]}
+        self.assertIn("cuando", {x["step"] for x in CR.issues(t)})
+        check = self.post["/api/v2/builder/check"]
+        bad = {**CR.from_template("orb"), "entry_start": "11:00", "entry_end": "10:00"}
+        self.assertTrue(any("horario" in x["text"] for x in check({"rules": bad})["issues"]))
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            check({"rules": "x"})
+        self.assertEqual([x for x in CR.issues({**CR.from_template("orb"), "source": "webhook"}) if x["step"] in ("cuando", "reglas")], [])
+
     def test_history_filters_stats_and_csv(self):
         """Historial: filtros, estadísticas, páginas y un CSV que no mete fórmulas en Excel."""
         from fastapi import HTTPException

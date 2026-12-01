@@ -17,6 +17,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
 </head>
 <body>
+<a class="skip" href="#contenido">Saltar al contenido</a>
 <header class="top">
   <a class="brand" href="#resumen" aria-label="Paper Desk"><span class="logo"></span><span class="bname">Paper Desk</span> <span class="paper">cuenta paper</span></a>
   <nav class="nav" id="nav" aria-label="Secciones">
@@ -43,7 +44,8 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
   <div class="popsep onlymobile"></div>
   <button class="popitem dangeritem onlymobile" id="btnCloseAll2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><span>Cerrar todo y pausar los bots</span></button>
 </div>
-<div class="alerts" id="alerts"></div>
+<div class="alerts" id="alerts" role="status" aria-live="polite"></div>
+<div id="contenido" tabindex="-1"></div>
 <div class="setupbar" id="setupBar" hidden></div>
 
 <!-- ============================================================ RESUMEN -->
@@ -59,7 +61,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
     </div>
     <div id="sumBox" hidden>
       <div class="cardhead sumhead"><h2>Evolución</h2><span class="legend small" id="sumLegend"></span><div class="spacer"></div><div class="seg" id="sumRange"></div></div>
-      <div id="sumChart" class="sumchart"></div>
+      <div id="sumChart" class="sumchart" role="img" aria-label="Gráfico del capital total"></div>
     </div>
     <div class="sumempty" id="sumEmpty" hidden></div>
     <div class="tkpis" id="tKpis"></div>
@@ -116,7 +118,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <!-- ============================================================ CREAR BOTS -->
 <main id="v-crear" hidden>
   <div id="crList"></div>
-  <section class="card cfg" id="crEditor" hidden></section>
+  <section class="stack" id="crEditor" hidden></section>
 </main>
 
 <!-- ============================================================ HISTORIAL -->
@@ -125,7 +127,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
   <div id="h-perf" class="stack" role="tabpanel">
     <section class="card">
       <div class="cardhead"><h2>Rentabilidad acumulada</h2><span class="muted small">cada bot sobre su propio capital, en %</span></div>
-      <div id="histChart" class="midchart"></div>
+      <div id="histChart" class="midchart" role="img" aria-label="Gráfico de la rentabilidad de cada bot"></div>
       <div class="sumempty" id="histEmpty" hidden><b>Todavía no hay nada que dibujar.</b><div class="muted">El gráfico y el calendario se llenan cuando los bots cierran sus primeras operaciones.</div></div>
       <div class="legend small" id="histLegend"></div>
     </section>
@@ -187,7 +189,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 
 <footer class="foot muted small">Cuenta paper de Alpaca (dinero simulado) · <span id="appVersion">Paper Desk</span></footer>
 
-<div class="toast" id="toast" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/static/app.js"></script>
 <script src="/static/lab.js"></script>
 <script src="/static/builder.js"></script>
@@ -196,6 +198,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <script src="/static/history.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/product.js"></script>
+<script src="/static/a11y.js"></script>
 <script src="/static/i18n_en.js"></script>
 <script src="/static/i18n.js"></script>
 </body>

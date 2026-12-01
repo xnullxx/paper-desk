@@ -20,6 +20,10 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   español, y comparación de bots.
 - Ajustes por secciones con buscador, estado de cada una y enlace directo; capital con cualquier cantidad, pausar o
   reanudar todos los bots, límites con su porcentaje y tema «como el sistema».
+- Creador de bots por pasos, con avisos mientras editas, deshacer y resumen siempre a la vista; simulación con lo importante
+  en pocas palabras y aviso si el resultado es de antes de tus cambios.
+- Accesibilidad: todo se maneja con el teclado sin perder el sitio, nombres para lectores de pantalla, textos de 12 px o más,
+  enlace para saltar al contenido y respeto a «reducir movimiento».
 - Aviso antes de perder cambios sin guardar, botón Atrás, estados sinceros con el programa parado y errores claros.
 
 ## 1.0.0 — 2026-11-28

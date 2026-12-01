@@ -481,6 +481,23 @@ function renderDetail() {
 
 $("#tradeTable").addEventListener("click", (e) => { if (e.target.closest("[data-trall]")) { S.trAll = S.mode; renderDetail(); } });
 
+// Repinta una zona sin perder el foco del teclado (busca el mismo control por sus data-*)
+function repaint(el, html) {
+  const a = document.activeElement;
+  let key = null;
+  if (a && a !== el && el.contains(a)) key = a.id ? "#" + CSS.escape(a.id) : a.tagName + [...a.attributes].filter((x) => x.name.startsWith("data-") && x.name !== "data-on").map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join("");
+  el.innerHTML = html;
+  const x = key && /[#[]/.test(key) && el.querySelector(key);
+  if (x) x.focus({ preventScroll: true });
+}
+// Repintar después de un cambio en una casilla: espera a que el clic termine (si no, el botón pulsado desaparece antes de
+// recibirlo) y a que el tabulador llegue a la casilla siguiente.
+let ptrDown = false, laterFn = null;
+function later(fn) { laterFn = fn; if (!ptrDown) setTimeout(laterRun, 0); }
+function laterRun() { const f = laterFn; laterFn = null; if (f) f(); }
+addEventListener("pointerdown", () => { ptrDown = true; }, true);
+for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => setTimeout(() => { ptrDown = false; laterRun(); }, 30), true);
+setInterval(() => document.querySelectorAll("[data-secs]").forEach((x) => { x.textContent = `${Math.round((Date.now() - +x.dataset.secs) / 1000)} s`; }), 1000);
 // Interruptor que también se maneja con el teclado
 const tog = (on, attrs, label) => `<button type="button" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" class="tog ${on ? "on" : ""}" ${attrs}><span class="sw"></span></button>`;
 
@@ -530,7 +547,7 @@ function renderEditor() {
           ${isDef ? "" : `<div class="dflt">por defecto: ${esc(fmtVal(f, dflt[f.key]))} · <a href="#" data-cf-def="${f.key}">volver a este valor</a></div>`}</div>
         <div class="cfctl">${fieldCtl(f, v)}</div></div>`;
     }).join("")}</div>`).join("");
-  $("#cfgEditor").innerHTML = `
+  repaint($("#cfgEditor"), `
     <div class="cardhead"><h2>Estrategia de ${esc(data.name)}</h2>
       <span class="badge ${nondef.length ? "custom" : ""}">${nondef.length ? `${nondef.length} ajuste${nondef.length > 1 ? "s" : ""} distinto${nondef.length > 1 ? "s" : ""} de los de por defecto` : "configuración por defecto"}</span>
       <div class="spacer"></div><button class="btn ghost small" data-cf-close>Cerrar</button></div>
@@ -549,21 +566,26 @@ function renderEditor() {
       <div id="simOut">${simHtml()}</div>
     </div>
     <div class="simbox">${sensBoxHtml(S.sens, "data-cf-sens")}</div>
-    <div class="simbox" id="wfBox">${wfBoxHtml(S.wf, S.wfParams)}</div>`;
+    <div class="simbox" id="wfBox">${wfBoxHtml(S.wf, S.wfParams)}</div>`);
   if (S.sim) drawSimChart();
   if (S.replay && S.replay.bars) drawReplay(S.replay);
 }
+const cfgSimKey = () => JSON.stringify([S.cfg.draft, S.simPeriod, S.simCosts]);
 function simHtml() {
   const r = S.sim;
   if (!r) return "";
-  if (r.loading) return `<div class="muted" style="padding:14px 0">Simulando… (los periodos largos tardan unos segundos)</div>`;
+  if (r.loading) return simLoading(r);
   if (r.error) return `<div class="neg" style="padding:14px 0">${esc(r.error)}</div>`;
   const a = r.config, d = r.default;
   const row = (l, f, better, tip) => `<tr><td${tip ? ` title="${esc(tip)}"` : ""}>${l}</td><td class="r mono">${f(a)}</td>${r.same ? "" : `<td class="r mono">${f(d)}</td>`}${r.same ? "" : `<td>${better(a, d)}</td>`}</tr>`;
   const cmp = (x, y, hi = true) => (x == null || y == null || x === y ? "" : (hi ? x > y : x < y) ? `<span class="pos">mejor</span>` : `<span class="neg">peor</span>`);
   const reasons = Object.entries(a.reasons || {}).sort((x, y) => y[1].n - x[1].n).map(([k, v]) => `${reasonShort[k] || k}: ${v.n} (${money(v.pnl)})`).join(" · ");
   const dY = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
-  return `<table class="tbl simtbl"><tr><th>${dY(a.from)} → ${dY(a.to)} · capital ${usd(r.capital)} ${r.compound ? "reinvirtiendo" : "fijo"}</th><th class="r">${r.same ? "Por defecto" : "Tu configuración"}</th>${r.same ? "" : `<th class="r">Por defecto</th><th></th>`}</tr>
+  const stale = r.key && S.cfg && r.key !== cfgSimKey();
+  return `${stale ? staleHtml("data-cf-sim") : ""}${simCards(a, r.capital)}${simPlain(a, r.capital, r.validation)}
+    <div id="simChart" class="smallchart" role="img" aria-label="Gráfico del capital durante la simulación"></div>
+    <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:var(--muted)"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
+    <details class="labd simdet" ${r.same ? "" : "open"}><summary><b>Todas las cifras</b></summary><div class="tablewrap"><table class="tbl simtbl"><tr><th>${dY(a.from)} → ${dY(a.to)} · capital ${usd(r.capital)} ${r.compound ? "reinvirtiendo" : "fijo"}</th><th class="r">${r.same ? "Por defecto" : "Tu configuración"}</th>${r.same ? "" : `<th class="r">Por defecto</th><th></th>`}</tr>
     ${row("Resultado", (x) => `<span class="${cls(x.pnl)}">${money(x.pnl)} (${pct(x.pct)})</span>`, (x, y) => cmp(x.pnl, y.pnl))}
     ${row("Capital final", (x) => usd(x.final), () => "")}
     ${row("Operaciones", (x) => x.n, () => "")}
@@ -572,12 +594,10 @@ function simHtml() {
     ${row("Peor caída desde un máximo", (x) => pct(x.max_dd_pct), (x, y) => cmp(x.max_dd_pct, y.max_dd_pct))}
     ${row("Meses en positivo", (x) => `${x.months_pos} de ${x.months}`, (x, y) => cmp(x.months_pos / (x.months || 1), y.months_pos / (y.months || 1)))}
     ${metricRows(row, cmp)}
-    </table>
+    </table></div>
     ${benchHtml(a, r.capital)}
+    <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div></details>
     ${extrasHtml(a)}
-    <div id="simChart" class="smallchart"></div>
-    <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:var(--muted)"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
-    <div class="muted small">Cómo cerró sus operaciones: ${reasons || "—"}.</div>
     ${tradesTailHtml(a)}
     <h4 class="labh">¿Aguanta fuera del periodo en que se diseñó? (tu configuración, toda la historia)</h4>
     ${validationHtml(r.validation)}
@@ -623,26 +643,39 @@ $("#cfgEditor").addEventListener("click", async (e) => {
   } else if (ds.cfPeriod) { S.simPeriod = ds.cfPeriod; }
   else if (ds.cfCosts) { S.simCosts = ds.cfCosts; }
   else if (ds.cfSim !== undefined) {
-    S.sim = { loading: true };
+    if (S.sim && S.sim.loading) return;
+    const mode = S.cfg.mode, key = cfgSimKey();
+    S.sim = { loading: true, at: Date.now() };
     renderEditor();
-    try { S.sim = await post(`/api/v2/simulate/${S.cfg.mode}`, { config: dr, period: S.simPeriod, costs: S.simCosts }); }
-    catch (err) { S.sim = { error: "No se pudo simular: " + err.message }; }
+    let out;
+    try { out = await post(`/api/v2/simulate/${mode}`, { config: dr, period: S.simPeriod, costs: S.simCosts }); }
+    catch (err) { out = { error: "No se pudo simular: " + err.message }; }
+    if (!S.cfg || S.cfg.mode !== mode) return;  // ya se está viendo otro bot
+    S.sim = { ...out, key };
   } else if (ds.cfSens !== undefined) {
-    S.sens = { loading: true };
+    if (S.sens && S.sens.loading) return;
+    const mode = S.cfg.mode;
+    S.sens = { loading: true, at: Date.now() };
     renderEditor();
-    try { S.sens = await post(`/api/v2/simulate/${S.cfg.mode}/sensitivity`, { config: dr, period: "3y", costs: S.simCosts }); }
-    catch (err) { S.sens = { error: "No se pudo probar: " + err.message }; }
+    let out;
+    try { out = await post(`/api/v2/simulate/${mode}/sensitivity`, { config: dr, period: "3y", costs: S.simCosts }); }
+    catch (err) { out = { error: "No se pudo probar: " + err.message }; }
+    if (!S.cfg || S.cfg.mode !== mode) return;
+    S.sens = out;
   }
   renderEditor();
+});
+$("#cfgEditor").addEventListener("input", (e) => {  // al escribir ya se puede pulsar Guardar
+  if (e.target.matches("[data-cf-num]") && e.target.value !== e.target.defaultValue) for (const b of $("#cfgEditor").querySelectorAll("[data-cf-save],[data-cf-discard]")) b.disabled = false;
 });
 $("#cfgEditor").addEventListener("change", (e) => {
   const el = e.target.closest("[data-cf-num]");
   if (!el || !S.cfg) return;
   const v = typedNumber(el);
-  if (v === null) return renderEditor();
+  if (v === null) return later(renderEditor);
   const k = el.dataset.cfNum, t = el.dataset.type;
   S.cfg.draft[k] = t === "pct" ? Math.round(v * 100) / 10000 : t === "int" ? Math.round(v) : Math.round(v * 100) / 100;
-  renderEditor();
+  later(renderEditor);
 });
 
 // ------------------------------------------------------------------ avisos del navegador
@@ -714,6 +747,8 @@ function setView(v, mode, replace = false) {
   if (mode && mode !== S.mode) { S.mode = mode; S.day = null; S.det = null; }
   ["resumen", "bot", "crear", "historial", "ajustes"].forEach((x) => ($("#v-" + x).hidden = x !== v));
   renderNav();
+  const names = { resumen: "Resumen", bot: "Bots", crear: "Crear bots", historial: "Historial", ajustes: "Ajustes" };
+  document.title = `${i18nTr(names[v])} · Paper Desk`;
   goHash(v === "crear" && S.cb ? `#crear/${S.cb.id}` : v === "bot" ? `#${S.mode}` : v === "ajustes" ? `#ajustes/${S.setSec}` : `#${v}`, replace);
   window.scrollTo(0, 0);
   refresh(true);
@@ -758,7 +793,12 @@ document.addEventListener("click", (e) => {
     }
   } else if (!e.target.closest(".pop") || e.target.closest("#popBots button, #popMenu button")) closePops();
 });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePops(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const o = document.querySelector('[data-pop][aria-expanded="true"]');
+  closePops();
+  if (o) o.focus();
+});
 window.addEventListener("resize", closePops);
 $("#popBots").addEventListener("click", (e) => { const b = e.target.closest("button[data-m]"); if (b) setView("bot", b.dataset.m); });
 $("#nav").addEventListener("click", (e) => {
