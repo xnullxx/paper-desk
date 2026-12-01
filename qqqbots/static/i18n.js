@@ -37,15 +37,16 @@ function i18nTr(s) { return s; }  // se rellena abajo si el idioma no es el espa
   }
   i18nTr = tr;  // eslint-disable-line no-func-assign
 
-  const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "CODE"]);
+  const SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "CODE", "PRE"]);
+  const own = (el) => el && el.closest && el.closest("[data-noi18n]");  // lo que escribe la persona no se traduce
   const ATTRS = ["placeholder", "title", "aria-label"];
   function walk(root) {
     if (root.nodeType === 3) {
       const p = root.parentNode;
-      if (p && !SKIP.has(p.nodeName)) { const v = tr(root.nodeValue); if (v !== root.nodeValue) root.nodeValue = v; }
+      if (p && !SKIP.has(p.nodeName) && !own(p)) { const v = tr(root.nodeValue); if (v !== root.nodeValue) root.nodeValue = v; }
       return;
     }
-    if (root.nodeType !== 1 || SKIP.has(root.nodeName)) return;
+    if (root.nodeType !== 1 || SKIP.has(root.nodeName) || own(root)) return;
     for (const a of ATTRS) {
       const v = root.getAttribute && root.getAttribute(a);
       if (v) { const w = tr(v); if (w !== v) root.setAttribute(a, w); }

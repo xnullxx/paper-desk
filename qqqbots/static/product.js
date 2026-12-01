@@ -30,16 +30,16 @@ async function renderJournal() {
   try { j = await api("/api/v2/journal" + (S.jTag ? `?tag=${encodeURIComponent(S.jTag)}` : "")); } catch (e) { return; }
   S.journal = j;
   const tagOpts = [`<option value="">todas las etiquetas</option>`, ...[...new Set([...j.all_tags, ...j.tags.map((t) => t.tag)])].sort()
-    .map((t) => `<option ${S.jTag === t ? "selected" : ""}>${esc(t)}</option>`)].join("");
+    .map((t) => `<option value="${esc(t)}" ${S.jTag === t ? "selected" : ""} ${t === "(sin etiqueta)" ? "" : "data-noi18n"}>${esc(t)}</option>`)].join("");
   const chips = j.tags.filter((t) => t.n).slice(0, 12).map((t) => `<button class="hchip ${S.jTag === t.tag ? "on" : ""}" data-jtag="${esc(t.tag)}">
-    <b>${esc(t.tag)}</b> · ${t.n} op. · <span class="${cls(t.pnl)}">${money(t.pnl)}</span> · ${Math.round((t.wins / t.n) * 100)} % ganadoras</button>`).join("");
+    <b ${t.tag === "(sin etiqueta)" ? "" : "data-noi18n"}>${esc(t.tag)}</b> · ${t.n} op. · <span class="${cls(t.pnl)}">${money(t.pnl)}</span> · ${Math.round((t.wins / t.n) * 100)} % ganadoras</button>`).join("");
   const rows = j.trades.map((t) => {
     const key = `${t.mode}:${t.id}`, editing = S.jEdit === key;
     const res = t.status === "closed" ? `<span class="${cls(t.pnl)}">${money(t.pnl)}</span> <span class="muted">(${pct(t.pnl_pct)})</span>` : `<span class="muted">abierta</span>`;
     const main = `<tr class="${editing ? "jediting" : ""}"><td class="mono">${t.day ? dayLabel(t.day) : "—"} ${hm(t.buy_time)}</td><td>${esc(t.bot)}</td>
       <td>${t.side === "CALL" ? "▲" : "▼"} ${fq(t.qty)} ${esc(t.contract)}${t.virtual ? ` <span class="badge">solo aviso</span>` : ""}</td><td class="r mono">${res}</td>
-      <td>${t.tags.map((x) => `<span class="chip">${esc(x)}</span>`).join(" ")}</td>
-      <td class="jnote">${t.note ? esc(t.note) : `<span class="muted">—</span>`}</td>
+      <td>${t.tags.map((x) => `<span class="chip" data-noi18n>${esc(x)}</span>`).join(" ")}</td>
+      <td class="jnote" data-noi18n>${t.note ? esc(t.note) : `<span class="muted">—</span>`}</td>
       <td><button class="btn ghost small" data-jedit="${key}" title="Escribir una nota o poner etiquetas">✎</button></td></tr>`;
     if (!editing) return main;
     return main + `<tr class="jform"><td colspan="7"><div class="jformbox">

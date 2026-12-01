@@ -345,13 +345,8 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
         log.warning("No pude cancelar órdenes pendientes: %s", e)
     CommandListener(tg, lambda: [(t.name, t.store) for t in bots.traders()]).start()  # espera si Telegram no está
 
-    def _events():  # calendario de resultados / IPC / empleo: cada semana, sin frenar el arranque
-        try:
-            from . import events
-            events.refresh_all()
-        except Exception as e:  # noqa: BLE001
-            log.warning("Calendario de eventos no actualizado: %s", e)
-    threading.Thread(target=_events, daemon=True, name="events").start()
+    from .events import keep_fresh  # calendario de resultados / IPC / empleo: cada semana, sin frenar el arranque
+    threading.Thread(target=keep_fresh, daemon=True, name="events").start()
     tg.send("🤖 <b>Paper Desk</b> en marcha (cuenta paper). Escribe /ayuda para ver los comandos.")
 
     current_day: date | None = None

@@ -1465,6 +1465,23 @@ class TestStage5(unittest.TestCase):
         self.assertEqual(acts(_d(2026, 3, 9))[0][0], "open")
         self.assertIn("resultados", CR.describe(rules))
 
+    def test_events_keep_fresh(self):
+        from qqqbots import events
+
+        calls, orig = [], events.refresh_all
+
+        def boom(force=False):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("sin internet")
+        events.refresh_all = boom
+        waits = []
+        try:
+            events.keep_fresh(sleep=waits.append, rounds=3)                      # un fallo no para las siguientes vueltas
+        finally:
+            events.refresh_all = orig
+        self.assertEqual((len(calls), len(waits)), (3, 3))
+
     def test_fred_endpoint(self):
         from qqqbots import events
         from qqqbots.web import create_app

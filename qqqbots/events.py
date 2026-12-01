@@ -154,6 +154,18 @@ def refresh_all(force: bool = False) -> dict:
     return out
 
 
+def keep_fresh(every_s: float = 6 * 3600, sleep=time.sleep, rounds: int | None = None) -> None:
+    """Para el programa en marcha: mira cada 6 h si toca actualizar (refresh_all solo descarga si han pasado 7 días)."""
+    n = 0
+    while rounds is None or n < rounds:
+        try:
+            refresh_all()
+        except Exception as e:  # noqa: BLE001  sin internet, etc.: se vuelve a probar en la siguiente vuelta
+            log.warning("Calendario de eventos no actualizado: %s", e)
+        n += 1
+        sleep(every_s)
+
+
 def summary() -> dict:
     d = load()
     return {"earnings": {k: len(v) for k, v in d.get("earnings", {}).items()}, "cpi": len(d.get("cpi", [])),
