@@ -216,6 +216,9 @@ def _overlays(s, meta: dict, d: date) -> list[dict]:
     return out
 
 
+LEGAL_VERSION = "2026-12"  # si cambia el aviso legal, se vuelve a pedir
+
+
 def _setup_status() -> dict:
     from .connections import status
     return status()
@@ -242,7 +245,7 @@ def register(app: FastAPI, st) -> None:
             "now": now.isoformat(), "market": {k: health.get(k) for k in (
                 "is_open", "next_open", "next_close", "state", "state_text", "last_bar", "alpaca", "telegram",
                 "telegram_error", "updated", "errors", "last_error")},
-            "bots": bots, "alerts": alerts[:6], "setup": _setup_status(),
+            "bots": bots, "alerts": alerts[:6], "setup": _setup_status(), "demo": config.DEMO, "legal": st("system").get_meta("legal") == LEGAL_VERSION,
             "totals": {"capital_now": round(sum(b["capital_now"] for b in bots), 2),
                        "capital_start": round(sum(b["capital_start"] for b in bots), 2),
                        "realized_total": round(sum(b["realized_total"] for b in bots), 2),

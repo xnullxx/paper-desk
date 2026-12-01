@@ -178,6 +178,43 @@ def register(app: FastAPI, st) -> None:
             write_sims(left)
         return {"ok": True}
 
+    @app.post("/api/v2/legal")
+    def legal(body: dict = Body(...)):
+        from .web_noise import LEGAL_VERSION
+        if body.get("accept") is not True:
+            raise HTTPException(400, "Hay que aceptarlo.")
+        s = st("system")
+        s.set_meta("legal", LEGAL_VERSION)
+        s.set_meta("legal_at", datetime.now(config.ET).isoformat())
+        return {"ok": True}
+
+    @app.get("/api/v2/notify-lang")
+    def notify_lang():
+        return {"lang": config.NOTIFY_LANG}
+
+    @app.post("/api/v2/notify-lang")
+    def set_notify_lang(body: dict = Body(...)):
+        if body.get("lang") not in ("es", "en"):
+            raise HTTPException(400, "Idioma no válido.")
+        config.save_env({"NOTIFY_LANG": body["lang"]})
+        return {"lang": config.NOTIFY_LANG}
+
+    @app.get("/api/v2/demo")
+    def demo_status():
+        from . import demo
+        port = demo.running()
+        return {"url": f"http://127.0.0.1:{port}" if port else None}
+
+    @app.post("/api/v2/demo")
+    def demo_start(request: Request):
+        from . import demo
+        if not remote.is_local(request.client.host if request.client else ""):
+            raise HTTPException(403, "La demo solo se abre en el ordenador donde corre el programa.")
+        port = demo.running()
+        if not port:
+            demo.launch()
+        return {"url": f"http://127.0.0.1:{port}" if port else None}
+
     @app.get("/api/v2/backups")
     def backups():
         return {"list": backup.list_backups(), "supervised": os.environ.get("QQQBOTS_SUPERVISED") == "1"}

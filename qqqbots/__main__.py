@@ -4,6 +4,7 @@
   python -m qqqbots supervise        lo mismo, pero lo vuelve a arrancar si se cae o se cuelga (y avisa)
   python -m qqqbots autostart on     arrancar solo (con supervisor) al iniciar sesión en Windows (off / status)
   python -m qqqbots dashboard        solo el panel web
+  python -m qqqbots demo             el panel con datos inventados: sin cuenta, sin claves y sin internet
   python -m qqqbots telegram-setup   detecta tu chat de Telegram y lo guarda en .env
   python -m qqqbots check            comprueba las claves de Alpaca y la cuenta paper
   python -m qqqbots backup           copia de seguridad de los datos ahora (qqqbots_data/backups)
@@ -37,6 +38,9 @@ def main() -> None:
     au.add_argument("action", choices=["on", "off", "status"])
     d = sub.add_parser("dashboard", help="Solo el panel web")
     d.add_argument("--port", type=int, help="Puerto (por defecto el de .env)")
+    dm = sub.add_parser("demo", help="Probarlo con datos inventados (sin cuenta ni claves)")
+    dm.add_argument("--port", type=int, help="Puerto (por defecto, el primero libre desde el 8060)")
+    dm.add_argument("--no-open", action="store_true", help="No abrir el navegador")
     sub.add_parser("telegram-setup", help="Configura el chat de Telegram")
     sub.add_parser("check", help="Comprueba la conexión con Alpaca")
     sub.add_parser("backup", help="Copia de seguridad de los datos ahora")
@@ -45,6 +49,9 @@ def main() -> None:
     rs.add_argument("--yes", action="store_true", help="No preguntar")
     sub.add_parser("plugins", help="Estrategias en Python disponibles")
     a = ap.parse_args()
+    if a.cmd == "demo":  # antes de leer la configuración: carpeta propia y ninguna clave
+        from .demo import prepare_env
+        prepare_env()
     from .logs import setup
     setup(a.cmd)  # cada proceso, su archivo
     logging.getLogger("qqqbots").info("Paper Desk %s · %s", __version__, a.cmd)
@@ -68,6 +75,9 @@ def main() -> None:
             print(r["error"])
         else:
             print(("Arranque automático ACTIVADO" if r["on"] else "Arranque automático desactivado") + f" ({r['file']})")
+    elif a.cmd == "demo":
+        from .demo import run
+        run(a.port, open_browser=not a.no_open)
     elif a.cmd == "dashboard":
         import uvicorn
 

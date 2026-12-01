@@ -26,6 +26,8 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   enlace para saltar al contenido y respeto a «reducir movimiento».
 - Centro de avisos (campana), guía de inicio, glosario con «?» en los términos técnicos, simulaciones guardadas que se
   pueden comparar y restaurar copias de seguridad desde el panel (con reinicio seguro).
+- Modo demo (qqq.cmd demo, o desde el panel): sin cuenta, sin claves y sin internet. Aviso legal y de privacidad al empezar.
+- Hora local en el panel y avisos e informes también en inglés (con comandos /status, /pause…).
 - Riesgo: límites de pérdida por semana y mes y por bot, aviso o bloqueo de apuestas repetidas, reparto del dinero y pausa de
   un bot que se aleja de su simulación. Historial → Día a día: lo que hizo cada bot, lo que se esperaba y por qué difiere.
 - Corrige: lo ganado en «solo avisar» contaba como capital; falsa alarma si dos bots tienen el mismo ETF; una venta que entra a

@@ -42,9 +42,12 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <div class="pop popnotes" id="popNotes" hidden></div>
 <div class="popgl" id="popGl" role="dialog" aria-label="Qué significa" data-noi18n hidden></div>
 <dialog class="dlg" id="glDlg" aria-labelledby="glT"><div class="cardhead"><h2 id="glT">Glosario</h2><div class="spacer"></div><button class="btn small" data-dlgclose>Cerrar</button></div><input class="txt" type="search" id="glQ" placeholder="Buscar un término" aria-label="Buscar un término"><dl id="glList" data-noi18n></dl></dialog>
+<dialog class="dlg" id="legalDlg" aria-labelledby="legalT" data-noi18n></dialog>
 <div class="pop" id="popMenu" hidden>
   <button class="popitem" id="btnGuide"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4 4 10-10"/></svg><span>Guía de inicio</span></button>
   <button class="popitem" id="btnGloss"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.3c-.7.3-1 .8-1 1.7M12 16.6v.1"/></svg><span>Glosario</span></button>
+  <button class="popitem" id="btnDemo" data-demo><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3.5h6M10 3.5v6l-5 8.6a1.6 1.6 0 0 0 1.4 2.4h11.2a1.6 1.6 0 0 0 1.4-2.4L14 9.5v-6M7.5 15h9"/></svg><span>Abrir la demo</span></button>
+  <button class="popitem" id="btnLegal"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 4.5 6.5v5c0 4.3 3.1 7.6 7.5 9 4.4-1.4 7.5-4.7 7.5-9v-5Z"/></svg><span>Aviso legal y privacidad</span></button>
   <div class="popsep"></div>
   <label class="popitem"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/></svg><span>Idioma</span><select class="langsel" id="langSel" aria-label="Idioma / Language"><option value="es">Español</option><option value="en">English</option></select></label>
   <button class="popitem" id="btnTheme"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/></svg><span id="themeText">Tema</span></button>
@@ -52,6 +55,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
   <div class="popsep onlymobile"></div>
   <button class="popitem dangeritem onlymobile" id="btnCloseAll2"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><span>Cerrar todo y pausar los bots</span></button>
 </div>
+<div class="demobar" id="demoBar" hidden><b>Demo</b> <span>Todo es inventado: precios, bots y resultados. No dice nada de lo que ganarías o perderías.</span></div>
 <div class="alerts" id="alerts" role="status" aria-live="polite"></div>
 <div id="contenido" tabindex="-1"></div>
 <div class="setupbar" id="setupBar" hidden></div>
@@ -208,6 +212,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/static/app.js"></script>
+<script src="/static/welcome.js"></script>
 <script src="/static/lab.js"></script>
 <script src="/static/builder.js"></script>
 <script src="/static/conn.js"></script>

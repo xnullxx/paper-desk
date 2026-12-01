@@ -15,6 +15,9 @@ from . import config
 from .store import Store
 
 STATIC = Path(__file__).parent / "static"
+# en la demo no se toca nada de fuera: ni cuentas, ni el arranque de Windows, ni la red
+DEMO_OFF = ("/api/v2/setup", "/api/v2/alerts", "/api/v2/remote", "/api/v2/autostart", "/api/v2/backups", "/api/v2/backup", "/api/v2/hook", "/api/v2/events",
+            "/api/v2/reports/send", "/api/v2/demo", "/api/v2/update", "/api/v2/broker")
 
 
 def is_bot_mode(mode: str | None) -> bool:
@@ -69,6 +72,12 @@ def create_app() -> FastAPI:
         # Otros dispositivos (móvil) solo con el acceso remoto activado y el código de acceso (cookie).
         host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
         path = request.url.path
+        if config.DEMO:
+            from . import demo
+            demo.touch()
+            if request.method != "GET" and path.startswith(DEMO_OFF):
+                from fastapi.responses import JSONResponse
+                return JSONResponse({"detail": "Esto es la demo: aquí no se cambia nada de este ordenador ni se conecta ninguna cuenta."}, status_code=409)
         if path.startswith("/api/v2/hook/") and request.method == "POST":
             return await call_next(request)  # señales de TradingView: llegan de fuera y exigen la clave secreta
         client = request.client.host if request.client else ""

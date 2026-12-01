@@ -23,7 +23,7 @@ const SETS = [
   ["programa", "state", "Estado", "parado marcha version supervisor engine status"], ["programa", "autostart", "Arrancar solo al encender el ordenador", "inicio windows automatico supervisor startup"],
   ["programa", "backups", "Copias de seguridad", "backup restaurar guardar recuperar restore"], ["programa", "logs", "Registro del programa", "log errores fallos"],
   ["movil", "remote", "Abrir el panel desde el móvil (misma Wi-Fi)", "telefono wifi codigo acceso remoto tailscale vpn phone"],
-  ["apariencia", "theme", "Tema", "oscuro claro color dark light"], ["apariencia", "lang", "Idioma", "ingles español english language"],
+  ["apariencia", "theme", "Tema", "oscuro claro color dark light"], ["apariencia", "tz", "Hora que se enseña", "zona horaria local nueva york time zone"], ["avisos", "notifylang", "Idioma de los avisos", "ingles español telegram informes english"], ["apariencia", "lang", "Idioma", "ingles español english language"],
 ];
 
 // Pinta sin perder el foco del teclado (vuelve a la misma fila)
@@ -202,10 +202,12 @@ function renderLook() {
   const seg = (attr, now, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${v === now ? "on" : ""}" aria-pressed="${v === now}" ${attr}="${v}" ${attr === "data-lang" ? "data-noi18n" : ""}>${l}</button>`).join("")}</div>`;
   paint($("#lookCard"), `<div class="cardhead"><h2>Apariencia</h2><span class="muted small">solo en este navegador</span></div>
     <div class="setrow" data-s="theme"><div><b>Tema</b><div class="muted small">«Como el sistema» usa el claro u oscuro de tu ordenador o móvil.</div></div>${seg("data-theme-set", themePref(), [["dark", "Oscuro"], ["light", "Claro"], ["auto", "Como el sistema"]])}</div>
-    <div class="setrow" data-s="lang"><div><b>Idioma</b><div class="muted small">Se traduce el panel; los avisos de Telegram siguen en español.</div></div>${seg("data-lang", I18N_LANG, [["es", "Español"], ["en", "English"]])}</div>`);
+    <div class="setrow" data-s="tz"><div><b>Hora que se enseña</b><div class="muted small">La bolsa va con la hora de Nueva York. Con «mi hora» el panel enseña la tuya; lo que se configura (horas de comprobación, horarios) sigue en Nueva York.</div><div class="small">${zoneMin(TZ_LOCAL, new Date()) === zoneMin("America/New_York", new Date()) ? "Ahora mismo tu hora y la de Nueva York son la misma." : `<span>Las 9:30 de Nueva York son las</span> <b>${mmhh(570 + zoneMin(TZ_LOCAL, new Date()) - zoneMin("America/New_York", new Date()))}</b> <span>tuyas.</span>`}</div></div>${seg("data-tz-set", tzLocalOn() ? "local" : "ny", [["ny", "Nueva York"], ["local", "Mi hora"]])}</div>
+    <div class="setrow" data-s="lang"><div><b>Idioma</b><div class="muted small">El del panel. El de los avisos se elige en «Avisos e informes».</div></div>${seg("data-lang", I18N_LANG, [["es", "Español"], ["en", "English"]])}</div>`);
 }
 $("#lookCard").addEventListener("click", (e) => {
-  const t = e.target.closest("[data-theme-set]"), l = e.target.closest("[data-lang]");
+  const t = e.target.closest("[data-theme-set]"), l = e.target.closest("[data-lang]"), z = e.target.closest("[data-tz-set]");
+  if (z && (z.dataset.tzSet === "local") !== tzLocalOn()) { localStorage.setItem("pd_tz", z.dataset.tzSet); location.reload(); }
   if (t && t.dataset.themeSet !== themePref()) { localStorage.setItem("pd_theme", t.dataset.themeSet); location.reload(); }
   if (l && l.dataset.lang !== I18N_LANG) { localStorage.setItem("pd_lang", l.dataset.lang); location.reload(); }
 });

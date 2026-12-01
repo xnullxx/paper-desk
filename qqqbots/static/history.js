@@ -198,7 +198,7 @@ function renderOpsList() {
     <b ${t.tag === "(sin etiqueta)" ? "" : "data-noi18n"}>${esc(t.tag)}</b> · ${t.n} op. · <span class="${cls(t.pnl)}">${money(t.pnl)}</span> · ${Math.round((t.wins / t.n) * 100)} % ganadoras</button>`).join("");
   const rows = d.rows.map((t) => {
     const key = `${t.mode}:${t.id}`, editing = S.jEdit === key, done = t.status === "closed";
-    const main = `<tr class="${editing ? "jediting" : ""}"><td class="mono" data-l="Cuándo">${t.day ? dayLabel(t.day) : "—"} ${hm(t.buy_time)}</td><td data-l="Bot" data-noi18n>${esc(t.bot)}</td>
+    const main = `<tr class="${editing ? "jediting" : ""}"><td class="mono" data-l="Cuándo">${t.day ? dayLabel(t.day) : "—"} ${showHm(t.buy_time)}</td><td data-l="Bot" data-noi18n>${esc(t.bot)}</td>
       <td data-l="Operación"><span class="chip ${t.side === "CALL" ? "up" : "down"}">${t.side === "CALL" ? "▲" : "▼"} ${esc(t.contract)}</span> <span class="muted mono">${fq(t.qty)}</span>${t.virtual ? ` <span class="badge">solo aviso</span>` : ""}</td>
       <td class="r mono" data-l="Entrada → salida">${usd(t.buy_price)} → ${done ? usd(t.sell_price) : "—"}</td><td data-l="Motivo">${done ? esc(REASON_FULL(t.exit_reason)) : `<span class="muted">abierta</span>`}</td>
       <td class="r mono" data-l="Resultado">${done ? `<b class="${cls(t.pnl)}">${money(t.pnl)}</b> <span class="muted">${pct(t.pnl_pct)}</span>` : "—"}</td>

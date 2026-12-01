@@ -12,6 +12,7 @@ import threading
 from fastapi import Body, FastAPI, HTTPException
 
 from . import config
+from .notify_en import out
 
 log = logging.getLogger("qqqbots")
 _LOCK = threading.Lock()
@@ -129,6 +130,9 @@ def bot_username(token: str) -> str | None:
 
 def status(with_bot: bool = False) -> dict:
     tok = config.TELEGRAM_BOT_TOKEN
+    if config.DEMO:
+        return {"demo": True, "alpaca": {"configured": True, "key": "demo", "paper": True}, "fred": {"key": None},
+                "telegram": {"token": None, "chat": False, "ready": False, "bot": None}}
     return {
         "alpaca": {"configured": config.has_alpaca(), "key": mask(config.ALPACA_API_KEY),
                    "paper": config.ALPACA_PAPER},
@@ -197,8 +201,8 @@ def register(app: FastAPI, st) -> None:
         try:
             chat_id, name = find_chat(token)
             tg_call("sendMessage", token, chat_id=chat_id, parse_mode="HTML",
-                    text="✅ <b>Paper Desk</b> conectado. Aquí llegarán las operaciones, los avisos y el resumen del día. "
-                         "Escribe /ayuda para ver los comandos.")
+                    text=out("✅ <b>Paper Desk</b> conectado. Aquí llegarán las operaciones, los avisos y el resumen del día. "
+                         "Escribe /ayuda para ver los comandos."))
         except SetupError as e:
             fail(e)
         with _LOCK:
@@ -211,7 +215,7 @@ def register(app: FastAPI, st) -> None:
             raise HTTPException(400, "Telegram todavía no está conectado.")
         try:
             tg_call("sendMessage", config.TELEGRAM_BOT_TOKEN, chat_id=config.TELEGRAM_CHAT_ID,
-                    text="🔔 Mensaje de prueba desde el panel: Telegram funciona.")
+                    text=out("🔔 Mensaje de prueba desde el panel: Telegram funciona."))
         except SetupError as e:
             fail(e)
         return {"ok": True}

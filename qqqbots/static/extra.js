@@ -29,7 +29,7 @@ function noteHtml(x, fresh) {
     ? `${x.side === "buy" ? "compró" : "vendió"} <span class="mono">${fq(x.qty)} ${esc(x.contract)}</span> <span>a</span> <span class="mono">${usd(x.price)}</span>${x.side === "sell" ? ` · <b class="mono ${cls(x.pnl)}">${money(x.pnl)}</b> · <span>${esc(x.reason)}</span>` : ""}${x.virtual ? ` <span class="badge">solo aviso</span>` : ""}`
     : `<span>${esc(x.text)}</span>`;
   const link = x.kind === "trade" ? `data-nday="${esc(x.day)}" data-nbot="${esc(x.mode)}"` : x.mode ? `data-ngo="${esc(x.mode)}"` : "";
-  return `<li class="${x.kind} ${fresh ? "fresh" : ""}"><span class="nic" aria-hidden="true">${ic}</span><${link ? "button" : "div"} class="nbody" ${link}>${x.name ? `<b data-noi18n>${esc(x.name)}</b> ` : ""}${body}<time class="muted small">${hm(x.ts)}</time></${link ? "button" : "div"}></li>`;
+  return `<li class="${x.kind} ${fresh ? "fresh" : ""}"><span class="nic" aria-hidden="true">${ic}</span><${link ? "button" : "div"} class="nbody" ${link}>${x.name ? `<b data-noi18n>${esc(x.name)}</b> ` : ""}${body}<time class="muted small">${showHm(x.ts)}</time></${link ? "button" : "div"}></li>`;
 }
 function renderNotes() {
   const rows = (S.notes || []).filter((x) => !S.ntab || x.kind === S.ntab || (S.ntab === "change" && x.kind === "signal")), seen = Date.parse(S.nOpenSeen || 0);

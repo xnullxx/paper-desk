@@ -76,7 +76,7 @@ async function renderDaily() {
     repaint(box, `<div class="sumempty"><b>Todavía no hay ningún resumen.</b><div class="muted">Cada día, unos 25 minutos después del cierre, se repite la sesión con la simulación y se compara con lo que hizo cada bot.</div></div>`);
     return;
   }
-  const i = d.days.indexOf(d.day), side = (x) => (x ? `${x.time} <b>${esc(x.etf)}</b> ${usd(x.buy)} → ${x.out} ${usd(x.sell)} · <b class="${cls(x.pnl)}">${money(x.pnl)}</b>` : `<span class="muted">—</span>`);
+  const i = d.days.indexOf(d.day), side = (x) => (x ? `${showTime(x.time)} <b>${esc(x.etf)}</b> ${usd(x.buy)} → ${showTime(x.out)} ${usd(x.sell)} · <b class="${cls(x.pnl)}">${money(x.pnl)}</b>` : `<span class="muted">—</span>`);
   repaint(box, `<div class="cardhead"><h2>${dayLabel(d.day)}</h2><span class="muted small">lo que hizo cada bot y lo que se esperaba</span><div class="spacer"></div>
       <div class="daynav"><button data-dday="${i > 0 ? d.days[i - 1] : ""}" ${i > 0 ? "" : "disabled"} aria-label="Día anterior" title="Día anterior">◀</button><button data-dday="${i >= 0 && i < d.days.length - 1 ? d.days[i + 1] : ""}" ${i >= 0 && i < d.days.length - 1 ? "" : "disabled"} aria-label="Día siguiente" title="Día siguiente">▶</button></div></div>
     <div class="statgrid opsk"><div><b class="${cls(d.live)}">${money(d.live)}</b><span>real</span></div><div><b class="${cls(d.sim)}">${money(d.sim)}</b><span>esperado (simulación)</span></div><div><b class="${cls(d.live - d.sim)}">${money(d.live - d.sim)}</b><span>diferencia</span></div></div>

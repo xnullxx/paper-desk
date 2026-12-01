@@ -27,8 +27,8 @@ S.ntEdit = { discord: false, email: false };
 S.ntMsg = {};
 const ntMsg = (k) => (S.ntMsg[k] ? `<div class="connmsg ${S.ntMsg[k].ok ? "pos" : "neg"}">${esc(S.ntMsg[k].text)}</div>` : "");
 async function renderNotifyCard() {
-  let a, rep;
-  try { [a, rep] = await Promise.all([api("/api/v2/alerts"), api("/api/v2/reports?kind=week")]); } catch (e) { return; }
+  let a, rep, nl;
+  try { [a, rep, nl] = await Promise.all([api("/api/v2/alerts"), api("/api/v2/reports?kind=week"), api("/api/v2/notify-lang")]); } catch (e) { return; }
   const d = a.discord, m = a.email, rs = rep.settings;
   const editD = !d.url || S.ntEdit.discord, editE = !m.ready || S.ntEdit.email;
   const discord = `<div class="connblock" data-s="discord"><div class="connhead"><span class="dot ${d.url ? "green" : ""}"></span><b>Discord</b>
@@ -58,6 +58,8 @@ async function renderNotifyCard() {
     ${ntMsg("email")}</div>`;
   const reports = `<div class="connblock" data-s="reports"><div class="connhead"><span class="dot ${rs.weekly || rs.monthly ? "green" : ""}"></span><b>Informes</b>
       <span class="muted small">resultado de cada bot, operaciones y ganadoras · por Telegram (y Discord/correo si están conectados)</span></div>
+    <div class="setrow" data-s="notifylang"><div><b>Idioma de los avisos</b><div class="muted small">El de Telegram, Discord, correo, push e informes.</div></div>
+      <div class="seg" role="group" aria-label="Idioma de los avisos" data-noi18n>${[["es", "Español"], ["en", "English"]].map(([k, l]) => `<button class="${nl.lang === k ? "on" : ""}" data-nlang="${k}">${l}</button>`).join("")}</div></div>
     <div class="setrow"><div><b>Informe semanal</b><div class="muted small">Al cierre de la última sesión de la semana.</div></div>
       ${tog(rs.weekly, `data-rep="weekly"`, "Informe semanal")}</div>
     <div class="setrow"><div><b>Informe mensual</b><div class="muted small">Al cierre de la última sesión del mes.</div></div>
@@ -68,6 +70,11 @@ async function renderNotifyCard() {
   $("#notifyCard").innerHTML = `<div class="cardhead"><h2>Más avisos e informes</h2><span class="muted small">además de Telegram</span></div>${discord}${email}${reports}`;
 }
 $("#notifyCard").addEventListener("click", async (e) => {
+  const nlang = e.target.closest("[data-nlang]");
+  if (nlang) {
+    try { await post("/api/v2/notify-lang", { lang: nlang.dataset.nlang }); } catch (err) { toast(err.message, 8000, true); }
+    return renderNotifyCard();
+  }
   const tog = e.target.closest("[data-rep]");
   if (tog) {
     try { await post("/api/v2/reports/settings", { [tog.dataset.rep]: !tog.classList.contains("on") }); } catch (err) { toast(err.message); }

@@ -41,15 +41,17 @@ SMTP_PORT = env("SMTP_PORT")
 SMTP_USER = env("SMTP_USER")
 SMTP_PASSWORD = env("SMTP_PASSWORD")
 ALERT_EMAIL_TO = env("ALERT_EMAIL_TO")
+NOTIFY_LANG = env("NOTIFY_LANG", "es")       # idioma de los avisos e informes: es / en
 PANEL_TOKEN = env("PANEL_TOKEN")             # código para entrar desde otros dispositivos
 REMOTE_ACCESS = env("REMOTE_ACCESS") == "1"  # escuchar en la red de casa (apagado por defecto)
+DEMO = env("QQQBOTS_DEMO") == "1"            # modo demo: mercado inventado, sin cuentas ni claves (demo.py)
 DASHBOARD_HOST = env("DASHBOARD_HOST", "127.0.0.1")
 DASHBOARD_PORT = int(env("DASHBOARD_PORT", "8050"))
 
 # Claves que se pueden poner desde el panel (Ajustes → Conexiones). VERSION sube con cada cambio: el programa en
 # marcha la vigila y vuelve a conectar con las claves nuevas sin reiniciar.
 PANEL_KEYS = ("ALPACA_API_KEY", "ALPACA_SECRET_KEY", "ALPACA_PAPER", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
-              "REMOTE_ACCESS") + OPTIONAL_KEYS
+              "REMOTE_ACCESS", "NOTIFY_LANG") + OPTIONAL_KEYS
 VERSION = 0
 
 
@@ -92,7 +94,7 @@ def save_env(values: dict[str, str]) -> None:
 
 def reload() -> None:
     """Vuelve a leer las claves del entorno (tras save_env)."""
-    global ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_PAPER, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, REMOTE_ACCESS, VERSION
+    global ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPACA_PAPER, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, REMOTE_ACCESS, VERSION, NOTIFY_LANG
     ALPACA_API_KEY = env("ALPACA_API_KEY")
     ALPACA_SECRET_KEY = env("ALPACA_SECRET_KEY")
     ALPACA_PAPER = env("ALPACA_PAPER", "true").lower() != "false"
@@ -101,6 +103,7 @@ def reload() -> None:
     for k in OPTIONAL_KEYS:
         globals()[k] = env(k)
     REMOTE_ACCESS = env("REMOTE_ACCESS") == "1"
+    NOTIFY_LANG = env("NOTIFY_LANG", "es")
     VERSION += 1
 
 # ----------------------------------------------------------------------------- órdenes con fracciones de ETF

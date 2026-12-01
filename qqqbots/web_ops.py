@@ -62,7 +62,7 @@ def register(app: FastAPI, st) -> None:
     @app.get("/api/v2/version")
     def version():
         from . import __version__
-        return {"version": __version__}
+        return {"version": __version__, "demo": config.DEMO}
 
     @app.get("/api/v2/logs")
     def logs(lines: int = 200):

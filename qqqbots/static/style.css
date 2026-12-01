@@ -109,6 +109,10 @@ body:has(#v-crear:not([hidden]) #crEditor:not([hidden])) .toast { bottom: 88px; 
 .dlg dt { margin-top: 16px; font-weight: 600; }
 .dlg dd { margin: 4px 0 0; color: var(--muted); }
 
+.demobar { padding: 8px 32px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+.demobar b { margin-right: 8px; }
+.legal { display: grid; gap: 8px; } .legal h3 { margin-top: 8px; }
+.legalbtns { position: sticky; bottom: -24px; margin: 16px -24px -24px; padding: 12px 24px; background: var(--card); border-top: 1px solid var(--line); }
 /* ---------------------------------------------------------------- avisos de arriba */
 .alerts { display: flex; flex-direction: column; }
 .alerts .alert, .setupbar { margin: 0; padding: 8px 32px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }

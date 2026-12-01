@@ -828,6 +828,184 @@ class TestPanelControls(unittest.TestCase):
         self.assertAlmostEqual(price, 16.0)
         self.assertEqual(br._part, {})
 
+    def test_notifications_in_english(self):
+        """Avisos, comandos e informes en inglés: se generan los de verdad y no queda español."""
+        import re
+        from types import SimpleNamespace as NS
+
+        from qqqbots import livecheck as LC
+        from qqqbots import notify_en as EN
+        from qqqbots import reports, telegram
+        t = datetime(2026, 12, 1, 10, 0, 5, tzinfo=config.ET)
+        row = {"bot": "Alpha", "side": "CALL", "contract": "TQQQ", "qty": 1.5, "buy_price": 50.0, "kind": "noise"}
+        msgs = [telegram.msg_bought(row, t), telegram.msg_bought({**row, "kind": "virtual", "side": "PUT"}, t)]
+        for r in telegram.REASONS:
+            sold = {**row, "sell_price": 51.0, "pnl": 1.5, "pnl_pct": 0.02, "exit_reason": r, "held_s": 5400}
+            msgs += [telegram.msg_sold(sold, t), telegram.msg_sold({**sold, "kind": "virtual"}, t)]
+        s = Store("en_a")
+        s.clear_trades()
+        s.set_meta("desk", "{}")
+        s.update_desk({"paused": True})
+        s.set_status("Alpha", {"position": {"qty": 1, "contract": "TQQQ", "entry": 50.0, "unreal": 1.0, "gain_pct": 0.02}})
+        msgs.append(telegram.status_text([("Alpha", s)]))
+        tg = FakeTg()
+        cl = telegram.CommandListener(tg, lambda: [("Alpha", s)])
+        for c in ("/pause", "/resume", "/close", "/close yes", "/help", "/foo", "/status", "/estado"):
+            cl.handle(c)
+        msgs += tg.sent if hasattr(tg, "sent") else tg.msgs
+        self._trade(NS(store=s, name="Alpha"), "2026-11-30", 5.0)
+        self._trade(NS(store=s, name="Alpha"), "2026-11-30", 5.0, kind="virtual")
+        from datetime import date
+        for kind in ("week", "month"):
+            msgs += [reports.text(reports.build(kind, date(2026, 11, 30), [("Alpha", s), ("Beta", Store("en_b"))]))]
+        why = ["Misma operación: entró un 0.20 % más caro y salió por stop de pérdida y la simulación por cierre del día."]
+        why += [f"La simulación compró TQQQ a las 10:01 y el bot no: {x}." for _, x in LC.SKIPS]
+        why += ["La simulación compró TQQQ a las 10:01 y el bot no tiene ninguna decisión apuntada a esa hora: el programa no estaba en marcha o no le llegaron velas.",
+                "El bot compró TQQQ a las 10:01 y lo cerraste a mano.", "El bot compró TQQQ a las 10:01 y la simulación no: el precio en directo de ese minuto no es idéntico al histórico.",
+                "El bot compró TQQQ y la simulación SQQQ: a esa hora el precio en directo y el histórico cayeron en lados distintos."]
+        msgs += [LC.telegram_text({"bot": "Alpha", "live": {"pnl": 1, "n": 1}, "sim": {"pnl": 2, "n": 2}, "pairs": [{"why": w}]}) for w in why]
+        for k in ("diaria", "semanal", "mensual"):
+            msgs.append(f"⚠️ Límite de pérdida {k} de la cuenta alcanzado (-6.00 $; máximo −5.00 $): vendo todo lo abierto y pauso todos los bots. Esta semana ya no abren más operaciones; después, reactívalos en Ajustes o con /reanudar.")
+            msgs.append(f"⚠️ Alpha: límite de pérdida {k} alcanzado (-6.00 $; máximo −5.00 $): vendo lo que tenga y lo pauso. Los demás bots siguen. Hoy ya no abre más operaciones.")
+        msgs += ["⚠️ Alpha: abre una apuesta repetida. Beta ya tiene TQQQ y es la misma apuesta (QQQ y SOXX se mueven casi igual): si va mal, pierden los dos a la vez.",
+                 "⚠️ Alpha: abre una apuesta repetida. Beta ya tiene TQQQ y es la misma apuesta (el mismo mercado): si va mal, pierden los dos a la vez.",
+                 "⚠️ No cuadra la posición de TQQQ: en Alpaca hay 2 y los bots suman 1. Revísalo en Alpaca.", "⚠️ Las posiciones vuelven a cuadrar con Alpaca.",
+                 "⚠️ Alpha: lo pauso porque se aleja de su simulación. En los últimos 6 días con operaciones lleva -12.00 $ y la simulación +3.00 $ (-15.0 % del capital; máximo −10 %). Mira el resumen de cada día en Historial antes de reactivarlo.",
+                 "⚠️ Recuperado: el programa vuelve a funcionar con normalidad.", "⚠️ 3 errores seguidos en el programa (¿Alpaca?). Último: X", "⚠️ No llegan velas nuevas desde hace 5 min (última: 10:30 Nueva York).",
+                 "⚠️ Todavía no hay velas de hoy (5 min después de la apertura).", "⚠️ Las velas vuelven a llegar.", "⚠️ Al arrancar: cancelé 2 orden(es) que habían quedado abiertas.", "⚠️ Conectado a la cuenta de Alpaca nueva.",
+                 "⚠️ No pude hacer la copia de seguridad diaria: X", "⚠️ Alpha: error (los demás bots siguen): ValueError: X", "⚠️ Alpha: 2 TQQQ del 2026-11-30 siguen en Alpaca. Revísalo.", "⚠️ Alpha: Alpaca rechazó la compra de TQQQ (X).",
+                 "⚠️ Alpha: no pude vender 2 TQQQ (cierre del día). Lo vuelvo a intentar.", "⚠️ Alpha: Alpaca no aceptó la orden de stop (X). El programa sigue vigilando el stop.",
+                 "⚠️ Paper Desk se cerró con un error (código 1). Lo vuelvo a arrancar en 5 s (reinicio nº 1).", "⚠️ Paper Desk no da señales de vida desde hace 4 min. Lo vuelvo a arrancar en 5 s (reinicio nº 2).",
+                 "🤖 <b>Paper Desk</b> en marcha (cuenta paper). Escribe /ayuda para ver los comandos.", "🔔 Mensaje de prueba desde el panel: Telegram funciona.",
+                 "📊 <b>Alpha</b> hoy: 2 operaciones · <b>+$1.00</b>\nCapital para la próxima sesión: <b>$101.00</b> (reinvierte)", "🔬 <b>Resumen de hoy: lo que hizo y lo que se esperaba</b>"]
+        msgs += [f"🧯 <b>Alpha</b>: {x}" for x in telegram.COMMAND_RESULTS.values()]
+        msgs.append("⚠️ La vela diaria de QQQ (500.00–510.00) no coincide con la sesión de 9:30 a 16:00 (501.00–509.00). Los bots con reglas de días anteriores pueden decidir distinto que en la simulación.")
+        es = re.compile(r"[áéíóúñ¿¡]|\b(de|del|el|la|las|los|que|una|por|para|con|hoy|esta|este|más|su|al|ha|lo|se|ganadoras|operaci\w+)\b", re.I)
+        left = [(m, EN.translate(m)) for m in msgs if es.search(re.sub(r"/\w+", "", EN.translate(m)))]
+        self.assertEqual(left, [])
+        self.assertEqual(EN.out("COMPRA"), "COMPRA")             # en español no se toca nada
+        from unittest import mock
+        with mock.patch.object(config, "NOTIFY_LANG", "en"):
+            self.assertIn("BOUGHT", EN.out(msgs[0]))
+            t2 = telegram.Telegram(token="", chat_id="", store=s)
+            t2.send("⚠️ Las velas vuelven a llegar.")
+            self.assertIn("Candles are arriving", s.events(1)[0]["text"])
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/notify-lang"]({"lang": "fr"})
+
+    def test_legal_notice(self):
+        from fastapi import HTTPException
+
+        Store("system").set_meta("legal", "")
+        self.assertFalse(self.get["/api/v2/overview"]()["legal"])
+        for bad in ({}, {"accept": "true"}, {"accept": 1}):
+            with self.assertRaises(HTTPException):
+                self.post["/api/v2/legal"](bad)
+        self.post["/api/v2/legal"]({"accept": True})
+        self.assertTrue(self.get["/api/v2/overview"]()["legal"])
+
+    def test_demo_market(self):
+        """Demo: el mismo mercado en cada arranque, añadir días no cambia los anteriores y los ETFs siguen a su índice."""
+        from datetime import date
+
+        from qqqbots.demo import Market
+
+        a, b = Market(date(2026, 11, 20)), Market(date(2026, 11, 30))
+        for sym in ("QQQ", "TQQQ", "SQQQ", "SPY"):
+            x, y = a.day(sym, date(2026, 10, 15)), b.day(sym, date(2026, 10, 15))
+            self.assertEqual((x.c, x.v), (y.c, y.v), sym)
+            self.assertTrue(all(lo <= c <= h and lo > 0 for lo, c, h in zip(x.l, x.c, x.h)))
+        q, t, s = (b.day(m, date(2026, 10, 15)) for m in ("QQQ", "TQQQ", "SQQQ"))
+        r = q.c[-1] / q.c[0] - 1
+        self.assertAlmostEqual(t.c[-1] / t.c[0] - 1, 3 * r, delta=abs(r) * 0.6 + 0.004)
+        self.assertAlmostEqual(s.c[-1] / s.c[0] - 1, -3 * r, delta=abs(r) * 0.6 + 0.004)
+        self.assertIsNone(b.day("QQQ", date(2026, 10, 17)))      # sábado
+        d = b.daily("QQQ")
+        self.assertEqual(len(d), len(b.days))
+        self.assertGreater(min(v[2] for v in d.values()), 0)
+
+    def test_demo_runs_without_network_or_keys(self):
+        """La demo entera en otro proceso, con la red cortada y claves en el entorno: no las ve, no se conecta y opera."""
+        import json
+        import os
+        import subprocess
+        import sys
+
+        code = """
+import os, sys, json, socket
+from qqqbots.demo import prepare_env
+prepare_env()
+real = socket.socket.connect
+def no(self, addr):
+    if isinstance(addr, tuple) and addr[0] not in ("127.0.0.1", "::1"):
+        raise AssertionError("red: %r" % (addr,))
+    return real(self, addr)
+socket.socket.connect = no
+from datetime import datetime
+from qqqbots import config, demo
+mk = demo.prepare()
+e = demo.Engine(mk)
+e.rnd.random = lambda: 0.0
+now = datetime.now(config.ET)
+for _ in range(3):
+    e.step(now)
+from qqqbots.web import create_app
+from qqqbots.store import Store
+app = create_app()
+get = {r.path: r.endpoint for r in app.routes if "GET" in (getattr(r, "methods", None) or ())}
+post = {r.path: r.endpoint for r in app.routes if "POST" in (getattr(r, "methods", None) or ())}
+ov = get["/api/v2/overview"]()
+cb = next(b["mode"] for b in ov["bots"] if b["mode"].startswith("cb_"))
+sim = post["/api/v2/custom/{bot_id}/simulate"](cb, {"period": "6m", "costs": "realista"})
+print("JSON" + json.dumps({"key": config.ALPACA_API_KEY, "tok": config.TELEGRAM_BOT_TOKEN, "demo": ov["demo"], "bots": len(ov["bots"]),
+    "pos": sum(b["position"] is not None for b in ov["bots"]), "n": sum(b["stats"]["n"] for b in ov["bots"]), "setup": ov["setup"]["alpaca"]["configured"],
+    "dir": str(config.DATA_DIR), "simn": sim["result"]["n"], "daily": len(get["/api/v2/daily"]()["days"]), "total": get["/api/v2/summary"]()["days"]}), flush=True)
+os._exit(0)
+"""
+        d = tempfile.mkdtemp()
+        env = {**os.environ, "QQQBOTS_DEMO_DIR": d, "ALPACA_API_KEY": "PKSECRETA", "TELEGRAM_BOT_TOKEN": "1:abc", "PYTHONIOENCODING": "utf-8"}
+        r = subprocess.run([sys.executable, "-X", "utf8", "-c", code], cwd=str(Path(__file__).resolve().parent.parent), env=env, capture_output=True, timeout=150)
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertIn("JSON", out, r.stderr.decode("utf-8", "replace")[-1500:])
+        x = json.loads(out.split("JSON", 1)[1])
+        self.assertEqual((x["key"], x["tok"], x["demo"], x["setup"]), ("", "", True, True))
+        self.assertEqual((x["bots"], x["pos"]), (3, 3))          # con el azar a favor, los tres han comprado
+        self.assertGreater(x["n"], 50)
+        self.assertGreater(x["simn"], 5)
+        self.assertEqual((x["daily"], x["dir"]), (8, d))
+        self.assertNotIn("red:", r.stderr.decode("utf-8", "replace"))
+
+    def test_demo_refuses_to_touch_the_computer(self):
+        from unittest import mock
+
+        from qqqbots import web
+
+        import asyncio
+
+        app = web.create_app()
+
+        def call(method, path):
+            sent = []
+
+            async def go():
+                async def receive():
+                    return {"type": "http.request", "body": b"{}", "more_body": False}
+
+                async def send(m):
+                    sent.append(m)
+                await app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "path": path, "raw_path": path.encode(), "query_string": b"",
+                           "root_path": "", "scheme": "http", "headers": [(b"host", b"127.0.0.1:8050"), (b"content-type", b"application/json")],
+                           "client": ("127.0.0.1", 5000), "server": ("127.0.0.1", 8050)}, receive, send)
+            asyncio.run(go())
+            return sent[0]["status"], b"".join(m.get("body", b"") for m in sent[1:])
+
+        with mock.patch.object(config, "DEMO", True):
+            for path in ("/api/v2/setup/alpaca", "/api/v2/autostart", "/api/v2/remote", "/api/v2/backups/restore", "/api/v2/alerts/discord", "/api/v2/demo"):
+                self.assertEqual(call("POST", path)[0], 409, path)
+            self.assertIn(b'"demo":true', call("GET", "/api/v2/version")[1])
+        self.assertIn(b'"demo":false', call("GET", "/api/v2/version")[1])
+
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""
         import re

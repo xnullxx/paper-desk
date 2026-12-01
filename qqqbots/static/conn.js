@@ -10,13 +10,13 @@ S.connMsg = {};
 function renderSetupBar() {
   const su = S.ov && S.ov.setup, bar = $("#setupBar");
   const skip = su && su.alpaca.configured && localStorage.getItem("pd_skip_tg") === "1";  // Telegram es opcional: se puede ocultar
-  if (!su || S.view === "ajustes" || skip) { bar.hidden = true; return; }
+  if (!su || S.ov.demo || S.view === "ajustes" || skip) { bar.hidden = true; return; }
   let html = "";
   if (!su.alpaca.configured) html = `<b>Falta conectar tu cuenta de Alpaca</b>: sin ella los bots no pueden operar.`;
   else if (!su.telegram.ready) html = `Telegram sin conectar (opcional): no te llegarán avisos al móvil.`;
   bar.hidden = !html;
   bar.classList.toggle("warn", !su.alpaca.configured);
-  if (html) bar.innerHTML = `<span>${html}</span><span class="btnrow"><button class="btn small primary" data-goset>Conectar</button>${su.alpaca.configured ? `<button class="btn small ghost" data-skiptg>No mostrar más</button>` : ""}</span>`;
+  if (html) bar.innerHTML = `<span>${html}</span><span class="btnrow">${su.alpaca.configured ? "" : `<button class="btn small" data-demo>Probar la demo</button>`}<button class="btn small primary" data-goset>Conectar</button>${su.alpaca.configured ? `<button class="btn small ghost" data-skiptg>No mostrar más</button>` : ""}</span>`;
 }
 $("#setupBar").addEventListener("click", (e) => {
   if (e.target.closest("[data-goset]")) goSec("conexiones", S.ov.setup.alpaca.configured ? "telegram" : "alpaca");

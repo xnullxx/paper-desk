@@ -103,7 +103,7 @@ function chartTip(box, chart, list) {
   tip.className = "tip";
   tip.hidden = true;
   box.append(tip);
-  const when = (t) => { const d = typeof t === "string" ? new Date(t + "T12:00:00Z") : typeof t === "number" ? new Date(t * 1000) : new Date(Date.UTC(t.year, t.month - 1, t.day, 12)); return d.toLocaleDateString(I18N_LANG === "en" ? "en-US" : "es-ES", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) + (typeof t === "number" ? ` ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}` : ""); };
+  const when = (t) => { const d = typeof t === "string" ? new Date(t + "T12:00:00Z") : typeof t === "number" ? new Date(t * 1000) : new Date(Date.UTC(t.year, t.month - 1, t.day, 12)); return d.toLocaleDateString(I18N_LANG === "en" ? "en-US" : "es-ES", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) + (typeof t === "number" ? ` ${chartHm(t)}` : ""); };
   chart.subscribeCrosshairMove((p) => {
     if (!p.time || !p.point || p.point.x < 0 || p.point.y < 0 || p.point.x > box.clientWidth) { tip.hidden = true; return; }
     const rows = list().map((x) => { const d = x.s && p.seriesData.get(x.s), v = d && (d.value ?? d.close); return v == null ? "" : `<div class="trow"><i style="background:${x.color}"></i><span data-noi18n>${esc(x.name)}</span><b>${x.f(v)}</b></div>`; }).join("");

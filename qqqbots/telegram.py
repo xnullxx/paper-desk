@@ -56,7 +56,8 @@ class Telegram:
         return bool(self.token and self.chat_id)
 
     def send(self, text: str) -> None:
-        text = f"{self.prefix}{text}"
+        from .notify_en import out
+        text = out(f"{self.prefix}{text}")
         if self.store:
             self.store.event("telegram", "telegram", text)
         if self.enabled:
@@ -190,6 +191,7 @@ class CommandListener(threading.Thread):
         super().__init__(daemon=True, name="tg-commands")
         self.tg = notifier
         self.bots_fn = bots_fn
+        self._lang = None
 
     # el bot y el chat pueden cambiar desde el panel: se leen en cada vuelta
     @property
@@ -208,9 +210,14 @@ class CommandListener(threading.Thread):
                 time.sleep(3)
                 continue
             try:
-                if active != (self.token, self.chat_id):
-                    active, offset = (self.token, self.chat_id), None
-                    _call("setMyCommands", self.token, commands=[{"command": c, "description": d} for c, d in COMMANDS])
+                if active != (self.token, self.chat_id) or self._lang != config.NOTIFY_LANG:
+                    if active != (self.token, self.chat_id):
+                        offset = None
+                    active = (self.token, self.chat_id)
+                    from .notify_en import COMMANDS as EN
+                    from .notify_en import english
+                    self._lang = config.NOTIFY_LANG
+                    _call("setMyCommands", self.token, commands=[{"command": c, "description": d} for c, d in (EN if english() else COMMANDS)])
                 if offset is None:  # descarta lo escrito antes de arrancar (no repetir un /cerrar viejo)
                     res = _call("getUpdates", self.token, offset=-1)["result"]
                     offset = res[-1]["update_id"] + 1 if res else 0
@@ -234,7 +241,9 @@ class CommandListener(threading.Thread):
 
     def handle(self, text: str) -> None:
         parts = text.split()
+        from .notify_en import ALIASES
         cmd = parts[0][1:].split("@")[0].lower()
+        cmd = ALIASES.get(cmd, cmd)  # /status, /pause… valen siempre
         bots = self.bots_fn()
         if cmd == "estado":
             reply = status_text(bots)
@@ -249,7 +258,7 @@ class CommandListener(threading.Thread):
                 store.event("desk", "cmd", "reanudar (telegram)")
             reply = "▶️ <b>Reanudado.</b> Los bots pueden volver a abrir operaciones."
         elif cmd == "cerrar":
-            if len(parts) > 1 and parts[1].lower() in ("si", "sí"):
+            if len(parts) > 1 and parts[1].lower() in ("si", "sí", "yes"):
                 for name, store in bots:
                     store.update_desk({"paused": True})
                     store.push_command("flatten", src="telegram")

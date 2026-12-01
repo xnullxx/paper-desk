@@ -62,7 +62,9 @@ def _health_age() -> float | None:
 
 def _notify(text: str) -> None:
     try:
+        from .notify_en import out
         from .telegram import _call
+        text = out(text)
         if config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID:
             _call("sendMessage", config.TELEGRAM_BOT_TOKEN, chat_id=config.TELEGRAM_CHAT_ID, text=text)
     except Exception as e:  # noqa: BLE001
