@@ -152,8 +152,8 @@ class NoiseTrader:
         ds = self.ds
         if not ds.compound:
             return float(ds.capital)
-        done = sum(t["pnl"] or 0 for t in self.store.trades() if t["status"] == "closed" and t["bot"] == self.name)
-        return round(float(ds.capital) + done, 2)
+        from .limits import realized  # lo ganado en "solo avisar" no es dinero: no cuenta al operar (ni al revés)
+        return round(float(ds.capital) + realized(self.store, self.name, virtual=self.virtual), 2)
 
     def alert(self, text: str, now: datetime | None = None) -> None:
         self.store.event("desk", "alert", text, now)
@@ -335,6 +335,7 @@ class NoiseTrader:
         if not qty:
             self._log(now, label, side, f"blocked: capital ${self.capital:.2f} below $1 order")
             return
+        self.opening_side = side  # para saber si otro bot ya tiene la misma apuesta
         why = self.risk_gate(self, qty * ask) if self.risk_gate else None
         if why:
             self.blocked = why
@@ -494,6 +495,7 @@ class NoiseTrader:
 
     # ------------------------------------------------------------------ vigilancia y estado
     def reconcile(self) -> None:
+        """Solo este bot. El programa usa Bots.reconcile, que suma los de todos (dos bots pueden tener el mismo ETF)."""
         if self.virtual or (self.position and self.position.get("virtual")):
             return
         mine_syms = {s for pair in self.spec["pairs"].values() for s in pair}
@@ -506,7 +508,8 @@ class NoiseTrader:
 
     def today_stats(self, day: date | None = None) -> dict:
         d = (day or self.day or datetime.now(config.ET).date()).isoformat()
-        tr = [t for t in self.store.trades(d, d) if t["bot"] == self.name and t["status"] == "closed"]
+        tr = [t for t in self.store.trades(d, d) if t["bot"] == self.name and t["status"] == "closed"
+              and (t["kind"] == "virtual") == self.virtual]
         return {"pnl": round(sum(t["pnl"] or 0 for t in tr), 2), "trades": len(tr),
                 "wins": sum(1 for t in tr if (t["pnl"] or 0) > 0), "losses": sum(1 for t in tr if (t["pnl"] or 0) <= 0)}
 

@@ -12,15 +12,25 @@ function renderRisk() {
   const o = S.ops;
   if (!o) return;
   const r = o.risk, cap = S.ov.totals.capital_now;
-  const lim = r.max_daily_loss ? `${money(o.today_pnl)} de −${usd(r.max_daily_loss, 0)}` : money(o.today_pnl);
+  const lossRow = (key, kind, title, help, now) => {
+    const v = r[key], p = (o.pnl || {})[kind] ?? (kind === "day" ? o.today_pnl : 0);
+    return `<div class="setrow" data-s="${key}"><div><b>${title}</b><div class="muted small">${help}</div><div class="small"><span>${now}</span> <span class="${cls(p)}">${v ? `${money(p)} de −${usd(v, 0)}` : money(p)}</span></div>${share(v)}${bar(-p, v)}</div>
+      <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="${key}" value="${v}" aria-label="${title}"><span class="muted">$</span></span></div>`;
+  };
   const share = (v) => (v && cap ? `<div class="muted small full">${usd(v, 0)} es el ${+((v / cap) * 100).toFixed(1)} % del capital de los bots.</div>` : "");
   const bar = (v, max) => (max ? `<div class="meter" aria-hidden="true"><i class="${v / max >= 0.8 ? "hot" : ""}" style="width:${Math.max(0, Math.min(100, (v / max) * 100)).toFixed(0)}%"></i></div>` : "");
   paint($("#riskCard"), `<div class="cardhead"><h2>Riesgo</h2><span class="muted small">para toda la cuenta, sumando todos los bots</span></div>
+    ${(o.tripped_periods || []).filter((k) => k !== "day").map((k) => `<div class="alert">⛔ <span>${k === "week" ? "Esta semana se alcanzó el límite de pérdida de la cuenta: los bots no abren más operaciones hasta la semana que viene." : "Este mes se alcanzó el límite de pérdida de la cuenta: los bots no abren más operaciones hasta el mes que viene."}</span></div>`).join("")}
     ${o.tripped ? `<div class="alert">⛔ Hoy se alcanzó el límite de pérdida de la cuenta: se vendió todo y los bots no abren más operaciones hasta mañana.</div>` : ""}
-    <div class="setrow" data-s="max_daily_loss"><div><b>Pérdida máxima del día</b><div class="muted small">Si la suma de todos los bots (cerrado + abierto) pierde esto en un día, vende todo y los pausa. 0 = sin límite.</div><div class="small">Hoy: <span class="${cls(o.today_pnl)}">${lim}</span></div>${share(r.max_daily_loss)}${bar(-o.today_pnl, r.max_daily_loss)}</div>
-      <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="max_daily_loss" value="${r.max_daily_loss}" aria-label="Pérdida máxima del día"><span class="muted">$</span></span></div>
+    ${lossRow("max_daily_loss", "day", "Pérdida máxima del día", "Si la suma de todos los bots (cerrado + abierto) pierde esto en un día, vende todo y los pausa. 0 = sin límite.", "Hoy:")}
+    ${lossRow("max_weekly_loss", "week", "Pérdida máxima de la semana", "Igual, sumando desde el lunes. Al llegar no se abre nada más hasta la semana siguiente (o hasta que subas el límite). 0 = sin límite.", "Esta semana:")}
+    ${lossRow("max_monthly_loss", "month", "Pérdida máxima del mes", "Igual, sumando desde el día 1. Al llegar no se abre nada más hasta el mes siguiente (o hasta que subas el límite). 0 = sin límite.", "Este mes:")}
     <div class="setrow" data-s="max_exposure"><div><b>Dinero invertido a la vez, como máximo</b><div class="muted small">Ningún bot abre una operación si con ella se pasaría de esta cantidad entre todos. 0 = sin límite.</div><div class="small">Ahora: ${usd(o.invested)}</div>${share(r.max_exposure)}${bar(o.invested, r.max_exposure)}</div>
       <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="max_exposure" value="${r.max_exposure}" aria-label="Dinero invertido a la vez, como máximo"><span class="muted">$</span></span></div>
+    <div class="setrow" data-s="same_bet"><div><b>Apuestas repetidas</b><div class="muted small">Qué hacer si un bot va a abrir algo que gana y pierde igual que lo que ya tiene otro (el mismo mercado, o dos que se mueven casi a la vez): nada, avisar o no dejarle abrir.</div></div>
+      <div class="seg" role="group" aria-label="Apuestas repetidas">${[["nada", "Nada"], ["avisar", "Avisar"], ["bloquear", "No abrir"]].map(([k, l]) => `<button class="${r.same_bet === k ? "on" : ""}" data-risk-set="same_bet" data-v="${k}">${l}</button>`).join("")}</div></div>
+    <div class="setrow" data-s="drift_pct"><div><b>Pausar un bot que se aleja de su simulación</b><div class="muted small">Tras el cierre compara sus últimos 10 días con operaciones con la simulación. Si va peor que ella por más de este % de su capital, lo pausa y te avisa. Hacen falta al menos 5 días. 0 = apagado.</div></div>
+      <span class="numwrap"><input class="num" type="number" min="0" max="100" step="1" data-risk="drift_pct" value="${r.drift_pct}" aria-label="Pausar un bot que se aleja de su simulación"><span class="muted">%</span></span></div>
     <div class="setrow" data-s="server_stops"><div><b>Dejar también el stop puesto en Alpaca</b><div class="muted small">Además de vigilarlo el programa, deja una orden stop en Alpaca al comprar: si el ordenador o el programa se apagan, el stop de pérdida se ejecuta igual. (No cubre la venta al final del día.) Si Alpaca no la acepta, avisa y el programa sigue vigilándolo como siempre.</div></div>
       ${tog(r.server_stops, `data-risk-tog="server_stops"`, "Dejar también el stop puesto en Alpaca")}</div>
     <p class="muted small">Los límites de cada bot (stop, operaciones al día…) están en su estrategia: <a href="#ajustes/bots">Bots</a>.</p>`);
@@ -76,9 +86,9 @@ $("#riskCard").addEventListener("change", async (e) => {
   renderOps();
 });
 $("#riskCard").addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-risk-tog]");
+  const t = e.target.closest("[data-risk-tog],[data-risk-set]");
   if (!t) return;
-  try { await post("/api/v2/risk", { [t.dataset.riskTog]: !t.classList.contains("on") }); }
+  try { await post("/api/v2/risk", t.dataset.riskSet ? { [t.dataset.riskSet]: t.dataset.v } : { [t.dataset.riskTog]: !t.classList.contains("on") }); }
   catch (err) { toast("No se pudo: " + err.message, 8000, true); }
   renderOps();
 });

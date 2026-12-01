@@ -14,7 +14,8 @@ const SETS = [
   ["bots", "bot-paused", "Operando", "pausa pausar reanudar parar bots pause"], ["bots", "bot-compound", "Reinvertir ganancias", "interes compuesto compound"],
   ["bots", "bot-signals", "Solo avisar (no operar)", "señales virtual signals"], ["bots", "bot-capital", "Capital inicial", "dinero invertir money"],
   ["bots", "bot-strategy", "Estrategia", "configurar reglas stop horas simular rules"],
-  ["riesgo", "max_daily_loss", "Pérdida máxima del día", "limite riesgo stop diario loss"], ["riesgo", "max_exposure", "Dinero invertido a la vez, como máximo", "exposicion limite exposure"],
+  ["riesgo", "max_daily_loss", "Pérdida máxima del día", "limite riesgo stop diario loss"], ["riesgo", "max_weekly_loss", "Pérdida máxima de la semana", "limite semanal weekly loss"], ["riesgo", "max_monthly_loss", "Pérdida máxima del mes", "limite mensual monthly loss"], ["riesgo", "same_bet", "Apuestas repetidas", "correlacion mismo mercado same bet"], ["riesgo", "drift_pct", "Pausar un bot que se aleja de su simulación", "desviacion drift"], ["riesgo", "allocation", "Cómo repartir", "reparto dinero capital allocation"],
+  ["bots", "bot-limits", "Límites de pérdida de este bot", "limite diario semanal mensual bot loss"], ["riesgo", "max_exposure", "Dinero invertido a la vez, como máximo", "exposicion limite exposure"],
   ["riesgo", "server_stops", "Dejar también el stop puesto en Alpaca", "orden stop servidor apagado server"],
   ["avisos", "browser", "Avisos en este navegador", "sonido notificaciones ventana sound"], ["avisos", "discord", "Discord", "webhook canal"],
   ["avisos", "email", "Correo", "smtp gmail mail email"], ["avisos", "reports", "Informes", "semanal mensual resumen weekly monthly"],
@@ -54,7 +55,7 @@ async function renderSec() {
   const idle = (id) => !halfTyped($(id));
   if (S.setSec === "conexiones" && idle("#conn")) await renderConn();
   else if (S.setSec === "bots" && idle("#setGrid")) renderSetBots();
-  else if (S.setSec === "riesgo" && idle("#riskCard")) renderRisk();
+  else if (S.setSec === "riesgo") { if (idle("#riskCard")) renderRisk(); await renderAlloc(); }
   else if (S.setSec === "avisos") { renderBrowserAlerts(); if (idle("#notifyCard")) await renderNotifyCard(); }
   else if (S.setSec === "programa") await renderSys();
   else if (S.setSec === "movil") await renderRemoteCard();
@@ -90,7 +91,7 @@ function secState(sec) {  // [color, texto]
     const off = bots.filter((b) => b.settings.paused).length;
     return off ? ["yellow", `${off} en pausa`] : bots.length ? ["green", `${bots.length} operando`] : ["", "ninguno"];
   }
-  if (sec === "riesgo" && o) return o.tripped ? ["red", "límite alcanzado hoy"] : o.risk.max_daily_loss || o.risk.max_exposure ? ["green", "con límites"] : ["yellow", "sin límites"];
+  if (sec === "riesgo" && o) return o.tripped ? ["red", "límite alcanzado hoy"] : (o.tripped_periods || []).length ? ["red", "límite alcanzado"] : o.risk.max_daily_loss || o.risk.max_weekly_loss || o.risk.max_monthly_loss || o.risk.max_exposure ? ["green", "con límites"] : ["yellow", "sin límites"];
   if (sec === "avisos" && su) return su.telegram.ready ? ["green", "por Telegram"] : S.notify ? ["green", "en el navegador"] : ["yellow", "sin avisos"];
   if (sec === "programa" && S.ov) return engineDown() ? ["red", "parado"] : o && !o.supervised ? ["yellow", "sin supervisor"] : o && !o.autostart.on ? ["yellow", "sin arranque automático"] : ["green", "en marcha"];
   if (sec === "movil" && S.remote) return S.remote.enabled ? ["green", "activado"] : ["", "apagado"];
@@ -152,6 +153,7 @@ function renderSetBots() {
     ${row("bot-compound", "Reinvertir ganancias", "Cada día opera con el capital inicial más todo lo ganado o perdido. Apagado: siempre con el capital inicial.", sw("compound", b.settings.compound, "Reinvertir ganancias"))}
     ${row("bot-signals", "Solo avisar (no operar)", "Decide exactamente igual pero no envía órdenes: te avisa por Telegram de cada compra y venta que haría, para operar a mano o vigilarlo antes de dejarle el dinero. Sus operaciones salen como virtuales.", sw("signals_only", b.settings.signals_only, "Solo avisar (no operar)"))}
     ${row("bot-capital", "Capital inicial", `Ahora opera con ${usd(b.capital_now)}${b.settings.compound ? " (inicial + resultado acumulado)" : ""}.`, `<span class="numwrap"><input class="num" type="number" min="10" max="1000000" step="10" value="${b.settings.capital}" data-capnum="${esc(b.mode)}" aria-label="Capital inicial"><span class="muted">$</span></span>`)}
+    ${botLimits(b)}
     ${b.kind === "custom" ? row("bot-strategy", "Reglas", "Este bot lo creaste tú: sus reglas se cambian en su editor.", `<a class="btn" href="#crear/${esc(b.mode)}">Editar reglas</a>`)
       : `<div class="setrow" data-s="bot-strategy:${esc(b.mode)}"><div><b>Estrategia</b> ${b.cfg_changed ? `<span class="badge custom">personalizada</span>` : `<span class="badge">por defecto</span>`}<div class="muted small">${esc(b.rules)}</div></div>
         <button class="btn primary" data-cf-open="${esc(b.mode)}">Configurar estrategia</button></div>`}</div>

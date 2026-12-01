@@ -151,6 +151,7 @@ def bot_summary(s, mode: str, now: datetime) -> dict:
     ds = s.get_desk()
     trades = [t for t in s.trades() if t["bot"] == name]
     closed = [t for t in trades if t["status"] == "closed"]
+    closed = [t for t in closed if (t["kind"] == "virtual") == ds.signals_only]  # dinero o virtual, nunca mezclados
     realized = round(sum(t["pnl"] or 0 for t in closed), 2)
     st = s.statuses().get(name, {})
     today = now.date().isoformat()
@@ -164,7 +165,8 @@ def bot_summary(s, mode: str, now: datetime) -> dict:
         "color": spec["color"], "rules": meta["rules"], "cfg": meta["cfg"], "cfg_changed": meta["cfg_changed"],
         "day_note": st.get("day_note"), "sides": st.get("sides"),
         "settings": {"paused": ds.paused, "compound": ds.compound, "capital": ds.capital,
-                     "signals_only": ds.signals_only},
+                     "signals_only": ds.signals_only, "max_loss_day": ds.max_loss_day, "max_loss_week": ds.max_loss_week,
+                     "max_loss_month": ds.max_loss_month},
         "capital_start": ds.capital, "capital_now": capital_now, "capital_today": st.get("capital") or capital_now,
         "realized_total": realized, "today_realized": round(today_closed, 2), "unrealized": round(unreal, 2),
         "position": pos, "zone": st.get("zone"), "zones": st.get("zones") or [], "und_price": st.get("und_price"),

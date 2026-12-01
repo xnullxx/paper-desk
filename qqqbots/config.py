@@ -133,6 +133,9 @@ class DeskSettings:
     capital: float = 100.0           # capital inicial
     compound: bool = True            # capital del día = inicial + todo lo ganado o perdido hasta ayer
     signals_only: bool = False       # solo avisar: decide igual pero no envía órdenes (operaciones virtuales)
+    max_loss_day: float = 0.0        # límites de pérdida de este bot (0 = sin límite): al llegar, vende y se pausa
+    max_loss_week: float = 0.0
+    max_loss_month: float = 0.0
 
     @classmethod
     def from_dict(cls, d: dict) -> "DeskSettings":

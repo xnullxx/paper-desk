@@ -26,6 +26,10 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   enlace para saltar al contenido y respeto a «reducir movimiento».
 - Centro de avisos (campana), guía de inicio, glosario con «?» en los términos técnicos, simulaciones guardadas que se
   pueden comparar y restaurar copias de seguridad desde el panel (con reinicio seguro).
+- Riesgo: límites de pérdida por semana y mes y por bot, aviso o bloqueo de apuestas repetidas, reparto del dinero y pausa de
+  un bot que se aleja de su simulación. Historial → Día a día: lo que hizo cada bot, lo que se esperaba y por qué difiere.
+- Corrige: lo ganado en «solo avisar» contaba como capital; falsa alarma si dos bots tienen el mismo ETF; una venta que entra a
+  medias se reintentaba entera; al renombrar un bot se perdía su historial.
 - Rediseño completo: papel y tinta con un acento, IBM Plex Sans, líneas en vez de tarjetas, tablas densas, ayudas de una
   línea, un solo juego de iconos, controles propios y gráficos con ficha de valores. Los gráficos ya no necesitan internet.
 - Corrige un choque de nombres que podía romper Ajustes después de abrir Historial → Operaciones.

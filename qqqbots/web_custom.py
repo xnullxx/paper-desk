@@ -111,7 +111,7 @@ def register(app: FastAPI, st) -> None:
         ds = s.get_desk()
         r = CR.validate(b["rules"])
         trades = [t for t in s.trades() if t["bot"] == b["name"]]
-        closed = [t for t in trades if t["status"] == "closed"]
+        closed = [t for t in trades if t["status"] == "closed" and (t["kind"] == "virtual") == ds.signals_only]
         realized = round(sum(t["pnl"] or 0 for t in closed), 2)
         pos = (s.statuses().get(b["name"], {}) or {}).get("position")
         return {**b, "rules": r, "describe": CR.describe(r), "problems": CR.problems(r), "issues": CR.issues(r),
@@ -176,9 +176,13 @@ def register(app: FastAPI, st) -> None:
                 if new["und"] != CR.validate(b["rules"])["und"] or new["leverage"] != CR.validate(b["rules"])["leverage"]:
                     raise HTTPException(409, "No se puede cambiar el índice ni el ETF con una operación abierta.")
             patch["rules"] = new
+        s = st(bot_id)
+        if patch.get("name", b["name"]) != b["name"]:
+            if (s.statuses().get(b["name"], {}) or {}).get("position") or s.open_trades():
+                raise HTTPException(409, "Tiene una operación abierta: espera a que se cierre para cambiarle el nombre.")
+            s.rename_bot(b["name"], patch["name"])
         if patch:
             b = CB.update(bot_id, **patch)
-        s = st(bot_id)
         desk = {}
         if "capital" in body:
             desk["capital"] = cap

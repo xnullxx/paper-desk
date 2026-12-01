@@ -160,6 +160,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
       <div id="opsList"></div>
     </section>
   </div>
+  <div id="h-day" class="stack" role="tabpanel" hidden><section class="card" id="dailyBox"></section></div>
   <div id="h-cmp" class="stack" role="tabpanel" hidden>
     <section class="card">
       <div class="cardhead"><h2>Comparación</h2><span class="muted small">solo dinero de la cuenta; las operaciones de «solo avisar» no cuentan</span></div>
@@ -184,7 +185,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
         <p class="muted small">Los bots creados que están apagados se editan y se activan en <a href="#crear">Crear bots</a>.</p>
         <section class="card cfg" id="cfgEditor" hidden></section>
       </div>
-      <div id="s-riesgo" class="stack" hidden><section class="card" id="riskCard"></section></div>
+      <div id="s-riesgo" class="stack" hidden><section class="card" id="riskCard"></section><section class="card" id="allocCard" hidden></section></div>
       <div id="s-avisos" class="stack" hidden>
         <section class="card" id="browserCard"></section>
         <section class="card conn" id="notifyCard"></section>
@@ -213,6 +214,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <script src="/static/ops.js"></script>
 <script src="/static/history.js"></script>
 <script src="/static/settings.js"></script>
+<script src="/static/risk.js"></script>
 <script src="/static/product.js"></script>
 <script src="/static/a11y.js"></script>
 <script src="/static/i18n_en.js"></script>

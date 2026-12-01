@@ -25,6 +25,11 @@ def test_cfg(**kw):
     return R.NoiseConfig(**{**base, **kw})
 
 
+def json_dumps(x):
+    import json
+    return json.dumps(x)
+
+
 class TestNoise(unittest.TestCase):
     """Zona de ruido (simulación): 15 días tranquilos y un día que sale de la zona."""
 
@@ -507,6 +512,322 @@ class TestPanelControls(unittest.TestCase):
         self.assertEqual((STATIC / fonts[0]).read_bytes()[:4], b"wOF2")
         self.assertIn("tradingview.com", html)  # la licencia de los gráficos pide el enlace
 
+    def test_limits_periods_and_allocation(self):
+        """Límites: periodos, bloqueo hasta que acaba el periodo, reparto exacto y apuestas repetidas."""
+        from datetime import date
+        from types import SimpleNamespace as NS
+
+        from qqqbots import limits as L
+
+        d = date(2026, 12, 2)  # miércoles
+        self.assertEqual([L.period_start(d, k).isoformat() for k in L.PERIODS], ["2026-12-02", "2026-11-30", "2026-12-01"])
+        s = Store("lim_a")
+        s.set_meta("risk_trips", "{}")
+        L.set_trip(s, "day", d, 5)
+        L.set_trip(s, "week", d, 20)
+        self.assertTrue(L.is_tripped(s, "day", d, 0))                    # el del día vale aunque se quite el límite
+        self.assertFalse(L.is_tripped(s, "day", date(2026, 12, 3), 5))
+        self.assertTrue(L.is_tripped(s, "week", date(2026, 12, 4), 20))
+        self.assertFalse(L.is_tripped(s, "week", date(2026, 12, 4), 30))  # subirlo lo levanta
+        self.assertFalse(L.is_tripped(s, "week", date(2026, 12, 4), 0))   # quitarlo también
+        self.assertFalse(L.is_tripped(s, "week", date(2026, 12, 7), 20))  # semana nueva
+        s.set_meta("risk_trips", "roto")
+        self.assertFalse(L.is_tripped(s, "day", d, 5))
+        for bad in (True, "x", None, -1, float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                L.clean_limit(bad)
+        # reparto: suma exacta, mínimo 10 $ y más dinero al que menos se mueve
+        bots = [{"mode": "a", "vol": 0.6}, {"mode": "b", "vol": 0.3}, {"mode": "c", "vol": 0.3}]
+        for total in (100.0, 99.99, 33.34, 1000.01):
+            for m in ("igual", "riesgo"):
+                r = L.allocate(bots, total, m)
+                self.assertEqual(round(sum(r.values()), 2), total, (total, m))
+                self.assertGreaterEqual(min(r.values()), 10)
+        r = L.allocate(bots, 100.0, "riesgo")
+        self.assertEqual((r["a"], r["b"]), (20.0, 40.0))
+        self.assertEqual(L.allocate([{"mode": "a", "vol": 9}, {"mode": "b", "vol": 0.1}], 100, "riesgo"), {"a": 10.0, "b": 90.0})
+        for bad in ((bots, 29, "igual"), (bots, float("nan"), "igual"), (bots, 100, "raro"), ([{"mode": "a", "vol": None}], 100, "riesgo")):
+            with self.assertRaises(ValueError):
+                L.allocate(*bad)
+        self.assertEqual(L.allocate([], 100, "igual"), {})
+        # apuestas repetidas
+        corr = lambda a, b, day: {("QQQ", "SPY"): 0.93, ("QQQ", "TLT"): -0.2, ("QQQ", "VIXY"): -0.9}.get((a, b), 1.0 if a == b else None)  # noqa: E731
+        me = NS(name="yo", und="QQQ", position=None)
+        other = lambda und, side, virtual=False: NS(name="otro", und=und, position={"etf": "X", "side": side, "virtual": virtual})  # noqa: E731
+        self.assertIn("otro ya tiene", L.same_bet(me, "CALL", [me, other("SPY", "CALL")], d, corr))
+        self.assertIsNone(L.same_bet(me, "CALL", [other("SPY", "PUT")], d, corr))
+        self.assertIsNone(L.same_bet(me, "CALL", [other("TLT", "CALL")], d, corr))
+        self.assertIsNotNone(L.same_bet(me, "CALL", [other("VIXY", "PUT")], d, corr))  # al revés y en contra = lo mismo
+        self.assertIsNone(L.same_bet(me, "CALL", [other("QQQ", "CALL", True)], d, corr))
+        self.assertIsNone(L.same_bet(me, "CALL", [other("RARO", "CALL")], d, corr))
+        x = {date(2026, 1, 1) + timedelta(days=i): (0, 0, 0, 100 + i + (i % 3), 0) for i in range(80)}
+        y = {k: (0, 0, 0, v[3] * 2, 0) for k, v in x.items()}
+        L._CORR.clear()
+        self.assertAlmostEqual(L.correlation("A", "B", date(2026, 6, 1), {"A": x, "B": y}.get), 1.0)
+        self.assertIsNone(L.correlation("A", "C", date(2026, 6, 1), {"A": x, "C": {}}.get))
+
+    def _risk_setup(self, n=2):
+        from types import SimpleNamespace as NS
+
+        from qqqbots.engine import Risk, save_risk
+
+        system = Store("lim_sys")
+        for k in ("risk", "risk_trips", "risk_tripped"):
+            system.set_meta(k, "")
+        save_risk(system, {"max_daily_loss": 0, "max_weekly_loss": 0, "max_monthly_loss": 0, "max_exposure": 0, "same_bet": "nada"})
+        traders = []
+        for i in range(n):
+            s = Store(f"lim_t{i}")
+            s.clear_trades()
+            s.set_meta("risk_trips", "{}")
+            s.set_meta("desk", "{}")
+            for c in s.pending_commands():
+                s.finish_command(c["id"], "x")
+            traders.append(NS(name=f"T{i}", und="QQQ", store=s, position=None, virtual=False, capital=100.0, equity=lambda: 100.0))
+        r = Risk(system)
+        r.bots = NS(traders=lambda: traders)
+        from unittest import mock
+        p = mock.patch("qqqbots.limits.retired_pnl", return_value=0.0)  # otras pruebas dejan bots creados en esta carpeta
+        p.start()
+        self.addCleanup(p.stop)
+        return r, system, traders
+
+    def _trade(self, t, day, pnl, kind="noise"):
+        tid = t.store.open_trade({"bot": t.name, "side": "CALL", "contract": "TQQQ", "qty": 1, "buy_time": f"{day}T10:00:00-05:00", "buy_price": 50.0,
+                                  "day": day, "kind": kind})
+        t.store.close_trade(tid, {"sell_time": f"{day}T15:00:00-05:00", "sell_price": 50.0 + pnl, "pnl": pnl, "pnl_pct": pnl / 50, "exit_reason": "End of day"})
+
+    def test_weekly_and_bot_limits(self):
+        """El límite semanal para a todos; el de un bot, solo a ese; lo virtual no cuenta y se bloquea el periodo entero."""
+        from qqqbots.engine import save_risk
+
+        r, system, (a, b) = self._risk_setup()
+        now = datetime(2026, 12, 2, 12, 0, tzinfo=config.ET)
+        r.now = lambda: now
+        self._trade(a, "2026-11-30", -12.0)
+        self._trade(b, "2026-12-01", -9.0)
+        self._trade(b, "2026-12-01", -500.0, kind="virtual")
+        self._trade(a, "2026-11-27", -300.0)  # la semana anterior
+        self.assertEqual((r.pnl(now.date(), "day"), r.pnl(now.date(), "week"), r.pnl(now.date(), "month")), (0, -21.0, -9.0))
+        said = []
+        self.assertFalse(r.check(now, said.append))
+        # solo el bot b
+        b.store.update_desk({"max_loss_week": 8})
+        b.position = {"etf": "TQQQ", "side": "CALL", "qty": 1, "buy": 50.0, "bid": 49.5}
+        self.assertTrue(r.check(now, said.append))
+        self.assertTrue(b.store.get_desk().paused)
+        self.assertFalse(a.store.get_desk().paused)
+        self.assertEqual([c["cmd"] for c in b.store.pending_commands()], ["flatten"])
+        self.assertIn("T1: límite de pérdida semanal", said[-1])
+        self.assertFalse(r.check(now, said.append))                   # no se repite
+        b.store.update_desk({"paused": False})
+        self.assertIn("este bot", r.gate(b, 10))                      # reactivarlo no salta el límite
+        self.assertIsNone(r.gate(a, 10))
+        b.store.update_desk({"max_loss_week": 100})
+        self.assertIsNone(r.gate(b, 10))                              # subirlo sí
+        # toda la cuenta
+        save_risk(system, {"max_weekly_loss": 20})
+        self.assertTrue(r.check(now, said.append))
+        self.assertTrue(a.store.get_desk().paused and b.store.get_desk().paused)
+        self.assertIn("semanal de la cuenta", said[-1])
+        a.store.update_desk({"paused": False})
+        self.assertIn("weekly", r.gate(a, 10))
+        r.now = lambda: now + timedelta(days=7)
+        self.assertIsNone(r.gate(a, 10))
+        with self.assertRaises(ValueError):
+            a.store.update_desk({"max_loss_day": -1})
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException) as e:
+            self.post["/api/desk"]({"max_loss_day": "x"}, mode=self.mode)
+        self.assertEqual(e.exception.status_code, 400)
+
+    def test_same_bet_gate_and_drift(self):
+        from unittest import mock
+
+        from qqqbots import limits as L
+        from qqqbots.engine import save_risk
+
+        r, system, (a, b) = self._risk_setup()
+        now = datetime(2026, 12, 2, 12, 0, tzinfo=config.ET)
+        r.now = lambda: now
+        said = []
+        r.alert = said.append
+        a.position = {"etf": "TQQQ", "side": "CALL", "qty": 1, "buy": 50.0, "bid": 50.0}
+        b.opening_side = "CALL"
+        self.assertIsNone(r.gate(b, 10))
+        save_risk(system, {"same_bet": "avisar"})
+        self.assertIsNone(r.gate(b, 10))
+        self.assertIsNone(r.gate(b, 10))
+        self.assertEqual(len(said), 1)                                # una vez al día
+        save_risk(system, {"same_bet": "bloquear"})
+        self.assertIn("misma apuesta", r.gate(b, 10))
+        b.opening_side = "PUT"
+        self.assertIsNone(r.gate(b, 10))
+        with self.assertRaises(ValueError):
+            save_risk(system, {"same_bet": "otra"})
+        # desviación: hacen falta 5 días con operaciones
+        for i in range(6):
+            day = f"2026-11-{10 + i}"
+            b.store.set_meta(f"livecheck_{day}", json_dumps({"live": {"n": 1, "pnl": -2.0}, "sim": {"n": 1, "pnl": 0.5}, "same_trades": False}))
+            self._trade(b, day, -2.0)
+            got = L.drift(b.store, now.date(), 100.0)
+            self.assertEqual(got is not None, i >= 4)
+        self.assertEqual((got["days"], got["diff"], got["pct"]), (6, -15.0, -0.15))
+        self.assertEqual(r.check_drift(now.date(), said.append), [])   # apagado por defecto
+        save_risk(system, {"drift_pct": 10})
+        self.assertEqual(r.check_drift(now.date(), said.append), ["T1"])
+        self.assertTrue(b.store.get_desk().paused)
+        self.assertIn("se aleja de su simulación", said[-1])
+        self.assertEqual(r.check_drift(now.date(), said.append), [])   # ya en pausa
+
+    def test_virtual_money_never_mixes(self):
+        """Lo ganado en "solo avisar" no cuenta como capital al operar de verdad, ni al revés, en ninguna parte del panel."""
+        from qqqbots.telegram import status_text
+
+        s = self.s
+        s.clear_trades()
+        s.update_desk({"capital": 100, "compound": True, "signals_only": False, "paused": False})
+        from types import SimpleNamespace as NS
+        t = NS(store=s, name=self.name)
+        self._trade(t, "2026-11-30", 5.0)
+        self._trade(t, "2026-11-30", 1000.0, kind="virtual")
+        from qqqbots.noise_live import NoiseTrader
+        n = NoiseTrader(s, None, FakeTg(), history_loader=lambda *a: [])
+        self.assertEqual(n.equity(), 105.0)
+        ov = self.get["/api/v2/overview"]()
+        self.assertEqual(next(b for b in ov["bots"] if b["mode"] == self.mode)["capital_now"], 105.0)
+        self.assertIn("$105.00", status_text([(self.name, s)]))
+        s.update_desk({"signals_only": True})
+        self.assertEqual(n.equity(), 1100.0)
+        s.update_desk({"signals_only": False})
+        s.clear_trades()
+
+    def test_rename_keeps_history(self):
+        from qqqbots import custom_bots as CB
+
+        b = CB.create("Nombre viejo")
+        s = Store(b["id"])
+        from types import SimpleNamespace as NS
+        self._trade(NS(store=s, name="Nombre viejo"), "2026-11-30", 7.0)
+        t = CB.CustomTrader(s, None, FakeTg(), b["id"], history_loader=lambda *a: [])
+        self.assertEqual(t.equity(), 107.0)
+        self.post["/api/v2/custom/{bot_id}"](b["id"], {"name": "Nombre nuevo"})
+        self.assertEqual(t.name, "Nombre nuevo")
+        self.assertEqual(t.equity(), 107.0)
+        s.open_trade({"bot": "Nombre nuevo", "side": "CALL", "contract": "TQQQ", "qty": 1, "buy_time": "2026-11-30T10:00:00-05:00", "buy_price": 1.0, "day": "2026-11-30"})
+        from datetime import date
+
+        from qqqbots.limits import retired_pnl
+        self.assertGreaterEqual(retired_pnl(set(), date(2026, 11, 30)) - retired_pnl({b["id"]}, date(2026, 11, 30)), 7.0)  # retirado: sigue contando
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/custom/{bot_id}"](b["id"], {"name": "Otro"})
+        CB.update(b["id"], archived=True)
+
+    def test_reconcile_adds_up_all_bots(self):
+        """Dos bots con el mismo ETF: Alpaca tiene la suma. Se avisa al cambiar la diferencia, no cada cinco minutos."""
+        from types import SimpleNamespace as NS
+
+        from qqqbots.engine import Bots
+
+        held = {"TQQQ": 3.0}
+        bots = Bots.__new__(Bots)
+        mk = lambda q: NS(virtual=False, position={"etf": "TQQQ", "qty": q}, spec={"pairs": {3: ("TQQQ", "SQQQ")}})  # noqa: E731
+        bots.sides = [NS(trader=mk(1.0)), NS(trader=mk(2.0))]
+        bots.broker = NS(positions=lambda syms: dict(held))
+        said = []
+        bots.reconcile(said.append)
+        self.assertEqual(said, [])
+        held["TQQQ"] = 2.5
+        bots.reconcile(said.append)
+        bots.reconcile(said.append)
+        self.assertEqual(len(said), 1)
+        self.assertIn("2.5", said[0])
+        held["TQQQ"] = 3.0
+        bots.reconcile(said.append)
+        self.assertIn("vuelven a cuadrar", said[-1])
+
+    def test_daily_report_explains(self):
+        """Resumen del día: empareja por hora y ETF y dice por qué difieren."""
+        from datetime import date
+        from types import SimpleNamespace as NS
+
+        from qqqbots import livecheck as LC
+
+        s = Store("lc_why")
+        s.clear_trades()
+        t = NS(name="B", store=s)
+        day = date(2026, 12, 1)
+        tid = s.open_trade({"bot": "B", "side": "CALL", "contract": "TQQQ", "qty": 1, "buy_time": "2026-12-01T13:01:00-05:00", "buy_price": 50.5, "day": "2026-12-01", "kind": "noise"})
+        s.close_trade(tid, {"sell_time": "2026-12-01T15:56:00-05:00", "sell_price": 51.0, "pnl": 0.5, "pnl_pct": 0.01, "exit_reason": "End of day"})
+        s.log_signal({"ts": "2026-12-01T10:00:20-05:00", "day": "2026-12-01", "bot": "B", "signal": "Noise check 10:00", "side": "PUT", "contract": None, "bid": None, "ask": None, "spread_pct": None, "action": "desk paused"})
+        k = lambda h, m: (h - 9) * 60 + m - 30 - 1  # noqa: E731
+        sim = {"trades": [{"k": k(10, 0), "etf": "SQQQ", "buy": 20.0, "sell": 19.0, "exit_k": k(15, 56), "pnl": -1.0, "reason": "End of day"},
+                          {"k": k(13, 1), "etf": "TQQQ", "buy": 50.0, "sell": 51.0, "exit_k": k(15, 56), "pnl": 1.0, "reason": "Stop loss"},
+                          {"k": k(14, 30), "etf": "TQQQ", "buy": 50.0, "sell": 51.0, "exit_k": k(15, 56), "pnl": 1.0, "reason": "End of day"}]}
+        r = LC.compare(t, day, sim)
+        why = [p["why"] for p in r["pairs"]]
+        self.assertEqual(len(why), 3)
+        self.assertIn("en pausa", why[0])
+        self.assertIn("1.00 % más caro", why[1])
+        self.assertIn("stop de pérdida", why[1])
+        self.assertIn("ninguna decisión", why[2])
+        self.assertIn("en pausa", LC.telegram_text(r))
+        s.set_meta("livecheck_2026-12-01", json_dumps(r))
+
+    def test_allocation_api(self):
+        from fastapi import HTTPException
+
+        s = self.s
+        s.clear_trades()
+        s.update_desk({"capital": 100, "compound": True, "signals_only": False})
+        from types import SimpleNamespace as NS
+        self._trade(NS(store=s, name=self.name), "2026-11-30", 20.0)
+        prop = self.get["/api/v2/allocation"](total=500, method="igual")
+        self.assertIsNone(prop["error"])
+        self.assertEqual(round(sum(b["amount"] for b in prop["bots"]), 2), 500)
+        self.post["/api/v2/allocation"]({"rows": [{"mode": self.mode, "amount": 300}]})
+        self.assertEqual(s.get_desk().capital, 280.0)  # 280 + 20 ganados = 300
+        for bad in ({}, {"rows": []}, {"rows": [{"mode": "zzz", "amount": 50}]}, {"rows": [{"mode": self.mode, "amount": 1}]},
+                    {"rows": [{"mode": self.mode, "amount": 25}]}, {"rows": [{"mode": self.mode, "amount": 50}] * 2}):
+            with self.assertRaises(HTTPException):
+                self.post["/api/v2/allocation"](bad)
+        self.assertEqual(s.get_desk().capital, 280.0)
+        s.open_trade({"bot": self.name, "side": "CALL", "contract": "TQQQ", "qty": 1, "buy_time": "2026-11-30T10:00:00-05:00", "buy_price": 1.0, "day": "2026-11-30"})
+        with self.assertRaises(HTTPException) as e:
+            self.post["/api/v2/allocation"]({"rows": [{"mode": self.mode, "amount": 300}]})
+        self.assertEqual(e.exception.status_code, 409)
+        s.clear_trades()
+        s.update_desk({"capital": 100})
+
+    def test_partial_sale_is_resumed(self):
+        """Una venta que entra a medias: el reintento vende solo lo que queda y el precio medio cuenta las dos partes."""
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from qqqbots import broker_alpaca as BA
+
+        br = BA.AlpacaBroker.__new__(BA.AlpacaBroker)
+        br._part, asked = {}, []
+        plan = [(4.0, 10.0), (0.0, 0.0), (0.0, 0.0), (6.0, 20.0)]
+
+        def submit(req):
+            asked.append(float(req.qty))
+            return NS(id=str(len(asked)), status=None)
+
+        def get(oid):
+            f, px = plan[int(oid) - 1]
+            return NS(id=oid, status=BA.OrderStatus.CANCELED, filled_qty=f, filled_avg_price=px)
+
+        br.trading = NS(submit_order=submit, get_order_by_id=get, cancel_order_by_id=lambda i: None)
+        br.quote = lambda s: (10.0, 10.1)
+        with mock.patch.object(BA._time, "sleep"):
+            self.assertIsNone(br.sell("TQQQ", 10.0, 10.0, 10.1))
+            price, _ = br.sell("TQQQ", 10.0, 10.0, 10.1)
+        self.assertEqual(asked, [10.0, 6.0, 6.0, 6.0])
+        self.assertAlmostEqual(price, 16.0)
+        self.assertEqual(br._part, {})
+
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""
         import re
@@ -524,7 +845,7 @@ class TestPanelControls(unittest.TestCase):
         everything = html + "".join(src.values())
         for sec, row in rows:
             self.assertIn(sec, secs)
-            self.assertTrue(re.search(rf'data-s="{row}[":]|row\("{row}"', everything), row)
+            self.assertTrue(re.search(rf'data-s="{row}[":]|[rR]ow\("{row}"', everything), row)
 
     def test_builder_issues_by_step(self):
         """Creador: cada aviso dice en qué paso se arregla, también sin guardar, y los leves no cuentan como errores."""
@@ -1302,13 +1623,19 @@ class TestStage1(unittest.TestCase):
         self.assertEqual(nt.store.trades()[-1]["exit_reason"], "Stop loss")
 
     def test_account_limits(self):
+        from unittest import mock
+
         from qqqbots.engine import Bots, Risk, risk_settings, save_risk
 
+        p = mock.patch("qqqbots.limits.retired_pnl", return_value=0.0)  # otras pruebas dejan bots creados en esta carpeta
+        p.start()
+        self.addCleanup(p.stop)
         system = Store("test_risk")
         system.set_meta("risk", "{}")
         system.set_meta("risk_tripped", "")
         save_risk(system, {"max_exposure": 150, "max_daily_loss": 5, "server_stops": 1, "junk": 3})
-        self.assertEqual(risk_settings(system), {"max_daily_loss": 5.0, "max_exposure": 150.0, "server_stops": True})
+        self.assertEqual(risk_settings(system), {"max_daily_loss": 5.0, "max_exposure": 150.0, "server_stops": True, "max_weekly_loss": 0.0,
+                                                 "max_monthly_loss": 0.0, "same_bet": "avisar", "drift_pct": 0.0})
         risk = Risk(system)
         risk.now = lambda: T0
         bots = Bots(FakeEtfBroker(), make_tg=lambda store, prefix: FakeTg(), risk=risk)

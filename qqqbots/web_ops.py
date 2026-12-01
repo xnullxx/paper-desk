@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import Body, FastAPI, HTTPException
 
@@ -28,21 +28,34 @@ def register(app: FastAPI, st) -> None:
         from .supervisor import autostart
         system = st("system")
         today = datetime.now(config.ET).date().isoformat()
-        pnl, invested = 0.0, 0.0
+        from . import limits
+        from .web import bot_name
+        day = date.fromisoformat(today)
+        pnl, invested, periods = 0.0, 0.0, {k: 0.0 for k in limits.PERIODS}
         for m in bot_modes():
             s = st(m)
-            pnl += sum(t["pnl"] or 0 for t in s.trades(today, today) if t["status"] == "closed")
+            if s.get_desk().signals_only:
+                continue  # las operaciones de "solo avisar" no son dinero
+            for k in limits.PERIODS:
+                periods[k] += limits.realized(s, bot_name(m), limits.period_start(day, k))
             for v in s.statuses().values():
                 p = (v or {}).get("position")
                 if p:
-                    pnl += p.get("unreal") or 0
+                    for k in limits.PERIODS:
+                        periods[k] += p.get("unreal") or 0
                     invested += (p.get("bid") or p.get("entry") or 0) * (p.get("qty") or 0)
+        for k in limits.PERIODS:
+            periods[k] += limits.retired_pnl(set(bot_modes()), limits.period_start(day, k))
+        pnl = periods["day"]
+        risk = risk_settings(system)
         health = json.loads(system.get_meta("health") or "null") or {}
         from . import __version__
         from .backup import list_backups
         bks = list_backups()
-        return {"risk": risk_settings(system), "today_pnl": round(pnl, 2), "invested": round(invested, 2),
-                "tripped": system.get_meta("risk_tripped") == today, "autostart": autostart("status"),
+        from .engine import ACCOUNT_LIMITS
+        return {"risk": risk, "today_pnl": round(pnl, 2), "pnl": {k: round(v, 2) for k, v in periods.items()}, "invested": round(invested, 2),
+                "tripped": system.get_meta("risk_tripped") == today,
+                "tripped_periods": [k for k in limits.PERIODS if limits.is_tripped(system, k, day, risk[ACCOUNT_LIMITS[k]])], "autostart": autostart("status"),
                 "supervised": bool(health.get("supervised")), "version": __version__,
                 "backups": {"n": len(bks), "last": bks[0] if bks else None}}
 

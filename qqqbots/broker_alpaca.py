@@ -47,6 +47,7 @@ class AlpacaBroker:
         self.stocks = StockHistoricalDataClient(k, s)
         self.crypto = CryptoHistoricalDataClient(k, s)
         self.feed = DataFeed.SIP if config.ALPACA_DATA_FEED.lower() == "sip" else DataFeed.IEX
+        self._part: dict = {}  # ventas que entraron solo en parte: (símbolo, cantidad) -> (vendido, dinero)
 
     # ------------------------------------------------------------------ cuenta / reloj
     def check(self) -> dict:
@@ -149,11 +150,13 @@ class AlpacaBroker:
         """Venta: dos intentos con límite al bid y, si no entra, a mercado. En cripto, el precio que se devuelve ya
         descuenta la comisión (se cobra en dólares al vender)."""
         crypto = config.is_crypto(sym)
+        key = (sym, _q(qty))
         if crypto:
             held = self.has_position(sym)
             if 0 < held < qty:
                 qty = held
-        remaining, value, last_id = qty, 0.0, ""
+        sold, value = self._part.pop(key, (0.0, 0.0))  # lo que ya se vendió en un intento anterior
+        remaining, last_id = _q(qty - sold), ""
         for attempt in range(3):
             if attempt < 2:
                 q = self.quote(sym)
@@ -162,7 +165,12 @@ class AlpacaBroker:
                                         limit_price=max(px, 0.01))
             else:
                 req = MarketOrderRequest(symbol=sym, qty=remaining, side=OrderSide.SELL, time_in_force=_tif(sym))
-            o = self.trading.submit_order(req)
+            try:
+                o = self.trading.submit_order(req)
+            except Exception:
+                if qty - remaining > 0:
+                    self._part[key] = (_q(qty - remaining), value)
+                raise
             last_id = str(o.id)
             o = self._wait(o.id, 5 if attempt < 2 else 15)
             if o.status not in FILLED:
@@ -179,6 +187,8 @@ class AlpacaBroker:
             if remaining <= 0:
                 return value / qty * (1 - config.CRYPTO_FEE if crypto else 1), last_id
         log.error("Venta incompleta de %s: quedan %s", sym, remaining)
+        if qty - remaining > 0:
+            self._part[key] = (_q(qty - remaining), value)  # el reintento vende solo lo que queda
         return None
 
     # ------------------------------------------------------------------ stop de protección dentro de Alpaca

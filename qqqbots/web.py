@@ -135,6 +135,8 @@ def create_app() -> FastAPI:
     register_history(app, st)
     from .web_extra import register as register_extra
     register_extra(app, st)
+    from .web_risk import register as register_risk
+    register_risk(app, st)
 
     @app.get("/login")
     def login_get(request: Request, t: str | None = None):
@@ -206,13 +208,17 @@ def create_app() -> FastAPI:
     @app.post("/api/desk")
     def set_desk(patch: dict = Body(...), mode: str | None = None):
         s = bot_store(mode)
-        patch = {k: v for k, v in patch.items() if k in ("paused", "compound", "capital", "signals_only")}
+        patch = {k: v for k, v in patch.items() if k in ("paused", "compound", "capital", "signals_only", "max_loss_day", "max_loss_week",
+                                                             "max_loss_month")}
         if "signals_only" in patch and bool(patch["signals_only"]) != s.get_desk().signals_only:
             if any((v or {}).get("position") for v in s.statuses().values()) or s.open_trades():
                 raise HTTPException(409, "Tiene una operación abierta: espera a que se cierre para cambiar el modo.")
         if "capital" in patch:
             patch["capital"] = check_capital(patch["capital"])
-        new = s.update_desk(patch)
+        try:
+            new = s.update_desk(patch)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
         s.event("desk", "cmd", f"ajustes cambiados desde el panel: {patch}")
         return new.to_dict()
 

@@ -13,7 +13,7 @@ import threading
 import time as _time
 from datetime import date, datetime, time, timedelta
 
-from . import config, livecheck
+from . import config, limits, livecheck
 from .store import Store
 from .supervisor import keep_awake
 from .telegram import Telegram
@@ -62,11 +62,14 @@ class _Side:
                 self.trader.alert(f"{self.label}: error (los demás bots siguen): {type(e).__name__}: {str(e)[:150]}")
 
 
-RISK_DEFAULTS = {"max_daily_loss": 0.0, "max_exposure": 0.0, "server_stops": False}
+RISK_DEFAULTS = {"max_daily_loss": 0.0, "max_weekly_loss": 0.0, "max_monthly_loss": 0.0, "max_exposure": 0.0, "server_stops": False,
+                 "same_bet": "avisar", "drift_pct": 0.0}
+ACCOUNT_LIMITS = {"day": "max_daily_loss", "week": "max_weekly_loss", "month": "max_monthly_loss"}
+BOT_LIMITS = {"day": "max_loss_day", "week": "max_loss_week", "month": "max_loss_month"}
 
 
 def risk_settings(system: Store) -> dict:
-    """Límites de toda la cuenta (Ajustes → Funcionamiento y riesgo). 0 = sin límite."""
+    """Límites de toda la cuenta (Ajustes → Riesgo). 0 = sin límite."""
     try:
         d = json.loads(system.get_meta("risk") or "{}")
     except ValueError:
@@ -77,17 +80,16 @@ def risk_settings(system: Store) -> dict:
 def save_risk(system: Store, patch: dict) -> dict:
     """Guarda los límites. Un valor vacío, negativo o que no es un número se rechaza (ValueError): nunca apaga un límite
     sin querer. Para quitarlo hay que poner 0."""
-    import math
     cur = risk_settings(system)
-    for k in ("max_daily_loss", "max_exposure"):
+    for k in (*ACCOUNT_LIMITS.values(), "max_exposure"):
         if k in patch:
-            try:
-                v = float(patch[k])
-            except (TypeError, ValueError):
-                v = math.nan
-            if isinstance(patch[k], bool) or not math.isfinite(v) or v < 0:
-                raise ValueError("El límite tiene que ser un número igual o mayor que 0 (0 = sin límite). No se ha cambiado.")
-            cur[k] = min(1e7, v)
+            cur[k] = limits.clean_limit(patch[k])
+    if "drift_pct" in patch:
+        cur["drift_pct"] = min(limits.clean_limit(patch["drift_pct"]), 100.0)
+    if "same_bet" in patch:
+        if patch["same_bet"] not in limits.SAME_BET:
+            raise ValueError("Opción no válida.")
+        cur["same_bet"] = patch["same_bet"]
     if "server_stops" in patch:
         cur["server_stops"] = bool(patch["server_stops"])
     system.set_meta("risk", json.dumps(cur))
@@ -95,64 +97,135 @@ def save_risk(system: Store, patch: dict) -> dict:
 
 
 class Risk:
-    """Límites para toda la cuenta: pérdida máxima del día sumando todos los bots (al llegar, vende todo y pausa) y
-    dinero invertido a la vez como máximo (no deja abrir más)."""
+    """Límites: pérdida máxima por día, semana y mes sumando todos los bots (al llegar, vende todo y pausa), la de cada
+    bot (vende y pausa solo ese), dinero invertido a la vez como máximo y apuestas repetidas."""
 
     def __init__(self, system: Store):
         self.system = system
         self.bots = None
         self.now = lambda: datetime.now(config.ET)
+        self.alert = None             # lo pone el programa: avisar por Telegram y el panel
+        self._told: set = set()
+        self._gone: dict = {}
 
     @property
     def settings(self) -> dict:
         return risk_settings(self.system)
 
-    def tripped(self, day: date) -> bool:
-        return self.system.get_meta("risk_tripped") == day.isoformat()
+    def traders(self) -> list:
+        return self.bots.traders() if self.bots else []
+
+    def tripped(self, day: date, kind: str = "day") -> bool:
+        if kind == "day" and self.system.get_meta("risk_tripped") == day.isoformat():
+            return True
+        return limits.is_tripped(self.system, kind, day, self.settings[ACCOUNT_LIMITS[kind]])
+
+    def bot_tripped(self, trader, day: date) -> str | None:
+        if trader is None:
+            return None
+        ds = trader.store.get_desk()
+        return next((k for k in limits.PERIODS if limits.is_tripped(trader.store, k, day, getattr(ds, BOT_LIMITS[k]))), None)
 
     def invested(self, exclude=None) -> float:
         return sum(t.position["qty"] * (t.position.get("bid") or t.position["buy"])
-                   for t in (self.bots.traders() if self.bots else [])
-                   if t is not exclude and t.position and not t.position.get("virtual"))
+                   for t in self.traders() if t is not exclude and t.position and not t.position.get("virtual"))
 
     def gate(self, trader, cost: float) -> str | None:
         st = self.settings
         today = self.now().date()
-        if st["max_daily_loss"] and self.tripped(today):
-            return "account daily loss limit reached"
+        for kind, key in ACCOUNT_LIMITS.items():
+            if st[key] and self.tripped(today, kind):
+                return f"account {'daily' if kind == 'day' else kind + 'ly'} loss limit reached"
+        kind = self.bot_tripped(trader, today)
+        if kind:
+            return f"límite de pérdida {limits.NAMES[kind]} de este bot alcanzado"
         if st["max_exposure"]:
             inv = self.invested(trader)
             if inv + cost > st["max_exposure"]:
                 return f"account limit: ${inv:,.0f} already invested (max ${st['max_exposure']:,.0f})"
+        side = getattr(trader, "opening_side", None)
+        if side and st["same_bet"] != "nada" and not getattr(trader, "virtual", False):
+            why = limits.same_bet(trader, side, self.traders(), today)
+            if why and st["same_bet"] == "bloquear":
+                return why
+            if why and self.alert and (trader.name, today) not in self._told:  # una vez al día por bot
+                self._told.add((trader.name, today))
+                self.alert(f"{trader.name}: abre una apuesta repetida. {why}: si va mal, pierden los dos a la vez.")
         return None
 
     def today_pnl(self, day: date) -> float:
-        total = 0.0
-        for t in (self.bots.traders() if self.bots else []):
-            if getattr(t, "virtual", False):
-                continue
-            total += t.today_stats(day)["pnl"]
-            if t.position and t.position.get("bid"):
-                total += (t.position["bid"] - t.position["buy"]) * t.position["qty"]
-        return round(total, 2)
+        return self.pnl(day, "day")
+
+    def pnl(self, day: date, kind: str) -> float:
+        since, key = limits.period_start(day, kind), (kind, day)
+        hit = self._gone.get(key)
+        if not hit or _time.monotonic() - hit[0] > 60:  # los que ya no están en marcha cambian poco: una vez por minuto
+            try:
+                v = limits.retired_pnl({t.store.mode for t in self.traders()}, since)
+            except Exception:  # noqa: BLE001
+                log.exception("No pude sumar los bots retirados")
+                v = hit[1] if hit else 0.0
+            hit = self._gone[key] = (_time.monotonic(), v)
+        return round(sum(limits.bot_pnl(t, since) for t in self.traders()) + hit[1], 2)
 
     def check(self, now: datetime, alert) -> bool:
-        """Si la pérdida de hoy (cerrado + abierto) llega al límite: vende todo, pausa todos los bots y avisa."""
-        lim = self.settings["max_daily_loss"]
-        if not lim or self.tripped(now.date()):
-            return False
-        pnl = self.today_pnl(now.date())
-        if pnl > -lim:
-            return False
-        self.system.set_meta("risk_tripped", now.date().isoformat())
-        for t in self.bots.traders():
-            t.store.update_desk({"paused": True})
-            if t.position:
-                t.store.push_command("flatten", src="account limit")
-        alert(f"Límite de pérdida diaria de la cuenta alcanzado ({pnl:+.2f} $; máximo −{lim:,.2f} $): "
-              "vendo todo lo abierto y pauso todos los bots. Hoy ya no abren más operaciones; para mañana, "
-              "reactívalos en Ajustes o con /reanudar.")
-        return True
+        """Si la pérdida (cerrado + abierto) llega a un límite: vende, pausa y avisa. La cuenta entera o solo ese bot."""
+        st, day, hit = self.settings, now.date(), False
+        for kind, key in ACCOUNT_LIMITS.items():
+            lim = st[key]
+            if not lim or self.tripped(day, kind):
+                continue
+            pnl = self.pnl(day, kind)
+            if pnl > -lim:
+                continue
+            hit = True
+            limits.set_trip(self.system, kind, day, lim)
+            if kind == "day":
+                self.system.set_meta("risk_tripped", day.isoformat())
+            for t in self.traders():
+                self._stop(t, "account limit")
+            alert(f"Límite de pérdida {limits.NAMES[kind]} de la cuenta alcanzado ({pnl:+.2f} $; máximo −{lim:,.2f} $): "
+                  f"vendo todo lo abierto y pauso todos los bots. {limits.UNTIL[kind]}; después, reactívalos en Ajustes o con /reanudar.")
+        for t in self.traders():
+            if getattr(t, "virtual", False):
+                continue
+            ds = t.store.get_desk()
+            for kind, key in BOT_LIMITS.items():
+                lim = getattr(ds, key)
+                if not lim or limits.is_tripped(t.store, kind, day, lim):
+                    continue
+                pnl = limits.bot_pnl(t, limits.period_start(day, kind))
+                if pnl > -lim:
+                    continue
+                hit = True
+                limits.set_trip(t.store, kind, day, lim)
+                self._stop(t, "bot limit")
+                alert(f"{t.name}: límite de pérdida {limits.NAMES[kind]} alcanzado ({pnl:+.2f} $; máximo −{lim:,.2f} $): "
+                      f"vendo lo que tenga y lo pauso. Los demás bots siguen. {limits.UNTIL[kind].replace('abren', 'abre')}.")
+        return hit
+
+    @staticmethod
+    def _stop(t, src: str) -> None:
+        t.store.update_desk({"paused": True})
+        if t.position and not any(c["cmd"] == "flatten" for c in t.store.pending_commands()):
+            t.store.push_command("flatten", src=src)
+
+    def check_drift(self, day: date, alert) -> list[str]:
+        """Tras el cierre: pausa los bots cuyo resultado real acumulado está muy por debajo de su simulación."""
+        lim, out = self.settings["drift_pct"], []
+        if not lim:
+            return out
+        for t in self.traders():
+            if getattr(t, "virtual", False) or t.store.get_desk().paused:
+                continue
+            d = limits.drift(t.store, day, t.capital or t.equity())
+            if d and d["pct"] * 100 <= -lim:
+                t.store.update_desk({"paused": True})
+                out.append(t.name)
+                alert(f"{t.name}: lo pauso porque se aleja de su simulación. En los últimos {d['days']} días con operaciones lleva "
+                      f"{d['live']:+.2f} $ y la simulación {d['sim']:+.2f} $ ({d['pct'] * 100:+.1f} % del capital; máximo −{lim:g} %). "
+                      "Mira el resumen de cada día en Historial antes de reactivarlo.")
+        return out
 
 
 class Bots:
@@ -193,6 +266,25 @@ class Bots:
 
     def traders(self) -> list:
         return [s.trader for s in self.sides]
+
+    def reconcile(self, alert) -> None:
+        """Compara lo que hay en Alpaca con la suma de todos los bots (dos bots pueden tener el mismo ETF). Avisa cuando
+        la diferencia cambia, no cada cinco minutos."""
+        real = [t for t in self.traders() if not t.virtual and not (t.position and t.position.get("virtual"))]
+        mine: dict[str, float] = {}
+        for t in real:
+            if t.position:
+                mine[t.position["etf"]] = mine.get(t.position["etf"], 0.0) + t.position["qty"]
+        held = self.broker.positions({s for t in real for pair in t.spec["pairs"].values() for s in pair if s})
+        bad = {sym: (held.get(sym, 0), mine.get(sym, 0)) for sym in sorted(set(held) | set(mine))
+               if abs(held.get(sym, 0) - mine.get(sym, 0)) > 1e-4}
+        if bad != getattr(self, "_bad", {}):
+            for sym, (a, b) in bad.items():
+                if getattr(self, "_bad", {}).get(sym) != (a, b):
+                    alert(f"No cuadra la posición de {sym}: en Alpaca hay {a:g} y los bots suman {b:g}. Revísalo en Alpaca.")
+            if not bad:
+                alert("Las posiciones vuelven a cuadrar con Alpaca.")
+        self._bad = bad
 
     def sync_custom(self, now: datetime, day: date | None) -> None:
         from . import custom_bots as CB
@@ -347,6 +439,7 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
     broker = connect(system, tg, wd)
     keys = alpaca_keys()
     risk = Risk(system)
+    risk.alert = wd.alert
     bots = Bots(broker, risk=risk)
     try:
         n = broker.cancel_open_orders()
@@ -399,10 +492,10 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
                             if r.get("error"):
                                 lines.append(f"<b>{t.name}</b>: sin informe ({r['error'][:80]})")
                             else:
-                                lines.append(f"<b>{t.name}</b>: real {r['live']['pnl']:+.2f} $ ({r['live']['n']} op.) · "
-                                             f"simulado {r['sim']['pnl']:+.2f} $ ({r['sim']['n']} op.)")
+                                lines.append(livecheck.telegram_text(r))
                         if lines:
-                            tg.send("🔬 <b>Real frente a simulado</b> (hoy)\n" + "\n".join(lines))
+                            tg.send("🔬 <b>Resumen de hoy: lo que hizo y lo que se esperaba</b>\n" + "\n".join(lines))
+                        risk.check_drift(current_day, wd.alert)
                         for und in sorted({t.und for t in bots.traders() if not config.is_crypto(t.und)}):
                             try:  # ¿las velas diarias siguen siendo las de la sesión regular?
                                 warn = daily_mismatch(und, current_day, sess)
@@ -483,7 +576,7 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
             bots.each(lambda t: t.process_commands(now, can_trade=True))
             if _time.monotonic() - last_rec >= config.RECONCILE_EVERY_S:
                 last_rec = _time.monotonic()
-                bots.each(lambda t: t.reconcile())
+                bots.reconcile(wd.alert)
             wd.check_bars(now, last_bar_t)
             wd.refresh_account(broker)
             write_health(system, tg, clock, now, "paper", last_bar_t, wd)

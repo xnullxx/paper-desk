@@ -104,6 +104,14 @@ class CustomTrader(NoiseTrader):
         super().__init__(store, broker, notifier, history_loader=history_loader, spec=spec_for(bot), session_fn=session_fn)
 
     @property
+    def name(self) -> str:  # si se cambia en el panel, el bot en marcha se entera (su historial se renombra con él)
+        return (get(self.bot_id) or {}).get("name") or self._name
+
+    @name.setter
+    def name(self, v: str) -> None:
+        self._name = v
+
+    @property
     def rules(self) -> dict:
         return CR.validate(self._rules_loader() or {})
 

@@ -100,6 +100,10 @@ class Store:
             d["signals_only"] = bool(patch["signals_only"])
         if "compound" in patch:
             d["compound"] = bool(patch["compound"])
+        for k in ("max_loss_day", "max_loss_week", "max_loss_month"):
+            if k in patch:
+                from .limits import clean_limit
+                d[k] = clean_limit(patch[k])
         if "capital" in patch:
             try:
                 d["capital"] = round(max(10.0, min(float(patch["capital"]), 1000000.0)), 2)
@@ -183,6 +187,14 @@ class Store:
             if tags is not None:
                 c.execute("UPDATE trades SET tags=? WHERE id=?", (clean_tags(tags) or None, trade_id))
         return self.trade(trade_id)
+
+    def rename_bot(self, old: str, new: str) -> None:
+        """Cada base es de un solo bot: al cambiarle el nombre, su historial va con él."""
+        with self.conn() as c:
+            for t in ("trades", "signal_log"):
+                c.execute(f"UPDATE {t} SET bot=? WHERE bot=?", (new, old))
+            c.execute("DELETE FROM status WHERE bot=?", (new,))
+            c.execute("UPDATE status SET bot=? WHERE bot=?", (new, old))
 
     def days(self) -> list[str]:
         rows = self.conn().execute("SELECT DISTINCT day FROM bars UNION SELECT DISTINCT day FROM trades ORDER BY 1")

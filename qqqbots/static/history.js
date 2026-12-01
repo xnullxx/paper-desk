@@ -2,7 +2,7 @@
 // Paper Desk — Historial: Rendimiento (gráfico en %, calendario y meses), Operaciones (filtros, notas y etiquetas) y
 // Comparar (los bots entre sí y la cartera simulada). Los datos por día salen de /api/v2/summary (S.sum).
 
-const HTABS = [["perf", "Rendimiento"], ["ops", "Operaciones"], ["cmp", "Comparar"]];
+const HTABS = [["perf", "Rendimiento"], ["ops", "Operaciones"], ["day", "Día a día"], ["cmp", "Comparar"]];
 const HF0 = { bot: "", from: "", to: "", result: "", side: "", reason: "", tag: "", kind: "real", q: "", sort: "new" };
 S.htab = localStorage.getItem("pd_htab") || "perf";
 S.hf = { ...HF0 };
@@ -29,6 +29,7 @@ function renderHist() {
   $("#histTabs").innerHTML = HTABS.map(([k, l]) => `<button role="tab" aria-selected="${S.htab === k}" class="${S.htab === k ? "on" : ""}" data-htab="${k}">${l}</button>`).join("");
   for (const [k] of HTABS) $("#h-" + k).hidden = S.htab !== k;
   if (S.htab === "ops") return loadOps(true);
+  if (S.htab === "day") return renderDaily();  // risk.js
   if (!S.sum) return;
   if (S.htab === "perf") { drawHist(); renderCal(); renderMonths(); }
   else { renderCompare(); if (typeof portfolioRender === "function" && !(S.pf && S.pf.status === "running")) portfolioRender(); }

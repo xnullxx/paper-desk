@@ -163,7 +163,7 @@ def status_text(bots: list[tuple[str, object]]) -> str:
     today = datetime.now(config.ET).date().isoformat()
     for name, store in bots:
         ds = store.get_desk()
-        tr = [t for t in store.trades() if t["bot"] == name]
+        tr = [t for t in store.trades() if t["bot"] == name and (t["kind"] == "virtual") == ds.signals_only]
         done = sum(t["pnl"] or 0 for t in tr if t["status"] == "closed")
         day = sum(t["pnl"] or 0 for t in tr if t["status"] == "closed" and t["day"] == today)
         st = store.statuses().get(name, {}) or {}
