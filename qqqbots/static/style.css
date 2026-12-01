@@ -108,6 +108,9 @@ body:has(#v-crear:not([hidden]) #crEditor:not([hidden])) .toast { bottom: 88px; 
 .vrow { padding: 14px 0; border-top: 1px solid var(--line); } .vrow.on { border-top-color: var(--text); }
 .vhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .vlist { margin: 8px 0 0; padding-left: 18px; font-size: 13px; } .vrow details { margin-top: 8px; } .vrow details p { margin: 6px 0 0; }
+.cfctl.cbmk { display: grid; gap: 8px; justify-items: end; } .cfctl.cbmk .hours { justify-content: flex-end; }
+#wordsText { width: 100%; resize: vertical; } .wex { margin: 8px 0 12px; display: grid; gap: 4px; justify-items: start; } .wex .linkbtn { text-align: left; white-space: normal; }
+.wout { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
 .galchk { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); display: grid; gap: 4px; }
 .dlg .connform label { display: grid; gap: 4px; } .dlg .connform { align-items: end; }
 .dlg::backdrop { background: rgba(10, 9, 7, .6); }

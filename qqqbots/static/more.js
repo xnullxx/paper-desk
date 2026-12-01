@@ -61,6 +61,47 @@ $("#verDlg").addEventListener("click", async (e) => {
 });
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-versions]"); if (b) { e.preventDefault(); openVersions(b.dataset.versions); } });
 
+// ------------------------------------------------------------------ CREAR UN BOT CON PALABRAS
+S.words = { text: "", out: null, busy: false };
+const WORDS_EX = {
+  es: ["Compra el Nasdaq cuando el RSI baje de 30 y cierra cuando suba de 55, con un stop del 3 %", "Compra si el precio rompe el máximo de los primeros 15 minutos y lo contrario para la baja. Stop del 2 %, máximo 1 operación al día", "Compra Nvidia si cae más de un 2 % desde la apertura, con orden límite 0,3 % por debajo, y mantén hasta 3 días"],
+  en: ["Buy the Nasdaq when RSI drops below 30 and close when it rises above 55, with a 3% stop", "Buy when price breaks the high of the first 15 minutes and the opposite for shorts. Stop 2%, at most 1 trade per day", "Buy Nvidia if it falls more than 2% from the open, with a limit order 0.3% below, and hold up to 3 days"],
+};
+function wordsHtml() {
+  const w = S.words, x = w.out, ex = WORDS_EX[I18N_LANG === "en" ? "en" : "es"];
+  const ul = (a, c) => `<ul class="vlist ${c}" >${a.map((t) => `<li>${t}</li>`).join("")}</ul>`;
+  return `<div class="cardhead"><h2>Descríbelo con tus palabras</h2><span class="muted small">En español o inglés. Se lee en este ordenador, sin enviar nada a ningún sitio.</span></div>
+    <textarea class="txt" id="wordsText" rows="4" maxlength="4000" aria-label="Qué tiene que hacer el bot" placeholder="${esc(ex[0])}" data-noi18n>${esc(w.text)}</textarea>
+    <div class="hchips wex" data-noi18n>${ex.map((t) => `<button type="button" class="linkbtn small" data-wex="${esc(t)}">${esc(t)}</button>`).join("")}</div>
+    <div class="cfgfoot"><span class="muted small">No entiende cualquier cosa: frases cortas y concretas (qué mira, cuándo compra, cuándo cierra, stop). Lo que no entienda te lo dice.</span><div class="spacer"></div><button class="btn primary" data-wgo ${w.busy ? "disabled" : ""}>${w.busy ? "Leyendo…" : "Ver qué entiende"}</button></div>
+    ${x ? `<div class="wout">${x.ok.length ? `<h3>Lo que he entendido</h3>${ul(x.ok.map(esc), "")}` : ""}
+      ${x.unknown.length ? `<div class="alert">⚠ <div><b>No he entendido:</b> <span data-noi18n>${x.unknown.map((t) => `«${esc(t)}»`).join(", ")}</span>. Esto no estará en el bot.</div></div>` : ""}
+      ${x.notes.length ? ul(x.notes.map(esc), "muted small") : ""}
+      ${x.found ? `<h3>El bot quedaría así</h3><ul class="rulelist">${rulesText(x.rules)}</ul>${x.issues.map((i) => `<div class="alert ${i.level === "error" ? "" : "soft"}">${i.level === "error" ? "⚠" : "ℹ"} <span>${esc(i.text)}</span></div>`).join("")}
+      <div class="newrow"><label>Nombre <input class="txt" id="wordsName" maxlength="40" value="${esc(x.name)}" data-noi18n></label></div>
+      <div class="cfgfoot"><span class="muted small">Se crea apagado: podrás editarlo y simularlo antes de activarlo.</span><div class="spacer"></div><button class="btn primary" data-wmake>Crear y editar</button></div>` : ""}</div>` : ""}`;
+}
+async function wordsRead(make) {
+  const w = S.words;
+  w.text = $("#wordsText").value;
+  const name = $("#wordsName") ? $("#wordsName").value : "";
+  if (!make) { w.busy = true; w.out = null; $("#wordsBox").innerHTML = wordsHtml(); }
+  try {
+    const r = await post("/api/v2/words", { text: w.text, ...(make ? { create: true, name } : {}) });
+    if (make) { S.words = { text: "", out: null, busy: false }; S.crTab = "mine"; return openCb(r); }
+    w.out = r;
+  } catch (e) { toast(e.message, 8000, true); }
+  w.busy = false;
+  if ($("#wordsBox")) $("#wordsBox").innerHTML = wordsHtml();
+}
+document.addEventListener("click", (e) => {
+  const ex = e.target.closest("[data-wex]");
+  if (ex) { S.words.text = ex.dataset.wex; S.words.out = null; $("#wordsBox").innerHTML = wordsHtml(); return wordsRead(false); }
+  if (e.target.closest("[data-wgo]")) wordsRead(false);
+  if (e.target.closest("[data-wmake]")) wordsRead(true);
+});
+document.addEventListener("input", (e) => { if (e.target.id === "wordsText") S.words.text = e.target.value; });
+
 // ------------------------------------------------------------------ INFORMES (PDF y CSV para impuestos)
 async function openReportDlg() {
   const d = $("#repDlg");

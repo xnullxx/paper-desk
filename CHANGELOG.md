@@ -26,6 +26,11 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   enlace para saltar al contenido y respeto a «reducir movimiento».
 - Centro de avisos (campana), guía de inicio, glosario con «?» en los términos técnicos, simulaciones guardadas que se
   pueden comparar y restaurar copias de seguridad desde el panel (con reinicio seguro).
+- Crear un bot describiéndolo con palabras (español o inglés), sin enviar nada a ningún sitio.
+- Un bot en varios mercados a la vez: se edita en un sitio y cada mercado tiene su dinero, su historial y sus límites.
+- Órdenes límite para entrar y para el objetivo; mantener operaciones de un día para otro con un máximo de días.
+- Costes «medido»: horquillas reales de cada ETF medidas con cotizaciones, y llenado parcial según el volumen.
+- Corregido: si el stop puesto en Alpaca vendía con el programa apagado, la operación se apuntaba sin su resultado; y tras un reinicio se perdían el stop a precio de compra, el máximo alcanzado y la venta parcial ya hecha.
 - Versiones: cada cambio de reglas queda apuntado con lo que ganó mientras se usó, y se puede volver a cualquiera.
 - Informe de resultados en PDF y CSV para impuestos (Historial → Operaciones).
 - Galería comprobada: la app simula y valida aquí mismo cada bot de la comunidad; si cambia el archivo, el resultado deja de valer.

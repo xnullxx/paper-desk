@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 
 from fastapi import Body, FastAPI, HTTPException
@@ -25,6 +26,7 @@ from . import custom_rules as CR
 from . import noise_rules as R
 
 
+log = logging.getLogger("qqqbots")
 EXPORT_FORMAT = "paper-desk-bot"
 GALLERY = config.ROOT / "comunidad" / "bots"
 
@@ -184,6 +186,34 @@ def register(app: FastAPI, st) -> None:
         b = CB.create(body.get("name", ""), body.get("template", "blank"), body.get("und", "QQQ"))
         st(b["id"]).event("desk", "cmd", f"bot creado desde la plantilla '{b['template']}'")
         return _payload(b)
+
+    @app.post("/api/v2/words")
+    def from_words(body: dict = Body(...)):
+        """Reglas a partir de una descripción (words.py, en este ordenador). Con "create" crea el bot, apagado."""
+        from . import words
+        text = str(body.get("text") or "").strip()
+        if len(text) < 8:
+            raise HTTPException(400, "Escribe qué tiene que hacer el bot, por ejemplo: «compra cuando el RSI baje de 30».")
+        try:
+            x = words.parse(text)
+        except Exception:  # noqa: BLE001
+            log.exception("No pude leer la descripción")
+            raise HTTPException(400, "No he podido leer esa descripción: prueba a escribirla con frases más cortas.") from None
+        if not body.get("create"):
+            return x
+        if not x["found"]:
+            raise HTTPException(400, "No he entendido ninguna regla para abrir operaciones.")
+        b = CB.create(str(body.get("name") or x["name"])[:40], "blank", rules=x["rules"])
+        desk = {"signals_only": x["signals_only"]}
+        if x["capital"]:
+            desk["capital"] = check_capital(x["capital"])
+        s = st(b["id"])
+        s.update_desk(desk)
+        if x["markets"]:
+            _markets(b["id"], x["markets"])
+        s.event("desk", "cmd", "bot creado describiéndolo con palabras")
+        s.set_meta("words", text[:4000])
+        return _payload(CB.get(b["id"]))
 
     @app.get("/api/v2/custom/{bot_id}")
     def get_bot(bot_id: str):

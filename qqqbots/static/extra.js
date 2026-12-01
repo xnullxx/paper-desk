@@ -120,7 +120,7 @@ $("#btnGuide").addEventListener("click", async () => {
 
 // ------------------------------------------------------------------ SIMULACIONES GUARDADAS
 const PER = { "3m": "3 meses", "6m": "6 meses", "1y": "1 año", "3y": "3 años", "10y": "10 años" };
-const COST = { simple: "simple", realista: "realista", pesimista: "pesimista" };
+const COST = { simple: "simple", realista: "realista", pesimista: "pesimista", medido: "medido" };
 S.simSel = new Set();
 const saveSimBtn = `<button class="btn small" data-sim-save>Guardar este resultado</button>`;
 async function saveSim() {

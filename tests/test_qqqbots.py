@@ -1659,6 +1659,86 @@ os._exit(0)
         g = CR.for_market(CR.from_template("orb"), "AAPL")
         self.assertEqual((g["leverage"], g["short"]["enabled"]), (2, False))
 
+    def test_words(self):
+        """Descripciones en español e inglés: reglas exactas, lo no entendido se dice y nunca rompe."""
+        import random
+
+        from fastapi import HTTPException
+
+        from qqqbots import custom_rules as CR
+        from qqqbots import words as W
+
+        def rule(c):
+            if "group" in c:
+                return ("&" if c["group"]["logic"] == "all" else "|", *(rule(x) for x in c["group"]["conds"]))
+            o = lambda x: x["value"] if x["kind"] == "number" else x["kind"] + (str(x["n"]) if "n" in x and x["kind"] not in ("chg_open",) else "")  # noqa: E731
+            return (o(c["left"]), c["op"], o(c["right"]))
+
+        def got(t, g="long"):
+            return [rule(c) for c in W.parse(t)["rules"][g]["conds"]]
+        x = W.parse("Compra el Nasdaq cuando el RSI baje de 30 y cierra cuando suba de 55, con un stop del 3 %")
+        self.assertEqual([rule(c) for c in x["rules"]["long"]["conds"]], [("rsi14", "<", 30)])
+        self.assertEqual([rule(c) for c in x["rules"]["exit_long"]["conds"]], [("rsi14", ">", 55)])
+        self.assertEqual((x["rules"]["protect"]["stop_loss"], x["rules"]["und"], x["unknown"], x["rules"]["short"]["enabled"]), (0.03, "QQQ", [], False))
+        t = ("Quiero un bot que compre QQQ 3x si el precio rompe el máximo de los primeros 15 minutos y el volumen es mayor que 1,5; apuesta a la baja si pierde el "
+             "mínimo de los primeros 15 minutos. Cierra si vuelve al VWAP. Stop del 2%, objetivo 4%. Máximo 1 operación al día. No operes los días de la Fed ni del IPC.")
+        x = W.parse(t)
+        r = x["rules"]
+        self.assertEqual(got(t), [("price", "crosses_above", "or_high15"), ("relvol15", ">", 1.5)])
+        self.assertEqual(got(t, "short"), [("price", "crosses_below", "or_low15")])
+        self.assertEqual((got(t, "exit_long"), got(t, "exit_short")), ([("price", "<=", "vwap")], [("price", ">=", "vwap")]))
+        self.assertEqual((r["protect"]["stop_loss"], r["protect"]["take_profit"], r["limits"]["max_trades_day"], r["filters"]["skip_fomc"], r["filters"]["skip_cpi"], x["unknown"]),
+                         (0.02, 0.04, 1, True, True, []))
+        t = "Compra cuando la EMA 9 cruza por encima de la EMA 21 y el precio está por encima del VWAP, y lo contrario para la baja. Velas de 5 minutos. Trailing del 1,5%."
+        self.assertEqual(got(t, "short"), [("ema9", "crosses_below", "ema21"), ("price", "<", "vwap")])
+        r = W.parse(t)["rules"]
+        self.assertEqual((r["timeframe"], r["eval"]["every_min"], r["protect"]["trailing"]), (5, 5, 0.015))
+        t = "Buy SPY when RSI(2) is below 10 and price is above the 200-day moving average. Exit when RSI crosses above 60. Stop loss 4%. No leverage."
+        self.assertEqual((got(t), got(t, "exit_long")), ([("rsi2", "<", 10), ("price", ">", "d_sma200")], [("rsi2", ">", 60)]))
+        self.assertEqual((W.parse(t)["rules"]["leverage"], W.parse(t)["unknown"]), (1, []))
+        t = "Compra Nvidia 2x entre las 10:00 y las 12:00 si cae más de un 1% desde la apertura, vende la mitad al ganar 2%, mantén hasta 3 días, usa el 50% del capital"
+        r = W.parse(t)["rules"]
+        self.assertEqual((got(t), r["und"], r["entry_start"], r["entry_end"], r["protect"]["partial_tp"], r["protect"]["overnight"], r["protect"]["max_days"], r["limits"]["size_pct"]),
+                         ([("chg_open", "<", -1.0)], "NVDA", "10:00", "12:00", 0.02, True, 3, 0.5))
+        x = W.parse("Compra con orden límite 0,3% por debajo cuando toque la banda de Bollinger inferior; sal cuando toque la banda superior")
+        self.assertEqual((x["rules"]["entry"]["mode"], x["rules"]["entry"]["limit_pct"]), ("limit", 0.003))
+        self.assertEqual(rule(x["rules"]["long"]["conds"][0])[1:], ("<=", "bb_lower20"))
+        self.assertEqual(rule(x["rules"]["exit_long"]["conds"][0])[1:], (">=", "bb_upper20"))
+        x = W.parse("compra bitcoin cuando cruce la media de 50 con 500 dólares, solo avísame, con orden límite")
+        self.assertEqual((x["rules"]["und"], x["capital"], x["signals_only"], x["rules"]["entry"]["mode"]), ("BTC/USD", 500.0, True, "market"))
+        self.assertTrue(any("cripto" in n for n in x["notes"]))
+        x = W.parse("Ruptura del rango de apertura en el S&P y el Russell con stop 1%")
+        self.assertEqual((x["rules"]["und"], x["markets"], x["rules"]["long"]["conds"], x["rules"]["protect"]["stop_loss"]), ("SPY", ["IWM"], CR.from_template("orb")["long"]["conds"], 0.01))
+        x = W.parse("Compra cuando el MACD cruce por encima de su señal o el precio supere el máximo de ayer, solo si el S&P está en tendencia alcista")
+        self.assertEqual([rule(c) for c in x["rules"]["long"]["conds"]], [("|", ("macd", "crosses_above", "macd_signal"), ("price", "crosses_above", "pd_high")), ("mkt_trend50", ">", 0.0)])
+        x = W.parse("Compra si sube un 0,5 % en 15 minutos a las 10:30 y 11:00. Vende 10 minutos antes del cierre. Corta pérdidas al 2%")
+        self.assertEqual((x["rules"]["eval"]["mode"], x["rules"]["eval"]["times"], x["rules"]["protect"]["close_before_min"], x["rules"]["protect"]["stop_loss"]), ("times", ["10:30", "11:00"], 10, 0.02))
+        x = W.parse("Compra si el precio está un 1% por encima de la EMA 20 durante 5 minutos. Cierra la compra si baja de la EMA 20. Apuesta a la baja si está por debajo de la EMA 50. Cierra la apuesta a la baja si supera la EMA 50.")
+        self.assertEqual((x["rules"]["long"]["conds"][0]["right"]["m"], x["rules"]["long"]["conds"][0]["for_n"]), (1.01, 5))
+        self.assertEqual(rule(x["rules"]["exit_short"]["conds"][0]), ("price", "crosses_above", "ema50"))
+        # solo unos días, y días fuera
+        x = W.parse("Buy when price crosses above VWAP, only on mondays and wednesdays")
+        days = [d for d in range(1, 6) if all(any((d < c["right"]["value"]) if c["op"] == "<" else (d > c["right"]["value"]) for c in g["group"]["conds"]) for g in x["rules"]["long"]["conds"][1:])]
+        self.assertEqual(days, [1, 3])
+        x = W.parse("Apuesta a la baja en semiconductores si el RSI está por encima de 70, cierra a los 60 minutos, no operes los viernes")
+        self.assertEqual((x["rules"]["und"], x["rules"]["long"]["enabled"], x["rules"]["protect"]["max_hold_min"], len(x["rules"]["short"]["conds"])), ("SOXX", False, 60, 2))
+        # lo que no entiende lo dice y no se inventa una regla
+        x = W.parse("Compra cuando la luna esté llena y el RSI baje de 30")
+        self.assertEqual((x["unknown"], len(x["rules"]["long"]["conds"])), (["la luna este llena"], 1))
+        x = W.parse("Compra cuando la luna esté llena")
+        self.assertFalse(x["found"])
+        post = self.post["/api/v2/words"]
+        for bad in ("", "hola", "Compra cuando la luna esté llena"):
+            with self.assertRaises(HTTPException):
+                post({"text": bad, "create": True})
+        b = post({"text": "Compra el Nasdaq y el S&P cuando el RSI baje de 30, con 200 $, stop 2%, solo avisa", "create": True, "name": "De palabras"})
+        self.assertEqual((b["name"], b["active"], b["capital"], b["signals_only"], [m["und"] for m in b["markets"]]), ("De palabras", False, 200.0, True, ["SPY"]))
+        # cualquier cosa: nunca lanza y siempre da reglas válidas
+        rnd, bag = random.Random(5), (t + " y o no si cuando cierra compra vende % 12 0.5 , ; . ( ) € ¿? stop rsi 14 a las 10:00 cada min 99999999 -5 'x' \\d+ [a-z]").split()
+        for _ in range(300):
+            x = W.parse(" ".join(rnd.choice(bag) for _ in range(rnd.randint(1, 40))))
+            self.assertEqual(CR.validate(x["rules"]), x["rules"])
+
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""
         import re

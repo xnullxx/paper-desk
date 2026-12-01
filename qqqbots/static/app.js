@@ -630,7 +630,7 @@ function simHtml() {
     ${tradesTailHtml(a)}
     <h4 class="labh">¿Aguanta fuera del periodo en que se diseñó? (tu configuración, toda la historia)</h4>
     ${validationHtml(r.validation)}
-    <div class="muted small simwarn">Ojo: que una configuración haya ganado más en el pasado no garantiza que lo haga en el futuro. Cuantas más combinaciones pruebes, más fácil es dar con una que solo tuvo suerte: fíate más de los periodos largos (3–10 años), de la comprobación en el tiempo y de la prueba de sensibilidad. ${costsNote(r.costs)}</div>`;
+    <div class="muted small simwarn">Ojo: que una configuración haya ganado más en el pasado no garantiza que lo haga en el futuro. Cuantas más combinaciones pruebes, más fácil es dar con una que solo tuvo suerte: fíate más de los periodos largos (3–10 años), de la comprobación en el tiempo y de la prueba de sensibilidad. ${costsNote(r.costs)}</div>${measuredHtml(r.measured)}`;
 }
 function drawSimChart() {
   const r = S.sim;

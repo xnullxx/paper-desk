@@ -4,6 +4,7 @@ const COSTS = [
   ["simple", "Simple", "1 céntimo por orden, al momento"],
   ["realista", "Realista", "Horquilla según el ETF y la hora; la orden entra el minuto siguiente (como en vivo)"],
   ["pesimista", "Pesimista", "El doble de horquilla y algo de deslizamiento"],
+  ["medido", "Medido", "La horquilla real de cada ETF, medida con cotizaciones de los últimos días, y llenado parcial según el volumen"],
 ];
 const dYear = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
 const num2 = (x) => (x == null ? "—" : Number(x).toFixed(2));
@@ -11,6 +12,14 @@ const num2 = (x) => (x == null ? "—" : Number(x).toFixed(2));
 function costsSeg(current, attr) {
   return `<div class="seg" title="Cómo se calculan los costes de cada compra y venta">${COSTS.map(([k, l, h]) =>
     `<button class="${current === k ? "on" : ""}" ${attr}="${k}" title="${esc(h)}">${l}</button>`).join("")}</div>`;
+}
+// con costes «medido»: qué se ha medido de cada ETF (media horquilla, en % del precio)
+function measuredHtml(list) {
+  if (!list || !list.length) return "";
+  const f = (v) => (v == null ? "—" : `${(v / 100).toFixed(3)} %`);
+  return `<details class="labd simdet" open><summary><b>Horquillas medidas</b></summary><div class="tablewrap"><table class="tbl"><tr><th>ETF</th><th class="r">Al abrir</th><th class="r">Primeros 15 min</th><th class="r">Durante el día</th><th class="r">Al cerrar</th><th class="r">Supone «realista»</th></tr>
+    ${list.map((x) => `<tr><td data-noi18n>${esc(x.sym)}</td>${x.bps ? ["open", "early", "mid", "late"].map((k) => `<td class="r mono">${f(x.bps[k])}</td>`).join("") : `<td colspan="4" class="muted">sin cotizaciones: se usa la del modelo realista</td>`}<td class="r mono">${f(x.assumed)}</td></tr>`).join("")}</table></div>
+    <div class="muted small">Es lo que se pierde en cada compra y en cada venta (mitad de la diferencia entre el precio de compra y el de venta). Medido con cotizaciones reales de las 5 últimas sesiones; se repite cada 30 días. Nunca menos de medio céntimo por acción.</div></details>`;
 }
 function costsNote(model) {
   const c = COSTS.find((x) => x[0] === model) || COSTS[1];
