@@ -10,7 +10,10 @@ const MRE = "(ene|feb|mar|abr|may|jun|jul|ago|sept|sep|oct|nov|dic)";
 const I18N_EN = {
   exact: {
     // ---------------------------------------------------------------- cabecera y navegación
-    "Tiene": "Holds", "Va": "It's at", ". Va": ". It's at", "Hoy": "Today", "Hoy ya": "Today it already",
+    "Hoy": "Today", "Esta semana": "This week", "Este mes": "This month", "Desde el inicio": "Since the start", "Evolución": "Over time", "tus bots": "your bots", "Todo": "All", "1 mes": "1 month",
+    "posición abierta": "open position", "días en positivo": "winning days", "peor caída": "worst drawdown", "mejor / peor día": "best / worst day", "señal virtual (no suma)": "virtual signal (not counted)", "señales virtuales (no suman)": "virtual signals (not counted)",
+    "La mayor bajada del capital total desde un máximo, día a día": "The biggest drop of total capital from a peak, day by day", "Operaciones de los bots en «solo avisar»: no mueven dinero y no cuentan aquí": "Trades of bots on «alerts only»: they move no money and don't count here", "Evolución de este bot": "This bot over time",
+    "virtual, sin dinero": "virtual, no money", "Tiene": "Holds", "Va": "It's at", ". Va": ". It's at", "Hoy ya": "Today it already",
     "Idioma": "Language", "Cambiar a tema oscuro": "Switch to dark theme", "Cambiar a tema claro": "Switch to light theme", "Quitar los avisos de este navegador": "Turn off alerts in this browser",
     "Cerrar todo y pausar los bots": "Close all and pause the bots", "Menú: idioma, tema y avisos": "Menu: language, theme and alerts", "Estado del mercado y del programa": "Market and program status", "Secciones": "Sections", "Crear": "Build", "Bots": "Bots",
     "Programa parado": "Program stopped", "Programa": "Program", "Mercado": "Market", "conectado": "connected", "sin conectar": "not connected", "parado": "stopped", "Sin respuesta": "No answer", "¿está cerrado el programa?": "is the program closed?", "No mostrar más": "Don't show again",
@@ -327,6 +330,11 @@ const I18N_EN = {
     [/\b(\d+) de (\d+)\b/g, "$1 of $2"],
     [/ está en (\d)/g, " is at $1"],
     [/^si /, "if "],
+    [/^comprar (\S+)$/, "buying $1"], [/^Aquí verás cómo crece \(o baja\) tu dinero, comparado con (\S+)\.$/, "Here you'll see how your money grows (or falls), compared with $1."],
+    [/^El gráfico empieza con la primera operación cerrada\. /, "The chart starts with the first closed trade. "], [/Los bots ya están mirando el mercado\./, "The bots are already watching the market."],
+    [/^Lo que ha hecho (\S+) en ese tiempo, hasta su último cierre$/, "What $1 has done in that time, up to its last close"], [/^El mismo dinero comprado en (\S+) al empezar este tramo, sin tocarlo$/, "The same money put into $1 at the start of this period, untouched"],
+    [/^ganadoras de (\d+) operación$/, "winners out of $1 trade"],
+    [/^virtual, sin dinero \((.+)\)$/, "virtual, no money ($1)"],
     [/\. Va$/, ". It's at"], [/(^| )y vendió /g, "$1and sold "], [/(^|· )entró /g, "$1entered "],
     [/^Ver las (\d+) operaciones$/, "Show all $1 trades"], [/^abre en (.+)$/, "opens in $1"], [/^parado · última señal hace (.+)$/, "stopped · last signal $1 ago"], [/^abierto · cierra en (.+)$/, "open · closes in $1"], [/^cerrado · /, "closed · "],
     [/^(\S+) y su zona normal, hora a hora$/, "$1 and its normal zone, hour by hour"],

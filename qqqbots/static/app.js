@@ -200,7 +200,7 @@ function posBox(b, ov) {
 }
 
 function botCard(b, ov, detail = false) {
-  const today = b.today_realized + b.unrealized, tot = b.capital_now - b.capital_start;
+  const today = b.today_realized + b.unrealized, tot = b.realized_total + b.unrealized;  // ganado desde el inicio, reinvierta o no
   const badge = (b.settings.signals_only ? `<span class="badge custom" title="Decide igual pero no envía órdenes: te avisa de cada señal">solo avisa</span>` : "")
     + (b.settings.paused ? `<span class="badge paused">en pausa</span>` : b.position ? `<span class="badge inpos">con posición</span>` : `<span class="badge live">activo</span>`);
   const st = b.stats;
@@ -210,8 +210,9 @@ function botCard(b, ov, detail = false) {
     <div class="botkpis">
       <div><b class="mono">${usd(b.capital_now)}</b><span>capital ${b.settings.compound ? "(reinvierte)" : "(fijo)"}</span></div>
       <div><b class="mono ${cls(today)}">${money(today)}</b><span>hoy</span></div>
-      <div><b class="mono ${cls(tot)}">${money(tot)}</b><span>desde el inicio (${pct(b.capital_start ? tot / b.capital_start : 0)})</span></div>
+      <div><b class="mono ${cls(tot)}">${money(tot)}</b><span>${b.settings.signals_only ? "virtual, sin dinero" : "desde el inicio"} (${pct(b.capital_start ? tot / b.capital_start : 0)})</span></div>
     </div>
+    ${detail || !S.sum ? "" : spark((S.sum.bots.find((x) => x.mode === b.mode) || {}).spark, b.color)}
     <p class="state">${stateText(b, ov)}</p>
     ${b.cfg.checks.length ? timeline(b, ov) : `<div class="muted small">Comprueba sus reglas cada ${b.cfg.every_min} min · abre operaciones de ${b.cfg.entry_start} a ${b.cfg.entry_end}</div>`}
     ${b.kind === "custom" ? `<div class="muted small rulesmini" title="${esc(b.rules)}">${esc(b.rules)}</div>` : gauge(b, ov)}
@@ -233,7 +234,7 @@ function renderHeader() {
   const bad = !down && [m.alpaca, m.telegram].some((v) => v && v !== "ok" && v !== "off");
   const pill = down ? ["red", "Programa parado", ""] : m.is_open ? [bad ? "yellow" : "green", "Mercado abierto", m.next_close ? `cierra en ${till(m.next_close)}` : ""]
     : [bad ? "yellow" : "", "Mercado cerrado", m.next_open ? `abre en ${till(m.next_open)}` : ""];
-  $("#market").innerHTML = `<span class="dot ${pill[0]}"></span><b>${pill[1]}</b>${pill[2] ? `<span class="mwhen">${pill[2]}</span>` : ""}`;
+  $("#market").innerHTML = `<span class="dot ${pill[0]}"></span><b class="mlong">${pill[1]}</b><b class="mshort">${pill[1].split(" ")[1].replace(/^./, (c) => c.toUpperCase())}</b>${pill[2] ? `<span class="mwhen">${pill[2]}</span>` : ""}`;
   $("#market").classList.toggle("bad", down);
   const line = (c, name, text) => `<div class="popitem stat"><span class="dot ${c}"></span><span><b>${name}</b><br><span class="muted small">${text}</span></span></div>`;
   $("#popStatus").innerHTML = line(down ? "red" : "green", "Programa", down ? (m.updated ? `parado · última señal hace ${dur(age)}` : "parado") : "en marcha")
@@ -246,17 +247,82 @@ function renderHeader() {
 }
 
 // ------------------------------------------------------------------ RESUMEN
-function renderResumen() {
-  const ov = S.ov, t = ov.totals;
-  $("#tCapital").textContent = usd(t.capital_now);
-  const tot = t.capital_now - t.capital_start;
-  $("#tSub").innerHTML = `Empezaste con ${usd(t.capital_start)} · <span class="${cls(tot)}">${money(tot)} (${pct(t.capital_start ? tot / t.capital_start : 0)})</span> desde el inicio`;
-  const n = ov.bots.reduce((a, b) => a + b.stats.n, 0), w = ov.bots.reduce((a, b) => a + b.stats.wins, 0);
+const PERIOD_NAMES = { today: "Hoy", week: "Esta semana", month: "Este mes", all: "Desde el inicio" };
+const RANGES = [["1m", "1 mes", 31], ["3m", "3 meses", 92], ["1y", "1 año", 366], ["all", "Todo", 1e6]];
+S.sumRange = localStorage.getItem("pd_range") || "all";
+// clave de lo que cambia el Resumen: si no cambia, no se vuelve a pedir hasta el minuto siguiente
+const sumKey = () => JSON.stringify(S.ov.bots.map((b) => [b.mode, b.stats.n, b.settings.capital, b.settings.signals_only, !!b.position]));
+async function loadSummary() {
+  const key = sumKey();
+  if (S.sumBusy || (S.sum && S.sumKey === key && Date.now() - S.sumAt < (S.ov.bots.some((b) => b.position) ? 10000 : 60000))) return;
+  S.sumBusy = true;
+  try { S.sum = await api("/api/v2/summary"); S.sumKey = key; S.sumAt = Date.now(); } catch (e) { /* se queda el anterior */ }
+  S.sumBusy = false;
+  if (S.view === "resumen" && S.sum) renderSummary();
+}
+function spark(pts, color) {  // línea pequeña con la evolución de un bot
+  if (!pts || pts.length < 3) return "";
+  const w = 120, h = 34, lo = Math.min(...pts), hi = Math.max(...pts), k = hi - lo || 1;
+  const xy = pts.map((v, i) => `${((i / (pts.length - 1)) * w).toFixed(1)},${(h - 3 - ((v - lo) / k) * (h - 6)).toFixed(1)}`).join(" ");
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Evolución de este bot"><polyline points="${xy}" fill="none" stroke="${esc(color)}" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+}
+function renderSummary() {
+  const s = S.sum, ov = S.ov;
+  $("#tCapital").textContent = usd(s.total);
+  $("#tSub").innerHTML = `Empezaste con ${usd(s.start)} · <span class="${cls(s.pnl)}">${money(s.pnl)} (${pct(s.pct)})</span> desde el inicio`;
+  $("#tPeriods").innerHTML = s.periods.map((p) => `<div class="per"><span class="plab">${PERIOD_NAMES[p.key]}</span><b class="mono ${cls(p.pnl)}">${money(p.pnl)}</b>
+    <span class="small"><span class="${cls(p.pct)}">${pct(p.pct)}</span>${p.bench != null ? ` <span class="muted" title="Lo que ha hecho ${s.bench_sym} en ese tiempo, hasta su último cierre">· ${s.bench_sym} ${pct(p.bench)}</span>` : ""}</span></div>`).join("");
+  const box = (v, l, c = "", tip = "") => `<div class="kpi"${tip ? ` title="${tip}"` : ""}><b class="mono ${c}">${v}</b><span>${l}</span></div>`;
   const open = ov.bots.filter((b) => b.position).length;
-  $("#tKpis").innerHTML =
-    `<div class="kpi"><b class="mono ${cls(t.today)}">${money(t.today)}</b><span>hoy (incluye lo abierto)</span></div>` +
-    `<div class="kpi"><b class="mono">${open}</b><span>posiciones abiertas</span></div>` +
-    `<div class="kpi"><b class="mono">${n ? Math.round((w / n) * 100) + " %" : "—"}</b><span>ganadoras de ${n} operaciones</span></div>`;
+  $("#tKpis").innerHTML = box(open, open === 1 ? "posición abierta" : "posiciones abiertas") +
+    (s.n ? box(Math.round((s.wins / s.n) * 100) + " %", `ganadoras de ${s.n} ${s.n === 1 ? "operación" : "operaciones"}`) +
+      box(`${s.green_days} de ${s.days}`, "días en positivo") + box(pct(s.max_dd_pct), "peor caída", s.max_dd_pct < 0 ? "neg" : "", "La mayor bajada del capital total desde un máximo, día a día") +
+      box(`${money(s.best_day)} / ${money(s.worst_day)}`, "mejor / peor día") : "") +
+    (s.virtual ? box(s.virtual, s.virtual === 1 ? "señal virtual (no suma)" : "señales virtuales (no suman)", "", "Operaciones de los bots en «solo avisar»: no mueven dinero y no cuentan aquí") : "");
+  const has = s.curve.length > 1;
+  $("#sumBox").hidden = !has;
+  $("#sumEmpty").hidden = has;
+  if (!has) {
+    const n = ov.bots.find((b) => b.cfg.checks.length);
+    $("#sumEmpty").innerHTML = `<b>Aquí verás cómo crece (o baja) tu dinero, comparado con ${s.bench_sym}.</b><div class="muted">El gráfico empieza con la primera operación cerrada. ${ov.market.is_open ? "Los bots ya están mirando el mercado." : openText(ov) + (n ? `; la primera comprobación es a las ${n.cfg.checks[0]}.` : ".")}</div>`;
+    return;
+  }
+  $("#sumRange").innerHTML = RANGES.map(([k, l]) => `<button class="${S.sumRange === k ? "on" : ""}" data-range="${k}">${l}</button>`).join("");
+  drawSummary();
+}
+function drawSummary() {
+  const s = S.sum, box = $("#sumChart");
+  if (!box.clientWidth) return;
+  if (!S.charts.sum) {
+    const ch = C.createChart(box, { ...chartOpts(box.clientHeight || 260), width: box.clientWidth, rightPriceScale: { borderColor: cv("--line"), scaleMargins: { top: 0.12, bottom: 0.1 } }, handleScroll: false, handleScale: false, timeScale: { borderColor: cv("--line"), fixLeftEdge: true, fixRightEdge: true } });
+    const b = ch.addLineSeries({ color: "#8b95a9", lineWidth: 2, lineStyle: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    const a = ch.addAreaSeries({ lineColor: "#38bdf8", topColor: "rgba(56,189,248,.28)", bottomColor: "rgba(56,189,248,0)", lineWidth: 2, priceLineVisible: false });
+    S.charts.sum = ch; S.charts.sumA = a; S.charts.sumB = b;
+    new ResizeObserver(() => { if (box.clientWidth) { ch.applyOptions({ width: box.clientWidth, height: box.clientHeight || 260 }); ch.timeScale().fitContent(); } }).observe(box);
+  }
+  const days = (RANGES.find((r) => r[0] === S.sumRange) || RANGES[3])[2], from = Date.parse(s.today + "T12:00:00Z") - days * 864e5;
+  let pts = s.curve.filter((p) => Date.parse(p.day + "T12:00:00Z") >= from);
+  if (pts.length < 2) pts = s.curve.slice(-2);
+  const b0 = pts[0].bench, v0 = pts[0].value;  // el índice arranca con el mismo dinero que los bots al empezar el tramo
+  const bench = b0 ? pts.filter((p) => p.bench != null).map((p) => ({ time: p.day, value: Math.round((v0 * p.bench / b0) * 100) / 100 })) : [];
+  S.charts.sumA.setData(pts.map((p) => ({ time: p.day, value: p.value })));
+  S.charts.sumB.setData(bench);
+  S.charts.sum.timeScale().fitContent();
+  const last = pts[pts.length - 1].value, rb = bench.length ? bench[bench.length - 1].value / v0 - 1 : null, ra = v0 ? last / v0 - 1 : 0;
+  $("#sumLegend").innerHTML = `<span><i style="background:#38bdf8"></i>tus bots <b class="${cls(ra)}">${pct(ra)}</b></span>` +
+    (rb != null ? `<span title="El mismo dinero comprado en ${s.bench_sym} al empezar este tramo, sin tocarlo"><i style="background:#8b95a9"></i>comprar ${s.bench_sym} <b class="${cls(rb)}">${pct(rb)}</b></span>` : "");
+}
+$("#sumRange").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-range]");
+  if (!b) return;
+  S.sumRange = b.dataset.range;
+  localStorage.setItem("pd_range", S.sumRange);
+  renderSummary();
+});
+function renderResumen() {
+  const ov = S.ov;
+  loadSummary();
+  if (S.sum && !S.sumShown) { S.sumShown = true; renderSummary(); }
   $("#botGrid").innerHTML = ov.bots.map((b) => botCard(b, ov)).join("");
   renderFeed();
   $("#howBody").innerHTML = howTo(ov);

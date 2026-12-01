@@ -48,12 +48,20 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 
 <!-- ============================================================ RESUMEN -->
 <main id="v-resumen">
-  <section class="totals card">
-    <div class="tmain">
-      <div class="lbl">Capital total de los bots</div>
-      <div class="big mono" id="tCapital">—</div>
-      <div class="tsub" id="tSub"></div>
+  <section class="card hero">
+    <div class="herotop">
+      <div class="tmain">
+        <div class="lbl">Capital total de los bots</div>
+        <div class="big mono" id="tCapital">—</div>
+        <div class="tsub" id="tSub"></div>
+      </div>
+      <div class="periods" id="tPeriods"></div>
     </div>
+    <div id="sumBox" hidden>
+      <div class="cardhead sumhead"><h2>Evolución</h2><span class="legend small" id="sumLegend"></span><div class="spacer"></div><div class="seg" id="sumRange"></div></div>
+      <div id="sumChart" class="sumchart"></div>
+    </div>
+    <div class="sumempty" id="sumEmpty" hidden></div>
     <div class="tkpis" id="tKpis"></div>
   </section>
   <section class="botgrid" id="botGrid"></section>

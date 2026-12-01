@@ -14,6 +14,8 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
 - El panel ya no se queda en «Sin conexión» (se retira el service worker) y funciona sin internet, sin gráficos.
 - Diseño nuevo de la cabecera y la navegación: una línea, estado desplegable, menú de idioma/tema/avisos, pestaña para
   cada bot activo y, en el móvil, barra inferior y operaciones en fichas.
+- Resumen nuevo: capital día a día comparado con QQQ, resultado de hoy, la semana, el mes y desde el inicio. Las
+  operaciones de «solo avisar» ya no se suman como dinero y los bots que no reinvierten muestran su ganancia.
 - Aviso antes de perder cambios sin guardar, botón Atrás, estados sinceros con el programa parado y errores claros.
 
 ## 1.0.0 — 2026-11-28

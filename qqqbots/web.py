@@ -129,6 +129,8 @@ def create_app() -> FastAPI:
     register_research(app, st)
     from .web_product import register as register_product
     register_product(app, st)
+    from .web_summary import register as register_summary
+    register_summary(app, st)
 
     @app.get("/login")
     def login_get(request: Request, t: str | None = None):

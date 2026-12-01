@@ -2127,5 +2127,91 @@ class TestSession(unittest.TestCase):
         self.assertIsNone(daily_mismatch("QQQ", _d(2026, 12, 8), bars=lambda s, d: [], daily=lambda s, d: (1, 1)))
 
 
+class TestSummary(unittest.TestCase):
+    """Resumen: capital total día a día, periodos y comparación con el índice (solo dinero de verdad)."""
+
+    def bot(self, name="A", capital=100.0, trades=(), unreal=0.0):
+        rows = [{"day": d, "pnl": p, "status": st, "kind": k} for d, p, st, k in trades]
+        return {"mode": name.lower(), "name": name, "color": "#fff", "capital": capital, "trades": rows, "unreal": unreal}
+
+    def bench(self):
+        from datetime import date as _d
+        out, v = {}, 100.0
+        d = _d(2026, 10, 26)
+        while d <= _d(2026, 11, 18):
+            if d.weekday() < 5:
+                out[d] = v
+                v += 1.0
+            d += timedelta(days=1)
+        return out
+
+    def go(self, bots, bench=None, today="2026-11-18"):
+        from datetime import date as _d
+
+        from qqqbots.web_summary import build
+        return build(bots, self.bench() if bench is None else bench, _d.fromisoformat(today))
+
+    def test_empty(self):
+        r = self.go([self.bot(), self.bot("B", 50)])
+        self.assertEqual((r["total"], r["start"], r["pnl"], r["n"], r["curve"], r["first_day"]), (150.0, 150.0, 0.0, 0, [], None))
+        self.assertEqual([p["pnl"] for p in r["periods"]], [0, 0, 0, 0])
+        r = self.go([])
+        self.assertEqual((r["total"], r["pct"]), (0.0, 0.0))
+
+    def test_totals_periods_and_curve(self):
+        a = self.bot("A", 100, [("2026-10-30", 10.0, "closed", "trend"), ("2026-11-02", -5.0, "closed", "trend"),
+                                ("2026-11-16", 4.0, "closed", "trend"), ("2026-11-18", 1.0, "closed", "trend"),
+                                ("2026-11-18", 0.0, "open", "trend")], unreal=2.0)
+        b = self.bot("B", 50, [("2026-11-10", 3.0, "closed", "trend")])
+        r = self.go([a, b])
+        self.assertEqual((r["start"], r["total"], r["pnl"], r["n"], r["wins"]), (150.0, 165.0, 15.0, 5, 4))
+        per = {x["key"]: x for x in r["periods"]}
+        self.assertEqual((per["today"]["pnl"], per["today"]["n"]), (3.0, 1))          # 1 cerrado + 2 abierto
+        self.assertEqual((per["week"]["pnl"], per["week"]["n"]), (7.0, 2))            # desde el lunes 16
+        self.assertEqual((per["month"]["pnl"], per["month"]["n"]), (5.0, 4))          # -5 + 3 + 4 + 1 + 2
+        self.assertEqual((per["all"]["pnl"], per["all"]["n"]), (15.0, 5))
+        self.assertAlmostEqual(per["month"]["pct"], round(5 / 160, 4))                # sobre el capital al empezar el mes
+        self.assertAlmostEqual(per["week"]["bench"], round(117 / 114 - 1, 4))         # del cierre del viernes 13 al último
+        c = r["curve"]
+        self.assertEqual((c[0]["day"], c[0]["value"], c[0]["bench"]), ("2026-10-29", 150.0, 150.0))  # arranca el día anterior
+        self.assertEqual((c[-1]["day"], c[-1]["value"]), ("2026-11-18", 165.0))       # el último punto es el total de arriba
+        self.assertEqual(len(c), 1 + 14)                                              # todos los días de bolsa, opere o no
+        self.assertEqual([x["value"] for x in c][1:4], [160.0, 155.0, 155.0])
+        self.assertAlmostEqual(r["max_dd_pct"], round(155 / 160 - 1, 4))
+        self.assertEqual((r["green_days"], r["days"], r["best_day"], r["worst_day"]), (4, 5, 10.0, -5.0))
+        self.assertEqual(r["bots"][0]["spark"], [100, 110, 105, 109, 110, 112])
+
+    def test_virtual_does_not_count(self):
+        r = self.go([self.bot("A", 100, [("2026-11-16", 50.0, "closed", "virtual"), ("2026-11-17", 2.0, "closed", "trend")])])
+        self.assertEqual((r["total"], r["n"], r["virtual"]), (102.0, 1, 1))
+
+    def test_without_benchmark(self):
+        r = self.go([self.bot("A", 100, [("2026-11-17", 2.0, "closed", "trend")])], bench={})
+        self.assertEqual(r["total"], 102.0)
+        self.assertTrue(all(x["bench"] is None for x in r["periods"]))
+        self.assertEqual([x["value"] for x in r["curve"]], [100.0, 102.0, 102.0])
+        self.assertTrue(all(x["bench"] is None for x in r["curve"]))
+
+    def test_endpoint_skips_signals_only_unrealized(self):
+        from qqqbots import market
+        from qqqbots.noise_live import FIRST, SPECS
+        from qqqbots.web import create_app
+        name, st = SPECS[FIRST]["name"], Store(FIRST)
+        old = market.daily
+        market.daily = lambda s: (_ for _ in ()).throw(OSError("sin internet"))
+        try:
+            st.clear_trades()
+            st.update_desk({"signals_only": True, "capital": 100})
+            st.set_status(name, {"position": {"unreal": 9.0}})
+            get = {r.path: r.endpoint for r in create_app().routes if "GET" in (getattr(r, "methods", None) or ())}
+            base = get["/api/v2/summary"]()["unreal"]                                # lo virtual no es dinero
+            st.update_desk({"signals_only": False})
+            self.assertAlmostEqual(get["/api/v2/summary"]()["unreal"] - base, 9.0)
+        finally:
+            market.daily = old
+            st.set_status(name, {"position": None})
+            st.clear_trades()
+
+
 if __name__ == "__main__":
     unittest.main()
