@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Paper Desk</title>
 <script>/* tema e idioma antes de pintar nada: sin destellos */
-document.documentElement.dataset.theme = localStorage.getItem("pd_theme") || "dark";
+(function (t) { document.documentElement.dataset.theme = t === "auto" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : t; })(localStorage.getItem("pd_theme") || "dark");
 document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script>
 <meta name="theme-color" content="#0b0d12">
 <link rel="manifest" href="/static/manifest.webmanifest" crossorigin="use-credentials">
@@ -153,23 +153,36 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 
 <!-- ============================================================ AJUSTES -->
 <main id="v-ajustes" hidden>
-  <section class="card conn" id="conn"></section>
-  <section class="card conn" id="ops"></section>
-  <section class="card conn" id="notifyCard"></section>
-  <section class="card conn" id="remoteCard"></section>
-  <section class="botgrid" id="setGrid"></section>
-  <section class="card cfg" id="cfgEditor" hidden></section>
-  <section class="card">
-    <div class="cardhead"><h2>Avisos</h2></div>
-    <div class="setrow"><div><b>Avisos en este navegador</b><div class="muted small">Sonido y ventana emergente en cada compra, venta o problema. Telegram avisa siempre.</div></div><span class="tog" id="togNotify"><span class="sw"></span></span></div>
-  </section>
-  <section class="card">
-    <div class="cardhead"><h2>Desde Telegram</h2></div>
-    <div class="setrow"><div><b>/estado</b><div class="muted small">Cómo va cada bot hoy: capital, resultado y posición abierta.</div></div></div>
-    <div class="setrow"><div><b>/pausa</b> · <b>/reanudar</b><div class="muted small">Ningún bot abre operaciones nuevas / vuelven a operar.</div></div></div>
-    <div class="setrow"><div><b>/cerrar si</b><div class="muted small">Vende ya todo lo abierto y pausa los bots.</div></div></div>
-    <div class="setrow"><div><b>/ayuda</b><div class="muted small">La lista de comandos. Solo responde a tu chat.</div></div></div>
-  </section>
+  <div class="setwrap">
+    <aside class="setside">
+      <div class="setsearch" id="setSearch"><input class="txt" type="search" id="setQ" placeholder="Buscar un ajuste" aria-label="Buscar un ajuste" autocomplete="off"><div class="sethits" id="setHits" hidden></div></div>
+      <nav class="setmenu" id="setMenu" aria-label="Secciones de Ajustes"></nav>
+    </aside>
+    <div class="setbody">
+      <div id="s-conexiones" class="stack"><section class="card conn" id="conn"></section></div>
+      <div id="s-bots" class="stack" hidden>
+        <div class="cardhead sethead" id="setBotsHead"></div>
+        <section class="botgrid" id="setGrid"></section>
+        <p class="muted small">Los bots creados que están apagados se editan y se activan en <a href="#crear">Crear bots</a>.</p>
+        <section class="card cfg" id="cfgEditor" hidden></section>
+      </div>
+      <div id="s-riesgo" class="stack" hidden><section class="card" id="riskCard"></section></div>
+      <div id="s-avisos" class="stack" hidden>
+        <section class="card" id="browserCard"></section>
+        <section class="card conn" id="notifyCard"></section>
+        <section class="card" data-s="tgcmds">
+          <div class="cardhead"><h2>Desde Telegram</h2><span class="muted small">escribe a tu bot</span></div>
+          <div class="setrow"><div><b>/estado</b><div class="muted small">Cómo va cada bot hoy: capital, resultado y posición abierta.</div></div></div>
+          <div class="setrow"><div><b>/pausa</b> · <b>/reanudar</b><div class="muted small">Ningún bot abre operaciones nuevas / vuelven a operar.</div></div></div>
+          <div class="setrow"><div><b>/cerrar si</b><div class="muted small">Vende ya todo lo abierto y pausa los bots.</div></div></div>
+          <div class="setrow"><div><b>/ayuda</b><div class="muted small">La lista de comandos. Solo responde a tu chat.</div></div></div>
+        </section>
+      </div>
+      <div id="s-programa" class="stack" hidden><section class="card" id="sysCard"></section></div>
+      <div id="s-movil" class="stack" hidden><section class="card conn" id="remoteCard"></section></div>
+      <div id="s-apariencia" class="stack" hidden><section class="card" id="lookCard"></section></div>
+    </div>
+  </div>
 </main>
 
 <footer class="foot muted small">Cuenta paper de Alpaca (dinero simulado) · <span id="appVersion">Paper Desk</span></footer>
@@ -181,6 +194,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <script src="/static/conn.js"></script>
 <script src="/static/ops.js"></script>
 <script src="/static/history.js"></script>
+<script src="/static/settings.js"></script>
 <script src="/static/product.js"></script>
 <script src="/static/i18n_en.js"></script>
 <script src="/static/i18n.js"></script>

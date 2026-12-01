@@ -479,6 +479,25 @@ class TestPanelControls(unittest.TestCase):
         self.assertEqual(e.exception.status_code, 400)
         self.post["/api/v2/custom/{bot_id}/delete"](b["id"])
 
+    def test_settings_search_leads_somewhere(self):
+        """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""
+        import re
+
+        from qqqbots.web import STATIC
+        src = {f.name: f.read_text(encoding="utf-8") for f in STATIC.glob("*.js")}
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        js = src["settings.js"]
+        secs = re.findall(r'\["(\w+)", "[^"]+"\]', js[js.index("SETSECS ="):js.index("const isSec")])
+        self.assertEqual(len(secs), 7)
+        for k in secs:
+            self.assertIn(f'id="s-{k}"', html)
+        rows = re.findall(r'\["(\w+)", "([\w-]+)", "[^"]+", "[^"]+"\]', js[js.index("const SETS ="):js.index("// Pinta sin perder")])
+        self.assertGreater(len(rows), 20)
+        everything = html + "".join(src.values())
+        for sec, row in rows:
+            self.assertIn(sec, secs)
+            self.assertTrue(re.search(rf'data-s="{row}[":]|row\("{row}"', everything), row)
+
     def test_history_filters_stats_and_csv(self):
         """Historial: filtros, estadísticas, páginas y un CSV que no mete fórmulas en Excel."""
         from fastapi import HTTPException

@@ -1,40 +1,67 @@
 "use strict";
-// Ajustes → Funcionamiento y riesgo (límites de toda la cuenta, stop en Alpaca, arranque automático)
-// y, en la ficha de cada bot, el informe "real frente a simulado" del último día.
+// Ajustes → Riesgo (límites de toda la cuenta, stop en Alpaca) y Ajustes → Programa (estado, arranque automático, copias
+// y registro); en la ficha de cada bot, el informe "real frente a simulado" del último día.
 
-async function renderOps() {
-  let o;
-  try { o = await api("/api/v2/ops"); } catch (e) { return; }
-  const r = o.risk;
+async function renderOps() {  // después de cambiar algo: vuelve a leer y pinta la sección abierta
+  await loadSetInfo();
+  renderSetMenu();
+  if (S.setSec === "riesgo") renderRisk();
+  if (S.setSec === "programa") await renderSys();
+}
+function renderRisk() {
+  const o = S.ops;
+  if (!o) return;
+  const r = o.risk, cap = S.ov.totals.capital_now;
   const lim = r.max_daily_loss ? `${money(o.today_pnl)} de −${usd(r.max_daily_loss, 0)}` : money(o.today_pnl);
-  $("#ops").innerHTML = `<div class="cardhead"><h2>Funcionamiento y riesgo</h2><span class="muted small">para toda la cuenta, sumando todos los bots</span></div>
+  const share = (v) => (v && cap ? `<div class="muted small">${usd(v, 0)} es el ${+((v / cap) * 100).toFixed(1)} % del capital de los bots.</div>` : "");
+  const bar = (v, max) => (max ? `<div class="meter" aria-hidden="true"><i class="${v / max >= 0.8 ? "hot" : ""}" style="width:${Math.max(0, Math.min(100, (v / max) * 100)).toFixed(0)}%"></i></div>` : "");
+  paint($("#riskCard"), `<div class="cardhead"><h2>Riesgo</h2><span class="muted small">para toda la cuenta, sumando todos los bots</span></div>
     ${o.tripped ? `<div class="alert">⛔ Hoy se alcanzó el límite de pérdida de la cuenta: se vendió todo y los bots no abren más operaciones hasta mañana.</div>` : ""}
-    <div class="setrow"><div><b>Pérdida máxima del día</b><div class="muted small">Si la suma de todos los bots (cerrado + abierto) pierde esto en un día, vende todo y los pausa. 0 = sin límite. Hoy: <span class="${cls(o.today_pnl)}">${lim}</span>.</div></div>
-      <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="max_daily_loss" value="${r.max_daily_loss}"><span class="muted">$</span></span></div>
-    <div class="setrow"><div><b>Dinero invertido a la vez, como máximo</b><div class="muted small">Ningún bot abre una operación si con ella se pasaría de esta cantidad entre todos. 0 = sin límite. Ahora: ${usd(o.invested)}.</div></div>
-      <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="max_exposure" value="${r.max_exposure}"><span class="muted">$</span></span></div>
-    <div class="setrow"><div><b>Dejar también el stop puesto en Alpaca</b><div class="muted small">Además de vigilarlo el programa, deja una orden stop en Alpaca al comprar: si el ordenador o el programa se apagan, el stop de pérdida se ejecuta igual. (No cubre la venta al final del día.) Si Alpaca no la acepta, avisa y el programa sigue vigilándolo como siempre.</div></div>
-      <span class="tog ${r.server_stops ? "on" : ""}" data-risk-tog="server_stops"><span class="sw"></span></span></div>
-    <div class="setrow"><div><b>Arrancar solo al encender el ordenador</b><div class="muted small">Al iniciar sesión en Windows arranca el programa con el <b>supervisor</b>, que lo vuelve a arrancar y te avisa por Telegram si se cae o se queda colgado. Mientras el mercado está abierto, el programa impide que Windows se suspenda.
-        ${o.supervised ? `<br><span class="pos">Ahora mismo funciona con supervisor.</span>` : `<br>Ahora mismo funciona sin supervisor (arrancado con <span class="mono">qqq.cmd run</span>).`}</div></div>
-      <span class="tog ${o.autostart.on ? "on" : ""}" data-autostart><span class="sw"></span></span></div>
-    <div class="setrow"><div><b>Copias de seguridad</b><div class="muted small">Cada día tras el cierre se copian las operaciones, los bots creados y tus estrategias privadas en
+    <div class="setrow" data-s="max_daily_loss"><div><b>Pérdida máxima del día</b><div class="muted small">Si la suma de todos los bots (cerrado + abierto) pierde esto en un día, vende todo y los pausa. 0 = sin límite. Hoy: <span class="${cls(o.today_pnl)}">${lim}</span>.</div>${share(r.max_daily_loss)}${bar(-o.today_pnl, r.max_daily_loss)}</div>
+      <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="max_daily_loss" value="${r.max_daily_loss}" aria-label="Pérdida máxima del día"><span class="muted">$</span></span></div>
+    <div class="setrow" data-s="max_exposure"><div><b>Dinero invertido a la vez, como máximo</b><div class="muted small">Ningún bot abre una operación si con ella se pasaría de esta cantidad entre todos. 0 = sin límite. Ahora: ${usd(o.invested)}.</div>${share(r.max_exposure)}${bar(o.invested, r.max_exposure)}</div>
+      <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="max_exposure" value="${r.max_exposure}" aria-label="Dinero invertido a la vez, como máximo"><span class="muted">$</span></span></div>
+    <div class="setrow" data-s="server_stops"><div><b>Dejar también el stop puesto en Alpaca</b><div class="muted small">Además de vigilarlo el programa, deja una orden stop en Alpaca al comprar: si el ordenador o el programa se apagan, el stop de pérdida se ejecuta igual. (No cubre la venta al final del día.) Si Alpaca no la acepta, avisa y el programa sigue vigilándolo como siempre.</div></div>
+      ${tog(r.server_stops, `data-risk-tog="server_stops"`, "Dejar también el stop puesto en Alpaca")}</div>
+    <p class="muted small">Los límites de cada bot (stop, operaciones al día…) están en su estrategia: <a href="#ajustes/bots">Bots</a>.</p>`);
+}
+function sysStateHtml() {
+  const o = S.ops, m = S.ov.market;
+  const ago = m.updated ? dur(Date.parse(S.ov.now) - Date.parse(m.updated)) : "";
+  if (engineDown()) return `<span class="dot red"></span><b class="neg">Parado.</b> Los bots no están vigilando ni operando. Arráncalo con <span class="mono">qqq.cmd supervise</span>.${ago ? `<br><span>Última señal hace ${ago}.</span>` : ""}`;
+  return o && o.supervised ? `<span class="dot green"></span><b>En marcha con supervisor.</b> Si se cae o se queda colgado, se vuelve a arrancar solo y te avisa.`
+    : `<span class="dot yellow"></span><b>En marcha sin supervisor.</b> Si se cae, nadie lo vuelve a arrancar. Es mejor abrirlo con <span class="mono">qqq.cmd supervise</span>.`;
+}
+function renderSysState() {
+  const el = $("#sysState"), html = sysStateHtml();
+  if (el && S.sysHtml !== html) { S.sysHtml = html; el.innerHTML = html; }
+}
+async function renderSys() {
+  const o = S.ops;
+  if (!o) return;
+  S.sysHtml = sysStateHtml();
+  paint($("#sysCard"), `<div class="cardhead"><h2>Programa</h2><span class="muted small">Paper Desk ${esc(o.version)}</span></div>
+    <div class="setrow" data-s="state"><div><b>Estado</b><div class="muted small" id="sysState">${S.sysHtml}</div></div></div>
+    <div class="setrow" data-s="autostart"><div><b>Arrancar solo al encender el ordenador</b><div class="muted small">Al iniciar sesión en Windows arranca el programa con el <b>supervisor</b>, que lo vuelve a arrancar y te avisa por Telegram si se cae o se queda colgado. Mientras el mercado está abierto, el programa impide que Windows se suspenda.</div></div>
+      ${tog(o.autostart.on, "data-autostart", "Arrancar solo al encender el ordenador")}</div>
+    <div class="setrow" data-s="backups"><div><b>Copias de seguridad</b><div class="muted small">Cada día tras el cierre se copian las operaciones, los bots creados y tus estrategias privadas en
         <span class="mono">qqqbots_data/backups</span> (se guardan las 14 últimas). ${o.backups.last ? `Última: <span class="mono">${esc(o.backups.last.folder)}</span> (${(o.backups.last.bytes / 1e6).toFixed(1)} MB).` : "Todavía no hay ninguna."}
         Para volver a una: <span class="mono">qqq.cmd restore</span> con el programa parado.</div></div>
       <button class="btn small" data-backup>Hacer una copia ahora</button></div>
-    <div class="setrow"><div><b>Registro del programa</b><div class="muted small">Lo que va haciendo, con fecha y hora (<span class="mono">qqqbots_data/logs</span>, sin claves).</div></div>
-      <button class="btn small" data-logs>${S.showLogs ? "Ocultar" : "Ver las últimas líneas"}</button></div>
-    ${S.showLogs ? `<pre class="logbox" id="logBox">Cargando…</pre>` : ""}`;
+    <div class="setrow" data-s="logs"><div><b>Registro del programa</b><div class="muted small">Lo que va haciendo, con fecha y hora (<span class="mono">qqqbots_data/logs</span>, sin claves).</div></div>
+      <button class="btn small" data-logs aria-expanded="${!!S.showLogs}">${S.showLogs ? "Ocultar" : "Ver las últimas líneas"}</button></div>
+    ${S.showLogs ? `<pre class="logbox" id="logBox">Cargando…</pre>` : ""}`);
   $("#appVersion").textContent = `Paper Desk ${o.version}`;
   if (S.showLogs) {
     try {
       const l = await api("/api/v2/logs?lines=150");
+      if (!$("#logBox")) return;
       $("#logBox").textContent = l.lines.join("\n") || "Todavía no hay registro (se crea al arrancar con qqq.cmd run).";
       $("#logBox").scrollTop = 1e9;
-    } catch (e) { $("#logBox").textContent = e.message; }
+    } catch (e) { if ($("#logBox")) $("#logBox").textContent = e.message; }
   }
 }
-$("#ops").addEventListener("change", async (e) => {
+$("#riskCard").addEventListener("change", async (e) => {
   const el = e.target.closest("[data-risk]");
   if (!el) return;
   const key = el.dataset.risk, raw = el.value.trim(), v = raw === "" ? null : Number(raw);
@@ -46,26 +73,29 @@ $("#ops").addEventListener("change", async (e) => {
   }
   renderOps();
 });
-$("#ops").addEventListener("click", async (e) => {
-  if (e.target.closest("[data-logs]")) { S.showLogs = !S.showLogs; return renderOps(); }
-  const bk = e.target.closest("[data-backup]");
+$("#riskCard").addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-risk-tog]");
+  if (!t) return;
+  try { await post("/api/v2/risk", { [t.dataset.riskTog]: !t.classList.contains("on") }); }
+  catch (err) { toast("No se pudo: " + err.message, 8000, true); }
+  renderOps();
+});
+$("#sysCard").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-logs]")) { S.showLogs = !S.showLogs; return renderSys(); }
+  const bk = e.target.closest("[data-backup]"), t = e.target.closest("[data-autostart]");
   if (bk) {
     bk.disabled = true; bk.textContent = "Copiando…";
     try { const r = await post("/api/v2/backup", {}); toast(`Copia hecha: ${r.dbs.length} bases y ${r.files.length} archivos`); }
-    catch (err) { toast(err.message); }
+    catch (err) { toast(err.message, 8000, true); }
     return renderOps();
   }
-  const t = e.target.closest("[data-risk-tog],[data-autostart]");
   if (!t) return;
+  const on = !t.classList.contains("on");
+  if (on && !confirm("¿Arrancar Paper Desk solo al iniciar sesión en Windows?\n\nSe añade un acceso en tu carpeta Inicio (puedes quitarlo aquí mismo).")) return;
   try {
-    if (t.dataset.riskTog) await post("/api/v2/risk", { [t.dataset.riskTog]: !t.classList.contains("on") });
-    else {
-      const on = !t.classList.contains("on");
-      if (on && !confirm("¿Arrancar Paper Desk solo al iniciar sesión en Windows?\n\nSe añade un acceso en tu carpeta Inicio (puedes quitarlo aquí mismo).")) return;
-      await post("/api/v2/autostart", { on });
-      toast(on ? "Arranque automático activado." : "Arranque automático desactivado.");
-    }
-  } catch (err) { toast("No se pudo: " + err.message); }
+    await post("/api/v2/autostart", { on });
+    toast(on ? "Arranque automático activado." : "Arranque automático desactivado.");
+  } catch (err) { toast("No se pudo: " + err.message, 8000, true); }
   renderOps();
 });
 

@@ -1,5 +1,5 @@
 "use strict";
-// Paper Desk — diario de operaciones, informes, avisos por Discord/correo, acceso desde el móvil, tema claro/oscuro
+// Paper Desk — informes, avisos por Discord/correo, acceso desde el móvil, tema claro/oscuro
 // y app instalable. Usa las utilidades de app.js ($, S, esc, api, post, money, usd, pct, cls, toast, dayLabel, hm…).
 
 // ------------------------------------------------------------------ tema claro / oscuro
@@ -31,7 +31,7 @@ async function renderNotifyCard() {
   try { [a, rep] = await Promise.all([api("/api/v2/alerts"), api("/api/v2/reports?kind=week")]); } catch (e) { return; }
   const d = a.discord, m = a.email, rs = rep.settings;
   const editD = !d.url || S.ntEdit.discord, editE = !m.ready || S.ntEdit.email;
-  const discord = `<div class="connblock"><div class="connhead"><span class="dot ${d.url ? "green" : ""}"></span><b>Discord</b>
+  const discord = `<div class="connblock" data-s="discord"><div class="connhead"><span class="dot ${d.url ? "green" : ""}"></span><b>Discord</b>
       <span class="muted small">opcional · los mismos avisos que Telegram, en un canal tuyo</span></div>
     ${!editD ? `<div class="setrow"><div>Conectado · webhook <span class="mono">${esc(d.url)}</span>${a.errors.discord ? ` · <span class="neg">último error: ${esc(a.errors.discord)}</span>` : ""}</div>
       <div class="btnrow"><button class="btn small" data-nt="discord-edit">Cambiar</button><button class="btn small ghost danger" data-nt="discord-remove">Quitar</button></div></div>` : `
@@ -40,7 +40,7 @@ async function renderNotifyCard() {
     <div class="connform"><input class="txt mono" id="ntDiscord" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false">
       <button class="btn primary" data-nt="discord-save">Comprobar y guardar</button>${d.url ? `<button class="btn ghost" data-nt="discord-cancel">Cancelar</button>` : ""}</div>`}
     ${ntMsg("discord")}</div>`;
-  const email = `<div class="connblock"><div class="connhead"><span class="dot ${m.ready ? "green" : ""}"></span><b>Correo</b>
+  const email = `<div class="connblock" data-s="email"><div class="connhead"><span class="dot ${m.ready ? "green" : ""}"></span><b>Correo</b>
       <span class="muted small">opcional · solo lo importante: problemas e informes semanales y mensuales</span></div>
     ${!editE ? `<div class="setrow"><div>Envía desde <b>${esc(m.user)}</b> a <b>${esc(m.to)}</b> (${esc(m.host)}:${esc(m.port)})${a.errors.email ? ` · <span class="neg">último error: ${esc(a.errors.email)}</span>` : ""}</div>
       <div class="btnrow"><button class="btn small" data-nt="email-edit">Cambiar</button><button class="btn small ghost danger" data-nt="email-remove">Quitar</button></div></div>` : `
@@ -56,12 +56,12 @@ async function renderNotifyCard() {
       <div class="btnrow"><button class="btn primary" data-nt="email-save">Probar y guardar</button>${m.ready ? `<button class="btn ghost" data-nt="email-cancel">Cancelar</button>` : ""}</div>
     </div>`}
     ${ntMsg("email")}</div>`;
-  const reports = `<div class="connblock"><div class="connhead"><span class="dot ${rs.weekly || rs.monthly ? "green" : ""}"></span><b>Informes</b>
+  const reports = `<div class="connblock" data-s="reports"><div class="connhead"><span class="dot ${rs.weekly || rs.monthly ? "green" : ""}"></span><b>Informes</b>
       <span class="muted small">resultado de cada bot, operaciones y ganadoras · por Telegram (y Discord/correo si están conectados)</span></div>
     <div class="setrow"><div><b>Informe semanal</b><div class="muted small">Al cierre de la última sesión de la semana.</div></div>
-      <span class="tog ${rs.weekly ? "on" : ""}" data-rep="weekly"><span class="sw"></span></span></div>
+      ${tog(rs.weekly, `data-rep="weekly"`, "Informe semanal")}</div>
     <div class="setrow"><div><b>Informe mensual</b><div class="muted small">Al cierre de la última sesión del mes.</div></div>
-      <span class="tog ${rs.monthly ? "on" : ""}" data-rep="monthly"><span class="sw"></span></span></div>
+      ${tog(rs.monthly, `data-rep="monthly"`, "Informe mensual")}</div>
     <div class="setrow"><div><b>Esta semana hasta ahora</b><div class="muted small">${esc(rep.name)} · ${rep.n} operaciones · <span class="${cls(rep.total)}">${money(rep.total)}</span></div></div>
       <div class="btnrow"><button class="btn small" data-nt="rep-week">Enviar el semanal ahora</button><button class="btn small" data-nt="rep-month">Enviar el mensual ahora</button></div></div>
     ${ntMsg("rep")}</div>`;
@@ -103,15 +103,16 @@ $("#notifyCard").addEventListener("click", async (e) => {
 // ------------------------------------------------------------------ ACCESO DESDE EL MÓVIL (Ajustes)
 async function renderRemoteCard() {
   let r;
-  try { r = await api("/api/v2/remote"); } catch (e) { return; }
+  try { r = S.remote = await api("/api/v2/remote"); } catch (e) { return; }
+  renderSetMenu();
   const url = (ip) => `http://${ip}:${r.port}`;
   let body;
   if (!r.local) {
     body = `<div class="setrow"><div>Estás conectado desde otro dispositivo. El acceso solo se puede cambiar en el ordenador donde corre el programa.</div></div>`;
   } else {
     const ips = r.ips || [];
-    body = `<div class="setrow"><div><b>Abrir el panel desde el móvil (misma Wi-Fi)</b><div class="muted small">Apagado: el panel solo se abre en este ordenador. Encendido: otros dispositivos de tu red pueden entrar <b>con un código de acceso</b>. Este ordenador nunca lo necesita.</div></div>
-      <span class="tog ${r.enabled ? "on" : ""}" data-remote="toggle"><span class="sw"></span></span></div>
+    body = `<div class="setrow" data-s="remote"><div><b>Abrir el panel desde el móvil (misma Wi-Fi)</b><div class="muted small">Apagado: el panel solo se abre en este ordenador. Encendido: otros dispositivos de tu red pueden entrar <b>con un código de acceso</b>. Este ordenador nunca lo necesita.</div></div>
+      ${tog(r.enabled, `data-remote="toggle"`, "Abrir el panel desde el móvil (misma Wi-Fi)")}</div>
     ${r.enabled && !r.listening ? `<div class="connmsg neg">Falta un paso: cierra el programa y vuelve a abrirlo para que el panel escuche en la red. La primera vez Windows puede preguntar si permites el acceso de Python a la red: acepta solo «redes privadas».</div>` : ""}
     ${r.enabled && r.token ? `<div class="setrow"><div><b>Cómo entrar</b><div class="muted small">En el móvil, abre ${ips.length ? ips.map((ip) => `<span class="mono">${esc(url(ip))}</span>`).join(" o ") : "la IP de este ordenador con el puerto " + r.port}
         y escribe el código. Luego, en el menú del navegador, «Añadir a pantalla de inicio» para tenerlo como una app.</div></div></div>
@@ -140,7 +141,3 @@ $("#remoteCard").addEventListener("click", async (e) => {
   } catch (err) { return toast(err.message); }
   renderRemoteCard();
 });
-
-async function renderProduct() {
-  await Promise.all([renderNotifyCard(), renderRemoteCard()]);
-}

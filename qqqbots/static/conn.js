@@ -19,7 +19,7 @@ function renderSetupBar() {
   if (html) bar.innerHTML = `<span>${html}</span><span class="btnrow"><button class="btn small primary" data-goset>Conectar</button>${su.alpaca.configured ? `<button class="btn small ghost" data-skiptg>No mostrar más</button>` : ""}</span>`;
 }
 $("#setupBar").addEventListener("click", (e) => {
-  if (e.target.closest("[data-goset]")) setView("ajustes");
+  if (e.target.closest("[data-goset]")) goSec("conexiones", S.ov.setup.alpaca.configured ? "telegram" : "alpaca");
   if (e.target.closest("[data-skiptg]")) { localStorage.setItem("pd_skip_tg", "1"); renderSetupBar(); }
 });
 
@@ -34,7 +34,7 @@ async function renderConn() {
   const a = c.alpaca, t = c.telegram;
   const editA = !a.configured || S.connEdit.alpaca, editT = !t.token || S.connEdit.telegram;
 
-  const alpaca = `<div class="connblock">
+  const alpaca = `<div class="connblock" data-s="alpaca">
     <div class="connhead"><span class="dot ${a.configured ? "green" : "red"}"></span><b>Alpaca</b>
       <span class="muted small">la cuenta donde operan los bots · solo cuenta paper (dinero simulado)</span></div>
     ${a.configured && !editA ? `<div class="setrow"><div>Conectada · clave <span class="mono">${esc(a.key)}</span></div>
@@ -71,7 +71,7 @@ async function renderConn() {
     tg = `<div class="setrow"><div>Conectado${t.bot ? ` · <b>@${esc(t.bot)}</b>` : ""} · avisos y comandos (/estado, /pausa…) solo en tu chat</div>
       <div class="btnrow"><button class="btn small" data-conn="tg-test">Mensaje de prueba</button><button class="btn small" data-conn="tg-edit">Cambiar bot</button><button class="btn small ghost danger" data-conn="tg-remove">Quitar</button></div></div>`;
   }
-  const telegram = `<div class="connblock">
+  const telegram = `<div class="connblock" data-s="telegram">
     <div class="connhead"><span class="dot ${t.ready ? "green" : t.token ? "yellow" : ""}"></span><b>Telegram</b>
       <span class="muted small">opcional · avisos de cada operación y control desde el móvil</span></div>
     ${tg}${connMsg("telegram")}</div>`;
@@ -81,7 +81,7 @@ async function renderConn() {
   const f = c.fred || {}, editF = S.connEdit.fred;
   const nEarn = ev ? Object.values(ev.earnings).filter((n) => n).length : 0;
   const upd = (k) => (ev && ev.updated[k] ? ev.updated[k].slice(0, 10) : "nunca");
-  const fred = `<div class="connblock">
+  const fred = `<div class="connblock" data-s="fred">
     <div class="connhead"><span class="dot ${f.key ? "green" : ""}"></span><b>Calendario de eventos</b>
       <span class="muted small">opcional · para no operar los días de resultados, IPC o empleo</span></div>
     <div class="setrow"><div class="small">Resultados de empresas: <b>${nEarn}</b> acciones (Yahoo Finance, actualizado ${upd("earnings")}) ·

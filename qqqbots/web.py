@@ -193,7 +193,7 @@ def create_app() -> FastAPI:
     @app.exception_handler(Exception)
     async def unexpected(request: Request, exc: Exception):
         from fastapi.responses import JSONResponse
-        return JSONResponse({"detail": "El programa ha fallado al hacer esto. Los detalles están en Ajustes → Registro."},
+        return JSONResponse({"detail": "El programa ha fallado al hacer esto. Los detalles están en Ajustes → Programa."},
                             status_code=500)
 
     def bot_store(mode: str | None) -> Store:

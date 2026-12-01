@@ -43,7 +43,7 @@ async function api(path, opts) {
     let d = null;
     try { d = (await r.json()).detail; } catch (e) { /* sin detalle */ }
     if (typeof d === "string") throw new Error(d);
-    throw new Error(r.status >= 500 ? "El programa ha fallado al hacer esto. Los detalles están en Ajustes → Registro." : `${path} ${r.status}`);
+    throw new Error(r.status >= 500 ? "El programa ha fallado al hacer esto. Los detalles están en Ajustes → Programa." : `${path} ${r.status}`);
   }
   return r.json();
 }
@@ -206,7 +206,7 @@ function botCard(b, ov, detail = false) {
   const st = b.stats;
   return `<article class="bot" style="--c:${b.color}">
     <div class="bothead"><span class="sw"></span><h3>${esc(b.name)}</h3><span class="tag">${INDEX[b.und] || b.und} · ${b.bull} ▲ / ${b.bear} ▼</span><div class="spacer"></div>
-      ${b.cfg_changed ? `<a href="#ajustes" class="badge custom" title="${esc(b.rules)}">estrategia personalizada</a>` : ""}${badge}</div>
+      ${b.cfg_changed ? `<a href="#ajustes/bots" class="badge custom" title="${esc(b.rules)}">estrategia personalizada</a>` : ""}${badge}</div>
     <div class="botkpis">
       <div><b class="mono">${usd(b.capital_now)}</b><span>capital ${b.settings.compound ? "(reinvierte)" : "(fijo)"}</span></div>
       <div><b class="mono ${cls(today)}">${money(today)}</b><span>hoy</span></div>
@@ -346,7 +346,7 @@ function renderFeed() {
 }
 function howTo(ov) {
   const idx = [...new Set(fixedBots().map((b) => b.und))].map((u) => `<b>${esc(u)}</b>${INDEX[u] ? ` (${INDEX[u]})` : ""}`).join(", ");
-  return `<p>Los bots fijos siguen la misma idea, cada uno con su índice: ${idx}. Cada uno tiene su propio dinero y su propia configuración (en <a href="#ajustes">Ajustes</a> se puede cambiar todo).</p>
+  return `<p>Los bots fijos siguen la misma idea, cada uno con su índice: ${idx}. Cada uno tiene su propio dinero y su propia configuración (en <a href="#ajustes/bots">Ajustes</a> se puede cambiar todo).</p>
   <ol>
     <li><b>Zona normal.</b> Cada mañana miran cuánto suele moverse su índice desde la apertura hasta cada hora (media de los últimos días). Esa franja alrededor del precio de apertura es "ruido": movimientos normales que no significan nada.</li>
     <li><b>Comprobaciones a horas fijas</b> (hora de Nueva York): si el índice está <b>por encima</b> de la zona compran el ETF alcista del índice; si está <b>por debajo</b>, el inverso, que sube cuando el índice baja. Dentro de la zona no hacen nada.</li>
@@ -481,28 +481,8 @@ function renderDetail() {
 
 $("#tradeTable").addEventListener("click", (e) => { if (e.target.closest("[data-trall]")) { S.trAll = S.mode; renderDetail(); } });
 
-// ------------------------------------------------------------------ AJUSTES
-async function renderAjustes() {
-  const ov = S.ov;
-  $("#setGrid").innerHTML = ov.bots.filter((b) => b.kind !== "custom").map((b) => `<article class="bot" style="--c:${b.color}">
-    <div class="bothead"><span class="sw"></span><h3>${esc(b.name)}</h3><span class="tag">${INDEX[b.und] || b.und} · ${b.bull} / ${b.bear}</span></div>
-    <div class="setrow"><div><b>Operando</b><div class="muted small">Apagado = en pausa: no abre operaciones nuevas (si tiene una abierta, la sigue gestionando).</div></div>
-      <span class="tog ${b.settings.paused ? "" : "on"}" data-set="paused" data-mode="${b.mode}" data-v="${!b.settings.paused}"><span class="sw"></span></span></div>
-    <div class="setrow"><div><b>Reinvertir ganancias</b><div class="muted small">Cada día opera con el capital inicial más todo lo ganado o perdido. Apagado: siempre con el capital inicial.</div></div>
-      <span class="tog ${b.settings.compound ? "on" : ""}" data-set="compound" data-mode="${b.mode}" data-v="${b.settings.compound}"><span class="sw"></span></span></div>
-    <div class="setrow"><div><b>Solo avisar (no operar)</b><div class="muted small">Decide exactamente igual pero no envía órdenes: te avisa por Telegram de cada compra y venta que haría, para operar a mano o vigilarlo antes de dejarle el dinero. Sus operaciones salen como virtuales.</div></div>
-      <span class="tog ${b.settings.signals_only ? "on" : ""}" data-set="signals_only" data-mode="${b.mode}" data-v="${b.settings.signals_only}"><span class="sw"></span></span></div>
-    <div class="setrow"><div><b>Capital inicial</b><div class="muted small">Ahora opera con ${usd(b.capital_now)}${b.settings.compound ? " (inicial + resultado acumulado)" : ""}.</div></div>
-      <div class="seg">${[100, 250, 500, 1000].map((v) => `<button class="${b.settings.capital === v ? "on" : ""}" data-cap="${v}" data-mode="${b.mode}">$${v}</button>`).join("")}</div></div>
-    <div class="setrow"><div><b>Estrategia</b> ${b.cfg_changed ? `<span class="badge custom">personalizada</span>` : `<span class="badge">por defecto</span>`}
-        <div class="muted small">${esc(b.rules)}</div></div>
-      <button class="btn primary" data-cf-open="${b.mode}">Configurar estrategia</button></div>
-  </article>`).join("");
-  $("#togNotify").classList.toggle("on", S.notify);
-  await renderConn();  // conn.js
-  await renderOps();   // ops.js
-  if (typeof renderProduct === "function") await renderProduct();  // product.js
-}
+// Interruptor que también se maneja con el teclado
+const tog = (on, attrs, label) => `<button type="button" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" class="tog ${on ? "on" : ""}" ${attrs}><span class="sw"></span></button>`;
 
 // ------------------------------------------------------------------ EDITOR DE LA ESTRATEGIA DE UN BOT
 S.simPeriod = "1y";
@@ -518,6 +498,7 @@ async function openEditor(mode) {
   wfLoadParams(mode);
   $("#cfgEditor").hidden = false;
   renderEditor();
+  renderSetMenu();
   $("#cfgEditor").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function fmtVal(f, v) {
@@ -530,7 +511,7 @@ function fmtVal(f, v) {
 }
 function fieldCtl(f, v) {
   const k = f.key;
-  if (f.type === "bool") return `<span class="tog ${v ? "on" : ""}" data-cf-bool="${k}"><span class="sw"></span></span>`;
+  if (f.type === "bool") return tog(v, `data-cf-bool="${k}"`, f.label);
   if (f.type === "hours") return `<div class="hours">${S.cfg.data.check_times.map((t) => `<button class="hchip ${v.includes(t) ? "on" : ""}" data-cf-hour="${t}">${t}</button>`).join("")}</div>`;
   if (f.type === "choice") return `<div class="seg">${f.options.map((o) => `<button class="${o.value === v ? "on" : ""}" data-cf-choice="${k}" data-v="${o.value}">${esc(o.label)}</button>`).join("")}</div>`;
   const shown = f.type === "pct" ? +(v * 100).toFixed(2) : v;
@@ -699,7 +680,6 @@ function notifyChanges() {
 function renderNotifyBtn() {
   $("#notifyText").textContent = S.notify ? "Quitar los avisos de este navegador" : "Activar avisos con sonido en este navegador";
   $("#btnNotify").classList.toggle("on", S.notify);
-  $("#togNotify").classList.toggle("on", S.notify);
 }
 async function toggleNotify() {
   S.notify = !S.notify;
@@ -734,7 +714,7 @@ function setView(v, mode, replace = false) {
   if (mode && mode !== S.mode) { S.mode = mode; S.day = null; S.det = null; }
   ["resumen", "bot", "crear", "historial", "ajustes"].forEach((x) => ($("#v-" + x).hidden = x !== v));
   renderNav();
-  goHash(v === "crear" && S.cb ? `#crear/${S.cb.id}` : v === "bot" ? `#${S.mode}` : `#${v}`, replace);
+  goHash(v === "crear" && S.cb ? `#crear/${S.cb.id}` : v === "bot" ? `#${S.mode}` : v === "ajustes" ? `#ajustes/${S.setSec}` : `#${v}`, replace);
   window.scrollTo(0, 0);
   refresh(true);
 }
@@ -792,8 +772,7 @@ $("#nav").addEventListener("click", (e) => {
 });
 $("#dPrev").onclick = () => { const i = S.det.days.indexOf(S.det.day); if (i > 0) { S.day = S.det.days[i - 1]; loadDetail(); } };
 $("#dNext").onclick = () => { const i = S.det.days.indexOf(S.det.day); if (i < S.det.days.length - 1) { S.day = S.det.days[i + 1]; loadDetail(); } };
-$("#btnNotify").onclick = toggleNotify;
-$("#togNotify").onclick = toggleNotify;
+$("#btnNotify").onclick = async () => { await toggleNotify(); if (S.view === "ajustes" && S.setSec === "avisos") renderBrowserAlerts(); };
 $("#btnCloseAll2").onclick = () => $("#btnCloseAll").click();
 $("#btnCloseAll").onclick = async () => {
   if (!confirm("¿Vender ya las posiciones abiertas de TODOS los bots y pausarlos?\n\nPara que vuelvan a operar, actívalos en Ajustes.")) return;
@@ -825,7 +804,7 @@ async function sellResult(mode, r) {
   return { bad: true, text: "el programa no ha contestado en 60 s: míralo en Alpaca" };
 }
 document.addEventListener("click", async (e) => {
-  const el = e.target.closest("[data-go],[data-close],[data-pause],[data-resume],[data-set],[data-cap],[data-cf-open]");
+  const el = e.target.closest("[data-go],[data-close],[data-pause],[data-resume],[data-set],[data-cf-open]");
   if (!el) return;
   e.preventDefault();
   const ds = el.dataset;
@@ -842,12 +821,9 @@ document.addEventListener("click", async (e) => {
   else if (ds.set === "paused") { await post(`/api/control?mode=${ds.mode}`, { action: ds.v === "true" ? "pause" : "resume" }); }
   else if (ds.set === "compound") { await post(`/api/desk?mode=${ds.mode}`, { compound: ds.v !== "true" }); }
   else if (ds.set === "signals_only") {
+    if (!confirm(ds.v !== "true" ? "¿Pasar a solo avisar? El bot dejará de enviar órdenes." : "¿Volver a operar? El bot enviará órdenes a tu cuenta paper.")) return;
     try { await post(`/api/desk?mode=${ds.mode}`, { signals_only: ds.v !== "true" }); toast(ds.v !== "true" ? "Modo solo avisar: no enviará órdenes." : "Vuelve a operar de verdad (en paper)."); }
     catch (err) { toast(err.message); }
-  }
-  else if (ds.cap) {
-    if (!confirm(`¿Cambiar el capital inicial a $${ds.cap}? Se aplica desde el día siguiente.`)) return;
-    await post(`/api/desk?mode=${ds.mode}`, { capital: +ds.cap });
   }
   } catch (err) { toast("No se pudo: " + err.message, 8000, true); }
   refresh(true);
@@ -873,7 +849,10 @@ async function refresh(full = false) {
     if (b && S.det) $("#botOne").innerHTML = botCard(b, S.ov, true);
     if (full || !S.det || (S.det.day === S.ov.now.slice(0, 10) && Date.now() - (S.detAt || 0) > 20000)) { S.detAt = Date.now(); await loadDetail(); }
   } else if (S.view === "historial" && (full || S.hist !== sumKey())) await loadHistorial();
-  else if (S.view === "ajustes" && full) await renderAjustes();
+  else if (S.view === "ajustes") {
+    if (full) { await renderAjustes(); flashRow(); }
+    else { renderSetMenu(); if (S.setSec === "programa") renderSysState(); }
+  }
   else if (S.view === "crear" && full) await renderCrear();
 }
 
@@ -888,6 +867,11 @@ function fromHash() {
     if (unsavedCb() && S.view === "crear") { if (!confirm(LOSE)) return history.pushState(null, "", `#crear/${S.cb.id}`); S.cb = null; }
     else if (!unsavedCb()) S.cb = null;
     setView("crear", null, true);
+  } else if (h.startsWith("ajustes/")) {
+    const sec = h.slice(8);
+    if (!isSec(sec)) return setView("ajustes", null, true);
+    if (S.view === "ajustes") { if (S.setSec !== sec) goSec(sec); }
+    else { S.setSec = sec; setView("ajustes", null, true); }
   } else if (["historial", "ajustes", "resumen"].includes(h)) { if (S.view !== h) setView(h, null, true); }
   else if (!S.view) setView("resumen", null, true);
 }

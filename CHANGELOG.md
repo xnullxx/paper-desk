@@ -18,6 +18,8 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   operaciones de «solo avisar» ya no se suman como dinero y los bots que no reinvierten muestran su ganancia.
 - Historial por pestañas: rendimiento en % con calendario de días, operaciones con filtros, búsqueda, notas y CSV en
   español, y comparación de bots.
+- Ajustes por secciones con buscador, estado de cada una y enlace directo; capital con cualquier cantidad, pausar o
+  reanudar todos los bots, límites con su porcentaje y tema «como el sistema».
 - Aviso antes de perder cambios sin guardar, botón Atrás, estados sinceros con el programa parado y errores claros.
 
 ## 1.0.0 — 2026-11-28
