@@ -13,13 +13,13 @@ function renderRisk() {
   if (!o) return;
   const r = o.risk, cap = S.ov.totals.capital_now;
   const lim = r.max_daily_loss ? `${money(o.today_pnl)} de −${usd(r.max_daily_loss, 0)}` : money(o.today_pnl);
-  const share = (v) => (v && cap ? `<div class="muted small">${usd(v, 0)} es el ${+((v / cap) * 100).toFixed(1)} % del capital de los bots.</div>` : "");
+  const share = (v) => (v && cap ? `<div class="muted small full">${usd(v, 0)} es el ${+((v / cap) * 100).toFixed(1)} % del capital de los bots.</div>` : "");
   const bar = (v, max) => (max ? `<div class="meter" aria-hidden="true"><i class="${v / max >= 0.8 ? "hot" : ""}" style="width:${Math.max(0, Math.min(100, (v / max) * 100)).toFixed(0)}%"></i></div>` : "");
   paint($("#riskCard"), `<div class="cardhead"><h2>Riesgo</h2><span class="muted small">para toda la cuenta, sumando todos los bots</span></div>
     ${o.tripped ? `<div class="alert">⛔ Hoy se alcanzó el límite de pérdida de la cuenta: se vendió todo y los bots no abren más operaciones hasta mañana.</div>` : ""}
-    <div class="setrow" data-s="max_daily_loss"><div><b>Pérdida máxima del día</b><div class="muted small">Si la suma de todos los bots (cerrado + abierto) pierde esto en un día, vende todo y los pausa. 0 = sin límite. Hoy: <span class="${cls(o.today_pnl)}">${lim}</span>.</div>${share(r.max_daily_loss)}${bar(-o.today_pnl, r.max_daily_loss)}</div>
+    <div class="setrow" data-s="max_daily_loss"><div><b>Pérdida máxima del día</b><div class="muted small">Si la suma de todos los bots (cerrado + abierto) pierde esto en un día, vende todo y los pausa. 0 = sin límite.</div><div class="small">Hoy: <span class="${cls(o.today_pnl)}">${lim}</span></div>${share(r.max_daily_loss)}${bar(-o.today_pnl, r.max_daily_loss)}</div>
       <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="max_daily_loss" value="${r.max_daily_loss}" aria-label="Pérdida máxima del día"><span class="muted">$</span></span></div>
-    <div class="setrow" data-s="max_exposure"><div><b>Dinero invertido a la vez, como máximo</b><div class="muted small">Ningún bot abre una operación si con ella se pasaría de esta cantidad entre todos. 0 = sin límite. Ahora: ${usd(o.invested)}.</div>${share(r.max_exposure)}${bar(o.invested, r.max_exposure)}</div>
+    <div class="setrow" data-s="max_exposure"><div><b>Dinero invertido a la vez, como máximo</b><div class="muted small">Ningún bot abre una operación si con ella se pasaría de esta cantidad entre todos. 0 = sin límite.</div><div class="small">Ahora: ${usd(o.invested)}</div>${share(r.max_exposure)}${bar(o.invested, r.max_exposure)}</div>
       <span class="numwrap"><input class="num" type="number" min="0" step="10" data-risk="max_exposure" value="${r.max_exposure}" aria-label="Dinero invertido a la vez, como máximo"><span class="muted">$</span></span></div>
     <div class="setrow" data-s="server_stops"><div><b>Dejar también el stop puesto en Alpaca</b><div class="muted small">Además de vigilarlo el programa, deja una orden stop en Alpaca al comprar: si el ordenador o el programa se apagan, el stop de pérdida se ejecuta igual. (No cubre la venta al final del día.) Si Alpaca no la acepta, avisa y el programa sigue vigilándolo como siempre.</div></div>
       ${tog(r.server_stops, `data-risk-tog="server_stops"`, "Dejar también el stop puesto en Alpaca")}</div>
@@ -45,10 +45,10 @@ async function renderSys() {
     <div class="setrow" data-s="autostart"><div><b>Arrancar solo al encender el ordenador</b><div class="muted small">Al iniciar sesión en Windows arranca el programa con el <b>supervisor</b>, que lo vuelve a arrancar y te avisa por Telegram si se cae o se queda colgado. Mientras el mercado está abierto, el programa impide que Windows se suspenda.</div></div>
       ${tog(o.autostart.on, "data-autostart", "Arrancar solo al encender el ordenador")}</div>
     <div class="setrow" data-s="backups"><div><b>Copias de seguridad</b><div class="muted small">Cada día tras el cierre se copian las operaciones, los bots creados y tus estrategias privadas en
-        <span class="mono">qqqbots_data/backups</span> (se guardan las 14 últimas). ${o.backups.last ? `Última: <span class="mono">${esc(o.backups.last.folder)}</span> (${(o.backups.last.bytes / 1e6).toFixed(1)} MB).` : "Todavía no hay ninguna."}
+        <span class="mono">qqqbots_data/backups</span> (se guardan las 14 últimas).</div><div class="small">${o.backups.last ? `Última: <span class="mono">${esc(o.backups.last.folder)}</span> (${(o.backups.last.bytes / 1e6).toFixed(1)} MB).` : "Todavía no hay ninguna."}
 </div></div>
       <span class="btnrow"><button class="btn small" data-bkshow aria-expanded="${!!S.showBk}">${S.showBk ? "Ocultar las copias" : "Ver y restaurar"}</button><button class="btn small" data-backup>Hacer una copia ahora</button></span></div>
-    ${S.showBk ? `<div id="bkList"><div class="muted small">Cargando…</div></div>` : ""}
+    ${S.showBk ? `<div id="bkList">${skel(3)}</div>` : ""}
     <div class="setrow" data-s="logs"><div><b>Registro del programa</b><div class="muted small">Lo que va haciendo, con fecha y hora (<span class="mono">qqqbots_data/logs</span>, sin claves).</div></div>
       <button class="btn small" data-logs aria-expanded="${!!S.showLogs}">${S.showLogs ? "Ocultar" : "Ver las últimas líneas"}</button></div>
     ${S.showLogs ? `<pre class="logbox" id="logBox">Cargando…</pre>` : ""}`);

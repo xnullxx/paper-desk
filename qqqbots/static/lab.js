@@ -86,7 +86,7 @@ function windowsHtml(w) {
 function validationHtml(v) {
   if (!v) return "";
   const vc = verdictClass(v.verdict);
-  return `<div class="verdict ${vc}"><b>${v.verdict === "pasa" ? "✓ Pasa la comprobación" : v.verdict === "no pasa" ? "✗ No pasa la comprobación" : "Pocos datos"}</b> · ${esc(v.why)}
+  return `<div class="verdict ${vc}"><b>${v.verdict === "pasa" ? "Pasa la comprobación" : v.verdict === "no pasa" ? "No pasa la comprobación" : "Pocos datos"}</b> · ${esc(v.why)}
       <table class="tbl"><tr><th>Tramo</th><th class="r">Operaciones</th><th class="r">Resultado ($100 fijos)</th><th class="r">Factor de beneficio</th></tr>
       <tr><td>Años antiguos (${dYear(v.old.from)} → ${dYear(v.old.to)})</td><td class="r mono">${v.old.n}</td><td class="r mono ${cls(v.old.pnl)}">${money(v.old.pnl)}</td><td class="r mono">${v.old.pf ?? "—"}</td></tr>
       <tr><td>2 últimos años (${dYear(v.recent.from)} → ${dYear(v.recent.to)})</td><td class="r mono">${v.recent.n}</td><td class="r mono ${cls(v.recent.pnl)}">${money(v.recent.pnl)}</td><td class="r mono">${v.recent.pf ?? "—"}</td></tr></table>
@@ -110,7 +110,7 @@ function sensBoxHtml(s, btnAttr) {
 
 function addBenchLine(chart, a) {
   if (!a || !a.benchmark || !a.benchmark.curve) return;
-  chart.addLineSeries({ color: "#5b6478", lineWidth: 1, lineStyle: 2, priceLineVisible: false, lastValueVisible: false })
+  chart.addLineSeries({ color: cv("--bench"), lineWidth: 1, priceLineVisible: false, lastValueVisible: true, title: a.benchmark.sym })
     .setData(a.benchmark.curve.map((e) => ({ time: e.day, value: e.capital })));
 }
 
@@ -138,7 +138,7 @@ function replayHtml(v) {
       <button class="btn small" data-replay-play>▶ Repetir minuto a minuto</button><button class="btn ghost small" data-replay-close>Cerrar</button></div>
     <div id="replayChart" class="replaychart" role="img" aria-label="Velas del día con las entradas y salidas"></div>
     <input type="range" id="replaySlider" aria-label="Minuto del día" min="1" max="${v.bars.length}" value="${v.bars.length}" class="replayslider">
-    <div class="legend small">${v.overlays.map((o) => `<span><i style="background:${o.color}"></i>${esc(o.label)}</span>`).join("")}<span><i style="background:#3ddc84"></i>entrada / salida con ganancia</span><span><i style="background:#ff4d6a"></i>salida con pérdida</span></div>
+    <div class="legend small">${v.overlays.map((o) => `<span><i style="background:${o.color}"></i>${esc(o.label)}</span>`).join("")}<span><i style="background:var(--green)"></i>entrada / salida con ganancia</span><span><i style="background:var(--red)"></i>salida con pérdida</span></div>
     ${trades || `<div class="muted small">Ese día no operó.</div>`}
     <details class="small"><summary>Decisiones del día (${v.checks.length})</summary><ul class="checklist">${checks}</ul></details></div>`;
 }
@@ -146,12 +146,12 @@ function replayHtml(v) {
 function drawReplay(v) {
   const el = $("#replayChart");
   if (!el || !v || !v.bars) return;
-  const ch = C.createChart(el, { ...chartOpts(300), width: el.clientWidth, timeScale: { borderColor: cv("--line"), timeVisible: true, secondsVisible: false } });
-  const candles = ch.addCandlestickSeries({ upColor: "#22c55e", downColor: "#f05252", wickUpColor: "#22c55e", wickDownColor: "#f05252", borderVisible: false });
+  const ch = C.createChart(el, { ...chartOpts(300), width: el.clientWidth, timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false } });
+  const candles = ch.addCandlestickSeries({ upColor: cv("--green"), downColor: cv("--red"), wickUpColor: cv("--green"), wickDownColor: cv("--red"), borderVisible: false, priceLineVisible: false });
   const lines = v.overlays.map((o) => ({ o, s: ch.addLineSeries({ color: o.color, lineWidth: 1, lineType: o.step ? 1 : 0, priceLineVisible: false, lastValueVisible: false }) }));
   const marks = v.markers.map((m) => m.kind === "in"
-    ? { time: m.time, position: m.side === "CALL" ? "belowBar" : "aboveBar", color: "#3ddc84", shape: m.side === "CALL" ? "arrowUp" : "arrowDown", text: m.text }
-    : { time: m.time, position: "aboveBar", color: m.win ? "#3ddc84" : "#ff4d6a", shape: "circle", text: m.text });
+    ? { time: m.time, position: m.side === "CALL" ? "belowBar" : "aboveBar", color: cv("--green"), shape: m.side === "CALL" ? "arrowUp" : "arrowDown", text: m.text }
+    : { time: m.time, position: "aboveBar", color: m.win ? cv("--green") : cv("--red"), shape: "circle", text: m.text });
   const show = (n) => {
     const last = v.bars[Math.max(0, n - 1)].time;
     candles.setData(v.bars.slice(0, n));
@@ -330,7 +330,7 @@ function portfolioHtml() {
     <tr><td><b>Todos, mismo capital</b></td><td class="r mono">${usd(r.capital, 0)}</td><td class="r mono ${cls(r.equal.pnl)}"><b>${money(r.equal.pnl)}</b></td><td class="r mono">${num2(r.equal.sharpe)}</td><td class="r mono">${pct(r.equal.max_dd_pct)}</td><td></td></tr>
     <tr><td><b>Todos, repartido según el riesgo</b></td><td class="r mono">${usd(r.capital, 0)}</td><td class="r mono ${cls(r.risk.pnl)}"><b>${money(r.risk.pnl)}</b></td><td class="r mono">${num2(r.risk.sharpe)}</td><td class="r mono">${pct(r.risk.max_dd_pct)}</td><td></td></tr></table>
     <div id="pfChart" class="smallchart"></div>
-    <div class="legend small"><span><i style="background:#38bdf8"></i>mismo capital</span><span><i style="background:#facc15"></i>repartido según el riesgo</span></div>
+    <div class="legend small"><span><i style="background:var(--accent)"></i>mismo capital</span><span><i style="background:var(--text)"></i>repartido según el riesgo</span></div>
     ${corr ? `<h4 class="labh">Cuánto se parecen (correlación del resultado diario: 1 = iguales, 0 = nada que ver)</h4>${corr}` : ""}
     <div class="muted small">${dYear(r.from)} → ${dYear(r.to)} · capital fijo · «según el riesgo» da más capital a los bots que se mueven menos, con el mismo capital total.</div>`;
 }
@@ -340,9 +340,9 @@ function portfolioRender() {
   box.innerHTML = portfolioHtml();
   const r = S.pf && S.pf.result;
   if (r && $("#pfChart")) {
-    const ch = C.createChart($("#pfChart"), { ...chartOpts(220), width: $("#pfChart").clientWidth, timeScale: { borderColor: cv("--line") } });
-    ch.addLineSeries({ color: "#38bdf8", lineWidth: 2 }).setData(r.equal.curve.map((e) => ({ time: e.day, value: e.capital })));
-    ch.addLineSeries({ color: "#facc15", lineWidth: 2 }).setData(r.risk.curve.map((e) => ({ time: e.day, value: e.capital })));
+    const ch = C.createChart($("#pfChart"), { ...chartOpts(220), width: $("#pfChart").clientWidth, timeScale: { borderVisible: false } });
+    ch.addLineSeries({ color: cv("--accent"), lineWidth: 2, priceLineVisible: false }).setData(r.equal.curve.map((e) => ({ time: e.day, value: e.capital })));
+    ch.addLineSeries({ color: cv("--text"), lineWidth: 2, priceLineVisible: false }).setData(r.risk.curve.map((e) => ({ time: e.day, value: e.capital })));
     ch.timeScale().fitContent();
   }
 }

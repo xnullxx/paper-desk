@@ -7,19 +7,20 @@
 <script>/* tema e idioma antes de pintar nada: sin destellos */
 (function (t) { document.documentElement.dataset.theme = t === "auto" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : t; })(localStorage.getItem("pd_theme") || "dark");
 document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script>
-<meta name="theme-color" content="#0b0d12">
+<meta name="theme-color" content="#12110f">
 <link rel="manifest" href="/static/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/icon.svg">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/static/style.css">
-<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<link rel="preload" href="/static/fonts/ibm-plex-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+<script src="/static/vendor/lightweight-charts-4.2.0.js"></script>
 </head>
 <body>
 <a class="skip" href="#contenido">Saltar al contenido</a>
 <header class="top">
-  <a class="brand" href="#resumen" aria-label="Paper Desk"><span class="logo"></span><span class="bname">Paper Desk</span> <span class="paper">cuenta paper</span></a>
+  <a class="brand" href="#resumen" aria-label="Paper Desk"><svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M5 2.5h9.5L19 7v14.5H5Z"/><path d="M14.5 2.5V7H19"/><path class="tick" d="M8.2 17h2.6v-3.2h2.6v-2.6H16" stroke-width="1.8" stroke-linecap="square" stroke-linejoin="miter"/></svg><span class="bname">Paper Desk</span> <span class="paper">cuenta paper</span></a>
   <nav class="nav" id="nav" aria-label="Secciones">
     <button data-v="resumen" class="on"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/></svg><span>Resumen</span></button>
     <button id="navBotsBtn" data-pop="popBots" aria-haspopup="true" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5M9 13v1.5M15 13v1.5"/></svg><span>Bots</span><svg class="ico caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button>
@@ -57,32 +58,39 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 
 <!-- ============================================================ RESUMEN -->
 <main id="v-resumen">
-  <section class="card" id="guide" hidden></section>
-  <section class="card hero">
-    <div class="herotop">
-      <div class="tmain">
-        <div class="lbl">Capital total de los bots</div>
-        <div class="big mono" id="tCapital">—</div>
-        <div class="tsub" id="tSub"></div>
+  <div class="lead">
+    <section class="card hero">
+      <div class="herotop">
+        <div class="tmain">
+          <div class="lbl">Capital total de los bots</div>
+          <div class="big" id="tCapital" data-live="capital"><span class="sk big"></span></div>
+          <div class="tsub" id="tSub"></div>
+        </div>
+        <div class="periods" id="tPeriods"></div>
       </div>
-      <div class="periods" id="tPeriods"></div>
-    </div>
-    <div id="sumBox" hidden>
-      <div class="cardhead sumhead"><h2>Evolución</h2><span class="legend small" id="sumLegend"></span><div class="spacer"></div><div class="seg" id="sumRange"></div></div>
-      <div id="sumChart" class="sumchart" role="img" aria-label="Gráfico del capital total"></div>
-    </div>
-    <div class="sumempty" id="sumEmpty" hidden></div>
-    <div class="tkpis" id="tKpis"></div>
-  </section>
-  <section class="botgrid" id="botGrid"></section>
-  <section class="card">
-    <div class="cardhead"><h2>Qué ha pasado hoy</h2><span class="muted small" id="feedDay"></span></div>
-    <ol class="feed" id="feed"></ol>
-  </section>
-  <details class="card howto">
-    <summary><h2>¿Cómo deciden los bots?</h2></summary>
-    <div class="howbody" id="howBody"></div>
-  </details>
+      <div id="sumBox" hidden>
+        <div class="cardhead sumhead"><span class="legend small" id="sumLegend"></span><div class="spacer"></div><div class="seg" id="sumRange" role="group" aria-label="Periodo"></div></div>
+        <div id="sumChart" class="sumchart" role="img" aria-label="Gráfico del capital total"></div>
+      </div>
+      <div class="sumempty" id="sumEmpty" hidden></div>
+      <div class="tkpis" id="tKpis"></div>
+    </section>
+    <section class="card">
+      <div class="cardhead"><h2>Bots</h2><span class="muted small" id="botsNote"></span></div>
+      <table class="tbl bots" id="botGrid"><tbody><tr><td><span class="sk w2"></span><span class="sk w3"></span></td></tr></tbody></table>
+    </section>
+    <details class="card howto">
+      <summary><h2>¿Cómo deciden los bots?</h2></summary>
+      <div class="howbody" id="howBody"></div>
+    </details>
+  </div>
+  <aside class="side">
+    <section class="card" id="guide" hidden></section>
+    <section class="card">
+      <div class="cardhead"><h2>Hoy</h2><span class="muted small" id="feedDay"></span></div>
+      <ol class="feed" id="feed"><li class="empty"><span class="sk w2"></span><span class="sk w1"></span></li></ol>
+    </section>
+  </aside>
 </main>
 
 <!-- ============================================================ DETALLE DE UN BOT -->
@@ -92,7 +100,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
     <div class="cardhead">
       <h2 id="chartTitle">Precio y zona de hoy</h2>
       <div class="spacer"></div>
-      <div class="daynav"><button id="dPrev" title="Día anterior">◀</button><span class="mono" id="dLabel">—</span><button id="dNext" title="Día siguiente">▶</button></div>
+      <div class="daynav"><button id="dPrev" title="Día anterior" aria-label="Día anterior">◀</button><span class="mono" id="dLabel">—</span><button id="dNext" title="Día siguiente" aria-label="Día siguiente">▶</button></div>
     </div>
     <div class="chartwrap"><div id="chart"></div><div class="nochart muted" id="noChart" hidden>No hay velas de este día todavía.</div></div>
     <div class="legend small" id="chartLegend"></div>
@@ -195,7 +203,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
   </div>
 </main>
 
-<footer class="foot muted small">Cuenta paper de Alpaca (dinero simulado) · <span id="appVersion">Paper Desk</span></footer>
+<footer class="foot muted small">Cuenta paper de Alpaca (dinero simulado) · <span id="appVersion">Paper Desk</span> · <span>Gráficos:</span> <a href="https://www.tradingview.com/" target="_blank" rel="noopener" data-noi18n>TradingView Lightweight Charts</a></footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/static/app.js"></script>
@@ -211,5 +219,6 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <script src="/static/i18n.js"></script>
 <script src="/static/glossary.js"></script>
 <script src="/static/extra.js"></script>
+<script src="/static/ui.js"></script>
 </body>
 </html>

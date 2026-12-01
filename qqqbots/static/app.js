@@ -178,7 +178,7 @@ function gauge(b, ov) {
   const at = (v) => Math.min(100, Math.max(0, ((v - lo) / (hi - lo)) * 100));
   const a = at(z.low), c = at(z.high);
   return `<div><div class="gauge" title="Zona de las ${z.time}: entre ${z.low.toFixed(2)} y ${z.high.toFixed(2)} lo considera ruido normal">
-      <div class="gtrack"><span class="gl" style="width:${a}%"></span><span class="gm" style="width:${c - a}%"></span><span class="gh" style="width:${100 - c}%"></span></div>
+      <div class="gtrack"><span class="gz" style="width:${a}%"></span><span class="gm" style="width:${c - a}%"></span><span class="gh" style="width:${100 - c}%"></span></div>
       <div class="gmark" style="left:${at(price)}%"><span>${b.und} ${price.toFixed(2)}</span></div>
       <div class="glab" style="left:${a}%">${z.low.toFixed(2)}</div><div class="glab" style="left:${c}%">${z.high.toFixed(2)}</div>
     </div>
@@ -205,10 +205,10 @@ function botCard(b, ov, detail = false) {
     + (b.settings.paused ? `<span class="badge paused">en pausa</span>` : b.position ? `<span class="badge inpos">con posición</span>` : `<span class="badge live">activo</span>`);
   const st = b.stats;
   return `<article class="bot" style="--c:${b.color}">
-    <div class="bothead"><span class="sw"></span><h3>${esc(b.name)}</h3><span class="tag">${INDEX[b.und] || b.und} · ${b.bull} ▲ / ${b.bear} ▼</span><div class="spacer"></div>
+    <div class="bothead"><span class="sw"></span><h3>${esc(b.name)}</h3><span class="tag">${INDEX[b.und] || b.und} · ${b.bull} / ${b.bear}</span><div class="spacer"></div>
       ${b.cfg_changed ? `<a href="#ajustes/bots" class="badge custom" title="${esc(b.rules)}">estrategia personalizada</a>` : ""}${badge}</div>
     <div class="botkpis">
-      <div><b class="mono">${usd(b.capital_now)}</b><span>capital ${b.settings.compound ? "(reinvierte)" : "(fijo)"}</span></div>
+      <div><b class="mono" data-live="cap:${b.mode}">${usd(b.capital_now)}</b><span>capital ${b.settings.compound ? "(reinvierte)" : "(fijo)"}</span></div>
       <div><b class="mono ${cls(today)}">${money(today)}</b><span>hoy</span></div>
       <div><b class="mono ${cls(tot)}">${money(tot)}</b><span>${b.settings.signals_only ? "virtual, sin dinero" : "desde el inicio"} (${pct(b.capital_start ? tot / b.capital_start : 0)})</span></div>
     </div>
@@ -221,6 +221,24 @@ function botCard(b, ov, detail = false) {
       ${detail ? `<span>${b.settings.paused ? `<button class="btn small" data-resume="${b.mode}">Reanudar</button>` : `<button class="btn small" data-pause="${b.mode}">Pausar</button>`}</span>`
         : `<a href="#" data-go="${b.mode}">Ver detalle →</a>`}</div>
   </article>`;
+}
+
+// Resumen: una fila por bot (lo que hace, en la línea de debajo); la ficha completa está en su página
+function botRows(bots, ov) {
+  const row = (b) => {
+    const today = b.today_realized + b.unrealized, tot = b.realized_total + b.unrealized, st = b.stats;
+    const state = b.settings.paused ? `<span class="badge paused">en pausa</span>` : b.position ? `<span class="badge inpos">con posición</span>` : `<span class="badge live">activo</span>`;
+    const sp = S.sum ? spark((S.sum.bots.find((x) => x.mode === b.mode) || {}).spark, "var(--muted)") : "";
+    return `<tr class="b"><td><a class="bname" href="#${esc(b.mode)}" data-go="${esc(b.mode)}" data-noi18n>${esc(b.name)}</a> <span class="muted small">${INDEX[b.und] || esc(b.und)}</span></td>
+      <td data-l="Estado">${state}${b.settings.signals_only ? ` <span class="badge custom" title="Decide igual pero no envía órdenes: te avisa de cada señal">solo avisa</span>` : ""}</td>
+      <td class="sp">${sp}</td>
+      <td class="r hm" data-l="Operaciones">${st.n ? `${st.n} <span class="muted">· ${Math.round(st.win_rate * 100)} %</span>` : `<span class="muted">—</span>`}</td>
+      <td class="r" data-l="Capital"><span data-live="cap:${b.mode}">${usd(b.capital_now)}</span></td>
+      <td class="r ${cls(today)}" data-l="Hoy"><span data-live="today:${b.mode}">${money(today)}</span></td>
+      <td class="r ${cls(tot)}" data-l="Total"><span data-live="tot:${b.mode}">${money(tot)}</span> <span class="small">${pct(b.capital_start ? tot / b.capital_start : 0)}</span></td></tr>
+      <tr class="s"><td colspan="7">${stateText(b, ov)}${posBox(b, ov)}</td></tr>`;
+  };
+  return `<thead><tr><th>Bot</th><th>Estado</th><th></th><th class="r">Operaciones</th><th class="r">Capital</th><th class="r">Hoy</th><th class="r">Total</th></tr></thead><tbody>${bots.map(row).join("") || `<tr><td class="empty" colspan="7">Todavía no hay bots en marcha.</td></tr>`}</tbody>`;
 }
 
 // ------------------------------------------------------------------ cabecera: mercado y salud del programa
@@ -270,8 +288,9 @@ function spark(pts, color) {  // línea pequeña con la evolución de un bot
 function renderSummary() {
   const s = S.sum, ov = S.ov;
   $("#tCapital").textContent = usd(s.total);
+  markChanges($("#v-resumen"));
   $("#tSub").innerHTML = `Empezaste con ${usd(s.start)} · <span class="${cls(s.pnl)}">${money(s.pnl)} (${pct(s.pct)})</span> desde el inicio`;
-  $("#tPeriods").innerHTML = s.periods.map((p) => `<div class="per"><span class="plab">${PERIOD_NAMES[p.key]}</span><b class="mono ${cls(p.pnl)}">${money(p.pnl)}</b>
+  $("#tPeriods").innerHTML = s.periods.map((p) => `<div class="per"><span class="plab">${PERIOD_NAMES[p.key]}</span><b class="${cls(p.pnl)}">${money(p.pnl)}</b>
     <span class="small"><span class="${cls(p.pct)}">${pct(p.pct)}</span>${p.bench != null ? ` <span class="muted" title="Lo que ha hecho ${s.bench_sym} en ese tiempo, hasta su último cierre">· ${s.bench_sym} ${pct(p.bench)}</span>` : ""}</span></div>`).join("");
   const box = (v, l, c = "", tip = "") => `<div class="kpi"${tip ? ` title="${tip}"` : ""}><b class="mono ${c}">${v}</b><span>${l}</span></div>`;
   const open = ov.bots.filter((b) => b.position).length;
@@ -295,9 +314,10 @@ function drawSummary() {
   const s = S.sum, box = $("#sumChart");
   if (!box.clientWidth) return;
   if (!S.charts.sum) {
-    const ch = C.createChart(box, { ...chartOpts(box.clientHeight || 260), width: box.clientWidth, rightPriceScale: { borderColor: cv("--line"), scaleMargins: { top: 0.12, bottom: 0.1 } }, handleScroll: false, handleScale: false, timeScale: { borderColor: cv("--line"), fixLeftEdge: true, fixRightEdge: true } });
-    const b = ch.addLineSeries({ color: "#8b95a9", lineWidth: 2, lineStyle: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-    const a = ch.addAreaSeries({ lineColor: "#38bdf8", topColor: "rgba(56,189,248,.28)", bottomColor: "rgba(56,189,248,0)", lineWidth: 2, priceLineVisible: false });
+    const ch = C.createChart(box, { ...chartOpts(box.clientHeight || 260), width: box.clientWidth, rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.08 } }, handleScroll: false, handleScale: false, timeScale: { borderVisible: false, fixLeftEdge: true, fixRightEdge: true } });
+    const b = ch.addLineSeries({ color: cv("--bench"), lineWidth: 1, lastValueVisible: true, priceLineVisible: false, crosshairMarkerVisible: false, title: s.bench_sym });
+    const a = ch.addLineSeries({ color: cv("--accent"), lineWidth: 2, priceLineVisible: false, crosshairMarkerRadius: 3 });
+    chartTip(box, ch, () => [{ s: a, name: i18nTr("tus bots"), color: cv("--accent"), f: (v) => usd(v) }, { s: b, name: i18nTr(`comprar ${s.bench_sym}`), color: cv("--bench"), f: (v) => usd(v) }]);
     S.charts.sum = ch; S.charts.sumA = a; S.charts.sumB = b;
     new ResizeObserver(() => { if (box.clientWidth) { ch.applyOptions({ width: box.clientWidth, height: box.clientHeight || 260 }); ch.timeScale().fitContent(); } }).observe(box);
   }
@@ -310,8 +330,8 @@ function drawSummary() {
   S.charts.sumB.setData(bench);
   S.charts.sum.timeScale().fitContent();
   const last = pts[pts.length - 1].value, rb = bench.length ? bench[bench.length - 1].value / v0 - 1 : null, ra = v0 ? last / v0 - 1 : 0;
-  $("#sumLegend").innerHTML = `<span><i style="background:#38bdf8"></i>tus bots <b class="${cls(ra)}">${pct(ra)}</b></span>` +
-    (rb != null ? `<span title="El mismo dinero comprado en ${s.bench_sym} al empezar este tramo, sin tocarlo"><i style="background:#8b95a9"></i>comprar ${s.bench_sym} <b class="${cls(rb)}">${pct(rb)}</b></span>` : "");
+  $("#sumLegend").innerHTML = `<span><i style="background:var(--accent)"></i>tus bots <b class="${cls(ra)}">${pct(ra)}</b></span>` +
+    (rb != null ? `<span title="El mismo dinero comprado en ${s.bench_sym} al empezar este tramo, sin tocarlo"><i style="background:var(--bench)"></i>comprar ${s.bench_sym} <b class="${cls(rb)}">${pct(rb)}</b></span>` : "");
 }
 $("#sumRange").addEventListener("click", (e) => {
   const b = e.target.closest("[data-range]");
@@ -324,7 +344,10 @@ function renderResumen() {
   const ov = S.ov;
   loadSummary();
   if (S.sum && !S.sumShown) { S.sumShown = true; renderSummary(); }
-  $("#botGrid").innerHTML = ov.bots.map((b) => botCard(b, ov)).join("");
+  const rows = botRows(ov.bots, ov);
+  if (S.rowsHtml !== rows) { S.rowsHtml = rows; repaint($("#botGrid"), rows); markChanges($("#botGrid")); }
+  const off = ov.bots.filter((b) => b.settings.paused).length;
+  $("#botsNote").textContent = off ? `${off} en pausa` : "";
   renderFeed();
   $("#howBody").innerHTML = howTo(ov);
   if (typeof renderGuide === "function") renderGuide();  // extra.js
@@ -342,7 +365,7 @@ function renderFeed() {
     }
   }
   items.sort((a, b) => (a.ts < b.ts ? 1 : -1));
-  $("#feedDay").textContent = dayLabel(ov.now.slice(0, 10)) + " · lo más reciente arriba";
+  $("#feedDay").textContent = dayLabel(ov.now.slice(0, 10)) + "";
   $("#feed").innerHTML = items.length ? items.map((i) => `<li style="--c:${i.c}"><span class="mono muted">${hm(i.ts)}</span><span class="fdot"></span><span>${i.html}</span></li>`).join("")
     : `<li class="empty">Todavía nada hoy. ${ov.market.is_open ? `La próxima comprobación es a las ${nextMark(ov.bots[0], ov) || "—"}.` : openText(ov) + "."}</li>`;
 }
@@ -366,10 +389,10 @@ const C = window.LightweightCharts || noChart;
 if (!window.LightweightCharts) document.body.classList.add("nocharts");
 const cv = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();  // colores del tema
 const chartOpts = (h) => ({
-  height: h, layout: { background: { color: "transparent" }, textColor: cv("--muted") },
-  grid: { vertLines: { color: cv("--grid") }, horzLines: { color: cv("--grid") } },
-  rightPriceScale: { borderColor: cv("--line") }, timeScale: { borderColor: cv("--line"), timeVisible: true, secondsVisible: false },
-  crosshair: { mode: 0 },
+  height: h, layout: { background: { color: "transparent" }, textColor: cv("--muted"), fontFamily: '"Plex", "Segoe UI", sans-serif', fontSize: 12, attributionLogo: false },
+  grid: { vertLines: { visible: false }, horzLines: { color: cv("--grid") } },
+  rightPriceScale: { borderVisible: false }, timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
+  crosshair: { mode: 0, vertLine: { color: cv("--line2"), width: 1, style: 0, labelVisible: false }, horzLine: { visible: false, labelVisible: false } },
 });
 function dayTime(day, minute) {  // el gráfico trabaja con la hora de Nueva York escrita como UTC
   const [y, m, d] = day.split("-").map(Number);
@@ -377,13 +400,16 @@ function dayTime(day, minute) {  // el gráfico trabaja con la hora de Nueva Yor
 }
 function ensureCharts() {
   if (S.charts.main) return;
+  const up = cv("--green"), dn = cv("--red");
   const main = C.createChart($("#chart"), chartOpts($("#chart").clientHeight || 380));  // 300 en el móvil
-  const candles = main.addCandlestickSeries({ upColor: "#22c55e", downColor: "#f05252", borderVisible: false, wickUpColor: "#22c55e", wickDownColor: "#f05252" });
+  const candles = main.addCandlestickSeries({ upColor: up, downColor: dn, borderVisible: false, wickUpColor: up, wickDownColor: dn, priceLineVisible: false });
   const step = { lineWidth: 2, lineType: 1, lastValueVisible: false, priceLineVisible: false, lineStyle: 2 };
-  const hiL = main.addLineSeries({ ...step, color: "#22c55e" });
-  const loL = main.addLineSeries({ ...step, color: "#f05252" });
-  const eq = C.createChart($("#equityChart"), { ...chartOpts(220), timeScale: { borderColor: cv("--line") } });
-  const eqS = eq.addAreaSeries({ lineColor: "#38bdf8", topColor: "rgba(56,189,248,.25)", bottomColor: "rgba(56,189,248,0)", lineWidth: 2 });
+  const hiL = main.addLineSeries({ ...step, color: up });
+  const loL = main.addLineSeries({ ...step, color: dn });
+  const eq = C.createChart($("#equityChart"), { ...chartOpts(220), timeScale: { borderVisible: false } });
+  const eqS = eq.addLineSeries({ color: cv("--accent"), lineWidth: 2, priceLineVisible: false });
+  chartTip($("#chart"), main, () => [{ s: candles, name: S.det ? S.det.und : "", color: cv("--text"), f: (v) => v.toFixed(2) }, { s: hiL, name: i18nTr("techo"), color: up, f: (v) => v.toFixed(2) }, { s: loL, name: i18nTr("suelo"), color: dn, f: (v) => v.toFixed(2) }]);
+  chartTip($("#equityChart"), eq, () => [{ s: eqS, name: i18nTr("capital"), color: cv("--accent"), f: (v) => usd(v) }]);
   S.charts = { ...S.charts, main, candles, hiL, loL, eq, eqS };
   new ResizeObserver(() => {
     main.applyOptions({ width: $("#chart").clientWidth, height: $("#chart").clientHeight || 380 }); eq.applyOptions({ width: $("#equityChart").clientWidth });
@@ -401,7 +427,7 @@ async function loadDetail() {
 function renderDetail() {
   const d = S.det, ov = S.ov;
   const b = ov && ov.bots.find((x) => x.mode === S.mode);
-  if (b) $("#botOne").innerHTML = botCard(b, ov, true);
+  if (b) { S.oneHtml = botCard(b, ov, true); repaint($("#botOne"), S.oneHtml); markChanges($("#botOne")); }
   ensureCharts();
   const ch = S.charts;
   $("#chartTitle").textContent = d.kind === "custom" ? `${d.und} y los indicadores de sus reglas` : `${d.und} y su zona normal, hora a hora`;
@@ -422,9 +448,9 @@ function renderDetail() {
   const at = (iso) => dayTime(d.day, toMin(hm(iso)) - 570 - 1);  // vela que cerró en ese minuto
   const marks = [];
   for (const t of d.trades_day) {
-    marks.push({ time: at(t.buy_time), position: t.side === "CALL" ? "belowBar" : "aboveBar", color: t.side === "CALL" ? "#22c55e" : "#f05252",
+    marks.push({ time: at(t.buy_time), position: t.side === "CALL" ? "belowBar" : "aboveBar", color: t.side === "CALL" ? cv("--green") : cv("--red"),
       shape: t.side === "CALL" ? "arrowUp" : "arrowDown", text: `compra ${t.contract}` });
-    if (t.status === "closed") marks.push({ time: at(t.sell_time), position: t.side === "CALL" ? "aboveBar" : "belowBar", color: t.pnl >= 0 ? "#22c55e" : "#f05252", shape: "circle", text: `venta ${money(t.pnl)}` });
+    if (t.status === "closed") marks.push({ time: at(t.sell_time), position: t.side === "CALL" ? "aboveBar" : "belowBar", color: t.pnl >= 0 ? cv("--green") : cv("--red"), shape: "circle", text: `venta ${money(t.pnl)}` });
   }
   const times = new Set(d.bars.map((x) => x.time));
   ch.candles.setMarkers(marks.filter((m) => times.has(m.time)).sort((a, c) => a.time - c.time));
@@ -436,7 +462,7 @@ function renderDetail() {
   });
   ch.main.timeScale().fitContent();
   $("#chartLegend").innerHTML = (d.kind === "custom" ? (d.overlays || []).map((o) => `<span><i style="background:${o.color}"></i>${esc(o.label)}</span>`).join("") || `<span>${esc(d.rules)}</span>`
-    : `<span><i style="background:#22c55e"></i>techo de la zona: por encima compra ${d.bull}</span><span><i style="background:#f05252"></i>suelo de la zona: por debajo compra ${d.bear}</span>`) +
+    : `<span><i style="background:var(--green)"></i>techo de la zona: por encima compra ${d.bull}</span><span><i style="background:var(--red)"></i>suelo de la zona: por debajo compra ${d.bear}</span>`) +
     (d.open ? `<span>apertura ${d.open.toFixed(2)} · cierre del día anterior ${d.prev_close.toFixed(2)}</span>` : "") + `<span>horas de Nueva York</span>`;
 
   // decisiones de cada hora
@@ -586,7 +612,7 @@ function simHtml() {
   const stale = r.key && S.cfg && r.key !== cfgSimKey();
   return `<div class="simacts">${saveSimBtn}</div>${stale ? staleHtml("data-cf-sim") : ""}${simCards(a, r.capital)}${simPlain(a, r.capital, r.validation)}
     <div id="simChart" class="smallchart" role="img" aria-label="Gráfico del capital durante la simulación"></div>
-    <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:var(--muted)"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
+    <div class="legend small"><span><i style="background:var(--accent)"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:var(--muted)"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:var(--bench)"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
     <details class="labd simdet" ${r.same ? "" : "open"}><summary><b>Todas las cifras</b></summary><div class="tablewrap"><table class="tbl simtbl"><tr><th>${dY(a.from)} → ${dY(a.to)} · capital ${usd(r.capital)} ${r.compound ? "reinvirtiendo" : "fijo"}</th><th class="r">${r.same ? "Por defecto" : "Tu configuración"}</th>${r.same ? "" : `<th class="r">Por defecto</th><th></th>`}</tr>
     ${row("Resultado", (x) => `<span class="${cls(x.pnl)}">${money(x.pnl)} (${pct(x.pct)})</span>`, (x, y) => cmp(x.pnl, y.pnl))}
     ${row("Capital final", (x) => usd(x.final), () => "")}
@@ -608,10 +634,11 @@ function simHtml() {
 function drawSimChart() {
   const r = S.sim;
   if (!r || r.loading || r.error || !$("#simChart")) return;
-  const ch = C.createChart($("#simChart"), { ...chartOpts(220), timeScale: { borderColor: cv("--line") }, width: $("#simChart").clientWidth });
-  const a = ch.addLineSeries({ color: "#38bdf8", lineWidth: 2 });
+  const ch = C.createChart($("#simChart"), { ...chartOpts(220), timeScale: { borderVisible: false }, width: $("#simChart").clientWidth });
+  const a = ch.addLineSeries({ color: cv("--accent"), lineWidth: 2, priceLineVisible: false });
+  chartTip($("#simChart"), ch, () => [{ s: a, name: i18nTr(r.same ? "por defecto" : "tu configuración"), color: cv("--accent"), f: (v) => usd(v) }]);
   a.setData(r.config.equity.map((e) => ({ time: e.day, value: e.capital })));
-  if (!r.same) ch.addLineSeries({ color: cv("--muted"), lineWidth: 2, lineStyle: 2 }).setData(r.default.equity.map((e) => ({ time: e.day, value: e.capital })));
+  if (!r.same) ch.addLineSeries({ color: cv("--muted"), lineWidth: 1, priceLineVisible: false }).setData(r.default.equity.map((e) => ({ time: e.day, value: e.capital })));
   addBenchLine(ch, r.config);
   ch.timeScale().fitContent();
 }
@@ -888,7 +915,7 @@ async function refresh(full = false) {
   if (S.view === "resumen") renderResumen();
   else if (S.view === "bot") {
     const b = S.ov.bots.find((x) => x.mode === S.mode);
-    if (b && S.det) $("#botOne").innerHTML = botCard(b, S.ov, true);
+    if (b && S.det) { const h = botCard(b, S.ov, true); if (S.oneHtml !== h) { S.oneHtml = h; repaint($("#botOne"), h); markChanges($("#botOne")); } }
     if (full || !S.det || (S.det.day === S.ov.now.slice(0, 10) && Date.now() - (S.detAt || 0) > 20000)) { S.detAt = Date.now(); await loadDetail(); }
   } else if (S.view === "historial" && (full || S.hist !== sumKey())) await loadHistorial();
   else if (S.view === "ajustes") {

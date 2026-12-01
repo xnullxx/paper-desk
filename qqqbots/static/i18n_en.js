@@ -59,6 +59,26 @@ const I18N_EN = {
     "virtuales cerradas": "virtual closed", "cerradas": "closed", "resultado virtual": "virtual result", "resultado": "result", "factor de beneficio": "profit factor", "mejor / peor": "best / worst", "Quitar filtros": "Clear filters", "Entrada → salida": "Entry → exit", "Motivo": "Reason", "Nota y etiquetas": "Note and tags",
     "Ninguna operación con estos filtros.": "No trades match these filters.", "Todavía no hay operaciones. Aparecerán aquí cuando los bots empiecen a operar.": "No trades yet. They will appear here once the bots start trading.", "◀ Anterior": "◀ Previous", "Siguiente ▶": "Next ▶",
     "solo dinero de la cuenta; las operaciones de «solo avisar» no cuentan": "account money only; «alerts only» trades don't count", "Valor ahora": "Value now", "Media por operación": "Average per trade", "Filtro no válido.": "Invalid filter.",
+    // ---------------------------------------------------------------- rediseño
+    "más": "more",
+    "Última:": "Last:",
+    "menos": "less",
+    "techo": "top",
+    "suelo": "bottom",
+    "capital": "capital",
+    "Gráficos:": "Charts:",
+    "pasa la comprobación": "passes the check",
+    "no pasa la comprobación": "fails the check",
+    "Pasa la comprobación": "Passes the check",
+    "No pasa la comprobación": "Fails the check",
+    "Capital": "Capital",
+    "sube": "up",
+    "baja": "down",
+    "No se pueden dibujar los gráficos.": "Charts can't be drawn.",
+    "Si la suma de todos los bots (cerrado + abierto) pierde esto en un día, vende todo y los pausa. 0 = sin límite.": "If all bots together (closed + open) lose this in a day, it sells everything and pauses them. 0 = no limit.",
+    "Ningún bot abre una operación si con ella se pasaría de esta cantidad entre todos. 0 = sin límite.": "No bot opens a trade if it would push all of them past this amount. 0 = no limit.",
+    "(se guardan las 14 últimas).": "(the last 14 are kept).",
+    "Hoy:": "Today:",
     // ---------------------------------------------------------------- campana, guía, glosario y simulaciones guardadas
     "Avisos: ": "Alerts: ",
     "últimos 30 días": "last 30 days",
@@ -511,6 +531,7 @@ const I18N_EN = {
     "La configuración neutra del estudio de Zarattini, Aziz y Barbon (2024): zona de 14 días, comprobación cada 30 minutos. Sin optimizar. Ejemplo educativo: simúlalo y compruébalo antes de usarlo.": "The neutral settings from the Zarattini, Aziz and Barbon (2024) study: 14-day zone, check every 30 minutes. Not optimized. Educational example: simulate and check it before using it.",
   },
   re: [
+    [/^Ahora: (\$.+)$/, "Now: $1"],
     [/^ajustes cambiados: /, "settings changed: "], [/^límites de la cuenta cambiados: /, "account limits changed: "], [/^bot guardado: (.+)$/, (m, l) => "bot saved: " + l.split(", ").map((x) => ({ nombre: "name", reglas: "rules", "capital inicial": "starting capital", reinvertir: "compounding", "solo avisar": "alerts only", "sin cambios": "no changes" })[x] || x).join(", ")], [/^bot creado desde la plantilla '(.+)'$/, "bot created from template '$1'"], [/^vender y pausar \((\w+)\): /, "sell and pause ($1): "], [/^vender \((\w+)\): /, "sell ($1): "], [/^pausa \((\w+)\)$/, "paused ($1)"], [/^reanudar \((\w+)\)$/, "resumed ($1)"],
     [/capital inicial (?=\$)/g, "starting capital "], [/reinvertir sí/g, "compounding yes"], [/reinvertir no/g, "compounding no"], [/solo avisar sí/g, "alerts only yes"], [/solo avisar no/g, "alerts only no"], [/pérdida máxima del día (?=[$s])/g, "maximum daily loss "], [/dinero invertido a la vez (?=[$s])/g, "money invested at once "], [/stop en Alpaca sí/g, "stop at Alpaca yes"], [/stop en Alpaca no/g, "stop at Alpaca no"], [/sin límite(?=,|$)/g, "no limit"],
     [/^Avisos: (\d+) sin ver$/, "Alerts: $1 unseen"], [/^(\d+) de (\d+) pasos$/, "$1 of $2 steps"], [/^(\d+) bases · ([\d.]+) MB$/, "$1 databases · $2 MB"], [/^Copia (\S+) restaurada\. Lo que había antes está en la copia (\S+)\.$/, "Backup $1 restored. What was there before is in backup $2."], [/^No se pudo restaurar la copia (\S+): /, "Backup $1 could not be restored: "],
@@ -610,6 +631,7 @@ const I18N_EN = {
     [/(\d+) días? (×[\d.]+)/g, "$1 days $2"],
   ],
   frag: {
+    "Esperando a las": "Waiting for",
     // estado de cada bot (frases montadas con datos)
     "En pausa": "Paused", ": no abrirá operaciones nuevas.": ": it won't open new trades.", "Tiene ": "Holds ", " desde las ": " since ", ". Va ": ". It's at ", "Lo venderá a las ": "It will sell it at ",
     "apuesta a que ": "bet that ", " sube)": " rises)", " baja)": " falls)", ", o antes si ": ", or earlier if ", " baja a ": " drops to ", " sube a ": " rises to ", " cae a ": " falls to ",

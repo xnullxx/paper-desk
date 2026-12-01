@@ -479,6 +479,34 @@ class TestPanelControls(unittest.TestCase):
         self.assertEqual(e.exception.status_code, 400)
         self.post["/api/v2/custom/{bot_id}/delete"](b["id"])
 
+    def test_panel_shared_state_names(self):
+        """Dos archivos no guardan cosas distintas con el mismo nombre en S (pasó con S.ops): los compartidos están aquí."""
+        import collections
+        import re
+
+        from qqqbots.web import STATIC
+        shared = {"cat", "cb", "cbStep", "crTab", "remote", "replay", "setSec", "sum", "sumAt", "sumKey", "wf"}
+        seen = collections.defaultdict(set)
+        for f in STATIC.glob("*.js"):
+            for name in re.findall(r"\bS\.(\w+)\s*=(?!=)", f.read_text(encoding="utf-8")):
+                seen[name].add(f.name)
+        self.assertEqual({k: v for k, v in seen.items() if len(v) > 1 and k not in shared}, {})
+
+    def test_panel_needs_nothing_from_outside(self):
+        """El panel no carga nada de otra web: la letra y los gráficos van dentro, con sus licencias."""
+        import re
+
+        from qqqbots.web import STATIC
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'(?:src|href)="https?://[^"]+\.(?:js|css|woff2)"', html), [])
+        css = (STATIC / "style.css").read_text(encoding="utf-8")
+        fonts = re.findall(r'url\("(fonts/[^"]+)"\)', css)
+        self.assertEqual(len(fonts), 4)
+        for f in [*fonts, "fonts/OFL.txt", "vendor/lightweight-charts-4.2.0.js", "vendor/LICENSE-lightweight-charts.txt"]:
+            self.assertTrue((STATIC / f).exists(), f)
+        self.assertEqual((STATIC / fonts[0]).read_bytes()[:4], b"wOF2")
+        self.assertIn("tradingview.com", html)  # la licencia de los gráficos pide el enlace
+
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""
         import re

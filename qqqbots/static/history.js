@@ -53,7 +53,7 @@ function histSeries() {  // rentabilidad acumulada en % (todos en el mismo eje)
     return { id: b.mode, name: b.name, own: true, color: b.color, data: days.map((d, i) => { eq += by[d] || 0; return { time: d, value: pc(i === days.length - 1 ? b.value : eq, b.capital) }; }) };
   });
   out.push({ id: "_total", name: "total", color: cv("--text"), width: 3, data: s.curve.map((p) => ({ time: p.day, value: pc(p.value, s.start) })) });
-  if (s.curve.some((p) => p.bench != null)) out.push({ id: "_bench", name: `comprar ${s.bench_sym}`, color: "#8b95a9", style: 2, data: s.curve.filter((p) => p.bench != null).map((p) => ({ time: p.day, value: pc(p.bench, s.start) })) });
+  if (s.curve.some((p) => p.bench != null)) out.push({ id: "_bench", name: `comprar ${s.bench_sym}`, color: cv("--bench"), style: 0, w1: true, data: s.curve.filter((p) => p.bench != null).map((p) => ({ time: p.day, value: pc(p.bench, s.start) })) });
   return out;
 }
 function drawHist() {
@@ -62,13 +62,15 @@ function drawHist() {
   $("#histEmpty").hidden = has;
   if (!has) { $("#histLegend").innerHTML = ""; return; }
   const ser = histSeries(), key = ser.map((x) => x.id + x.color).join();
-  if (S.charts.hist && S.charts.histKey !== key) { S.charts.hist.remove(); S.charts.hist = null; }
+  if (S.charts.hist && S.charts.histKey !== key) { S.charts.hist.remove(); S.charts.hist = null; delete box.dataset.tip; box.querySelectorAll(".tip").forEach((x) => x.remove()); }
   if (!S.charts.hist) {
     const ch = C.createChart(box, { ...chartOpts(box.clientHeight || 320), width: box.clientWidth, handleScroll: false, handleScale: false,
-      localization: { priceFormatter: (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} %` }, timeScale: { borderColor: cv("--line"), fixLeftEdge: true, fixRightEdge: true } });
+      localization: { priceFormatter: (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} %` }, timeScale: { borderVisible: false, fixLeftEdge: true, fixRightEdge: true } });
     S.charts.hist = ch;
     S.charts.histKey = key;
-    S.charts.histS = ser.map((x) => ch.addLineSeries({ color: x.color, lineWidth: x.width || 2, lineStyle: x.style || 0, priceLineVisible: false, lastValueVisible: !x.style }));
+    S.charts.histS = ser.map((x) => ch.addLineSeries({ color: x.color, lineWidth: x.width || (x.w1 ? 1 : 2), lineStyle: x.style || 0, priceLineVisible: false, lastValueVisible: true, title: shortName(i18nTr(x.name), 14) }));
+    const look = ser.map((x) => ({ name: x.own ? x.name : i18nTr(x.name), color: x.color }));
+    chartTip(box, ch, () => S.charts.histS.map((s, i) => ({ s: S.hoff.has(ser[i].id) ? null : s, ...look[i], f: (v) => pct(v / 100) })));
     if (!S.histRO) {
       S.histRO = new ResizeObserver(() => { if (S.charts.hist && box.clientWidth) { S.charts.hist.applyOptions({ width: box.clientWidth, height: box.clientHeight || 320 }); S.charts.hist.timeScale().fitContent(); } });
       S.histRO.observe(box);
@@ -159,16 +161,17 @@ const REASON_FULL = (r) => reasonShort[r] || r || "—";
 async function loadOps(withForm) {
   const seq = (S.opsSeq = (S.opsSeq || 0) + 1);
   let d;
+  if (!S.trd) $("#opsList").innerHTML = skel(6);
   try { d = await api("/api/v2/trades?" + opsQuery({ page: S.hpage })); }
   catch (e) { $("#opsList").innerHTML = `<div class="neg" style="padding:14px 0">${esc(e.message)}</div>`; return; }
   if (seq !== S.opsSeq) return;  // llegó una respuesta vieja
-  S.ops = d;
+  S.trd = d;
   S.hpage = d.page;
   if ((withForm && !$("#opsForm").contains(document.activeElement)) || !$("#opsForm").innerHTML) renderOpsForm();
   renderOpsList();
 }
 function renderOpsForm() {
-  const f = S.hf, o = S.ops.options;
+  const f = S.hf, o = S.trd.options;
   const sel = (k, label, opts) => `<label class="fl"><span>${label}</span><select class="sel" data-f="${k}">${opts.map(([v, l, own]) => `<option value="${esc(v)}" ${f[k] === v ? "selected" : ""} ${own ? "data-noi18n" : ""}>${esc(l)}</option>`).join("")}</select></label>`;
   const keep = (list, v) => (v && !list.some((x) => x[0] === v) ? [...list, [v, v, true]] : list);
   $("#opsForm").innerHTML = `<details class="filters" ${innerWidth > 900 || S.fopen ? "open" : ""}><summary><b>Filtros</b> <span class="muted small" id="fCount"></span></summary>
@@ -186,7 +189,7 @@ function renderOpsForm() {
     </div></details>`;
 }
 function renderOpsList() {
-  const d = S.ops, s = d.stats, f = S.hf;
+  const d = S.trd, s = d.stats, f = S.hf;
   const nf = Object.keys(HF0).filter((k) => k !== "sort" && f[k] !== HF0[k]).length;
   if ($("#fCount")) $("#fCount").textContent = nf ? `${nf} ${nf === 1 ? "activo" : "activos"}` : "";
   const kpi = (v, l, c = "") => `<div><b class="mono ${c}">${v}</b><span>${l}</span></div>`;

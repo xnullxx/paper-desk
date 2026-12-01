@@ -26,6 +26,9 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   enlace para saltar al contenido y respeto a «reducir movimiento».
 - Centro de avisos (campana), guía de inicio, glosario con «?» en los términos técnicos, simulaciones guardadas que se
   pueden comparar y restaurar copias de seguridad desde el panel (con reinicio seguro).
+- Rediseño completo: papel y tinta con un acento, IBM Plex Sans, líneas en vez de tarjetas, tablas densas, ayudas de una
+  línea, un solo juego de iconos, controles propios y gráficos con ficha de valores. Los gráficos ya no necesitan internet.
+- Corrige un choque de nombres que podía romper Ajustes después de abrir Historial → Operaciones.
 - Aviso antes de perder cambios sin guardar, botón Atrás, estados sinceros con el programa parado y errores claros.
 
 ## 1.0.0 — 2026-11-28

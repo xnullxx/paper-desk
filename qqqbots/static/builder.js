@@ -123,7 +123,7 @@ function verdictChip(b) {
   if (!v) return `<span class="badge">sin probar</span>`;
   if (!b.validation_fresh) return `<span class="badge" title="Has cambiado las reglas desde la última prueba">prueba antigua</span>`;
   const c = v.verdict === "pasa" ? "live" : v.verdict === "no pasa" ? "bad" : "paused";
-  return `<span class="badge ${c}" title="${esc(v.why)}">${v.verdict === "pasa" ? "✓ pasa la comprobación" : v.verdict === "no pasa" ? "✗ no pasa la comprobación" : "pocos datos"}</span>`;
+  return `<span class="badge ${c}" title="${esc(v.why)}">${v.verdict === "pasa" ? "pasa la comprobación" : v.verdict === "no pasa" ? "no pasa la comprobación" : "pocos datos"}</span>`;
 }
 const CRTABS = [["mine", "Tus bots"], ["new", "Crear uno nuevo"], ["sims", "Simulaciones guardadas"], ["more", "Comunidad e importar"]];
 S.crTab = null;
@@ -141,7 +141,7 @@ async function renderCrear() {
   let body = "";
   if (tab === "mine") {
     body = list.length ? `<div class="cardhead sethead"><span class="muted small">Bots con reglas que defines tú. Cada uno tiene su propio dinero, historial y avisos.</span><div class="spacer"></div><button class="btn primary" data-crtab="new">+ Crear un bot</button></div>
-      <div class="botgrid">${list.map(cbCard).join("")}</div>`
+      <div>${list.map(cbCard).join("")}</div>`
       : `<section class="card"><div class="sumempty"><b>Todavía no has creado ningún bot.</b><div class="muted">Elige una plantilla o empieza en blanco: se crea apagado y lo pruebas con precios reales del pasado antes de activarlo.</div><button class="btn primary" data-crtab="new" style="margin-top:12px">+ Crear un bot</button></div></section>`;
   } else if (tab === "new") {
     const n = S.cbNew;
@@ -154,7 +154,7 @@ async function renderCrear() {
         <b>${esc(t.label)}</b><span class="muted small">${esc(t.help)}</span></label>`).join("")}</div></fieldset>
       <div class="cfgfoot"><span class="muted small">Se crea apagado: podrás editarlo y simularlo antes de activarlo.</span><div class="spacer"></div><button class="btn primary" type="submit">Crear y editar</button></div>
     </form></section>`;
-  } else if (tab === "sims") body = `<section class="card" id="simsBox"><div class="muted">Cargando…</div></section>`;
+  } else if (tab === "sims") body = `<section class="card" id="simsBox">${skel(5)}</section>`;
   else {
     body = `<section class="card" id="cbGallery"></section>
       <section class="card">
@@ -196,20 +196,16 @@ async function renderCrear() {
 $("#crList").addEventListener("click", (e) => { const t = e.target.closest("[data-crtab]"); if (t) { S.crTab = t.dataset.crtab; renderCrear(); } });
 function cbCard(b) {
   const L = rulesLines(b.rules), bad = (b.issues || []).filter((x) => x.level === "error").length;
-  return `<article class="bot" style="--c:${b.color}">
-      <div class="bothead"><span class="sw"></span><h3 data-noi18n>${esc(b.name)}</h3><span class="tag">${esc(S.cat.underlyings[b.rules.und].label)}</span><div class="spacer"></div>
-        ${b.active ? `<span class="badge live">activo en paper</span>` : `<span class="badge">apagado</span>`}${b.signals_only ? `<span class="badge custom">solo avisa</span>` : ""}${verdictChip(b)}${bad ? `<span class="badge bad">${bad} ${bad === 1 ? "error" : "errores"}</span>` : ""}</div>
-      <div><ul class="rulelist small">${L.slice(0, 3).map((x) => `<li>${x}</li>`).join("")}</ul>
-      ${L.length > 3 ? `<details class="small morerules"><summary>Ver todas las reglas (${L.length})</summary><ul class="rulelist small">${L.slice(3).map((x) => `<li>${x}</li>`).join("")}</ul></details>` : ""}</div>
-      <div class="botkpis"><div><b class="mono">${usd(b.capital_now)}</b><span>capital ${b.compound ? "(reinvierte)" : "(fijo)"}</span></div>
-        <div><b class="mono ${cls(b.realized_total)}">${money(b.realized_total)}</b><span>resultado en paper</span></div>
-        <div><b class="mono">${b.n_trades}</b><span>operaciones</span></div></div>
-      <div class="botfoot"><span class="btnrow">
-        <button class="btn primary small" data-cb-edit="${b.id}">Editar</button>
-        ${b.active ? `<a class="btn small" href="#${b.id}">Ver en directo</a>` : ""}
-        <button class="btn small" data-cb-act="${b.id}" data-on="${!b.active}">${b.active ? "Apagar" : "Activar en paper"}</button>
-        <button class="btn ghost small" data-cb-dup="${b.id}">Duplicar</button>
-        <button class="btn ghost small danger" data-cb-del="${b.id}">Eliminar</button></span></div>
+  return `<article class="crow"><div class="ctop">
+      <div><span class="cname" data-noi18n>${esc(b.name)}</span> <span class="muted small">${esc(S.cat.underlyings[b.rules.und].label)}</span>
+        <div class="cmeta">${b.active ? `<span class="badge live">activo en paper</span>` : `<span class="badge">apagado</span>`}${b.signals_only ? `<span class="badge custom">solo avisa</span>` : ""}${verdictChip(b)}${bad ? `<span class="badge bad">${bad} ${bad === 1 ? "error" : "errores"}</span>` : ""}</div></div>
+      <div class="cv"><span class="muted small">Capital</span><b>${usd(b.capital_now)}</b></div>
+      <div class="cv"><span class="muted small">Resultado</span><b class="${cls(b.realized_total)}">${money(b.realized_total)}</b></div>
+      <div class="cv"><span class="muted small">Operaciones</span><b>${b.n_trades}</b></div>
+      <span class="btnrow"><button class="btn small" data-cb-edit="${b.id}">Editar</button>${b.active ? `<a class="btn small ghost" href="#${b.id}">Ver en directo</a>` : ""}
+        <button class="btn small ghost" data-cb-act="${b.id}" data-on="${!b.active}">${b.active ? "Apagar" : "Activar en paper"}</button>
+        <button class="btn ghost small" data-cb-dup="${b.id}">Duplicar</button><button class="btn ghost small danger" data-cb-del="${b.id}">Eliminar</button></span></div>
+      <details class="morerules"><summary>Ver todas las reglas (${L.length})</summary><ul class="rulelist">${L.map((x) => `<li>${x}</li>`).join("")}</ul></details>
     </article>`;
 }
 const cbSaved = (data) => ({ name: data.name, color: data.color, rules: data.rules, capital: data.capital, compound: data.compound, signals_only: !!data.signals_only });
@@ -530,7 +526,7 @@ function cbSimHtml() {
   const row = (l, f, _b, tip) => `<tr><td${tip ? ` title="${esc(tip)}"` : ""}>${l}</td><td class="r mono">${f(a)}</td></tr>`;
   return `<div class="simacts">${saveSimBtn}</div>${s.key && s.key !== cbSimKey() ? staleHtml("data-cb-sim") : ""}${simCards(a, s.capital)}${simPlain(a, s.capital, v)}
     <div id="cbSimChart" class="smallchart" role="img" aria-label="Gráfico del capital durante la simulación"></div>
-    ${a.benchmark ? `<div class="legend small"><span><i style="background:${S.cb.draft.color}"></i>este bot</span><span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span></div>` : ""}
+    ${a.benchmark ? `<div class="legend small"><span><i style="background:${S.cb.draft.color}"></i>este bot</span><span><i style="background:var(--bench)"></i>comprar y mantener ${esc(a.benchmark.sym)}</span></div>` : ""}
     <details class="labd simdet"><summary><b>Todas las cifras</b></summary><div class="tablewrap"><table class="tbl simtbl"><tr><th>${dY(a.from)} → ${dY(a.to)} · ${a.etfs} · capital ${usd(s.capital)} ${s.compound ? "reinvirtiendo" : "fijo"}</th><th class="r"></th></tr>
       <tr><td>Resultado</td><td class="r mono ${cls(a.pnl)}">${money(a.pnl)} (${pct(a.pct)})</td></tr>
       <tr><td>Capital final</td><td class="r mono">${usd(a.final)}</td></tr>
@@ -550,8 +546,10 @@ function cbSimHtml() {
 function drawCbChart() {
   const el = $("#cbSimChart");
   if (!el) return;
-  const ch = C.createChart(el, { ...chartOpts(220), timeScale: { borderColor: cv("--line") }, width: el.clientWidth });
-  ch.addLineSeries({ color: S.cb.draft.color, lineWidth: 2 }).setData(S.cbSim.result.equity.map((e) => ({ time: e.day, value: e.capital })));
+  const ch = C.createChart(el, { ...chartOpts(220), timeScale: { borderVisible: false }, width: el.clientWidth });
+  const bs = ch.addLineSeries({ color: S.cb.draft.color, lineWidth: 2, priceLineVisible: false });
+  chartTip(el, ch, () => [{ s: bs, name: S.cb ? S.cb.draft.name : "", color: S.cb ? S.cb.draft.color : cv("--accent"), f: (v) => usd(v) }]);
+  bs.setData(S.cbSim.result.equity.map((e) => ({ time: e.day, value: e.capital })));
   addBenchLine(ch, S.cbSim.result);
   ch.timeScale().fitContent();
 }

@@ -42,7 +42,7 @@ function renderNotes() {
   const box = $("#popNotes"), top = box.querySelector(".nscroll") ? box.querySelector(".nscroll").scrollTop : 0;
   repaint(box, `<div class="nhead"><b>Avisos</b><span class="muted small">últimos 30 días</span><div class="spacer"></div><button class="btn small ghost" data-nset>Ajustar avisos</button></div>
     <div class="seg nseg">${NTABS.map(([k, l]) => `<button class="${S.ntab === k ? "on" : ""}" data-ntab="${k}">${l}</button>`).join("")}</div>
-    <div class="nscroll">${html ? html + "</ul>" : `<div class="empty muted">${S.notes ? "Nada por aquí." : "Cargando…"}</div>`}</div>`);
+    <div class="nscroll">${html ? html + "</ul>" : `<div class="empty muted">${S.notes ? "Nada por aquí." : skel(5)}</div>`}</div>`);
   box.querySelector(".nscroll").scrollTop = top;
 }
 $("#btnBell").addEventListener("click", () => {  // el menú lo abre y lo cierra app.js
@@ -152,7 +152,7 @@ async function renderSims() {
   if (!S.simSel.size) rows.slice(0, 3).forEach((x) => S.simSel.add(x.id));
   paintSims();
 }
-const SIMCOL = ["#38bdf8", "#f472b6", "#facc15", "#34d399", "#a78bfa"];
+const SIMCOL = ["#e3a63b", "#7f9fc2", "#c07f9a", "#6fae95", "#a89f8e"];
 function paintSims() {
   const box = $("#simsBox"), rows = S.sims, sel = rows.filter((x) => S.simSel.has(x.id));
   if (!rows.length) {
@@ -174,8 +174,9 @@ function paintSims() {
       ${row("Operaciones", (x, s) => s.n ?? "—")}${row("Ganadoras", (x, s) => (s.win_rate == null ? "—" : Math.round(s.win_rate * 100) + " %"))}${row("Factor de beneficio", (x, s) => num2(s.pf))}${row("Ratio de Sharpe", (x, s) => num2(s.sharpe))}
       ${row("Meses en positivo", (x, s) => (s.months ? `${s.months_pos} de ${s.months}` : "—"))}${row("Comprobación", (x) => (x.verdict ? `<span>${esc(x.verdict)}</span>` : "—"))}</table></div>` : `<div class="muted small" style="padding:10px 0">Marca una o varias para compararlas.</div>`}`);
   if (sel.length) {
-    const el = $("#simsChart"), ch = C.createChart(el, { ...chartOpts(300), width: el.clientWidth, timeScale: { borderColor: cv("--line") }, localization: { priceFormatter: (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} %` } });
-    sel.forEach((x) => ch.addLineSeries({ color: color(x), lineWidth: 2, priceLineVisible: false }).setData(x.curve.map(([d, v]) => ({ time: d, value: v }))));
+    const el = $("#simsChart"), ch = C.createChart(el, { ...chartOpts(300), width: el.clientWidth, timeScale: { borderVisible: false }, localization: { priceFormatter: (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(1)} %` } });
+    const ss = sel.map((x) => { const l = ch.addLineSeries({ color: color(x), lineWidth: 2, priceLineVisible: false }); l.setData(x.curve.map(([d, v]) => ({ time: d, value: v }))); return l; });
+    chartTip(el, ch, () => ss.map((l, i) => ({ s: l, name: shortName(sel[i].name, 28), color: color(sel[i]), f: (v) => pct(v / 100) })));
     ch.timeScale().fitContent();
   }
 }
