@@ -124,6 +124,7 @@ body:has(#v-crear:not([hidden]) #crEditor:not([hidden])) .toast { bottom: 88px; 
 main { max-width: 1400px; margin: 0 auto; padding: 24px 32px 16px; display: flex; flex-direction: column; }
 .card { padding: 24px 0; border-top: 1px solid var(--line); min-width: 0; }
 main > .card:first-child, .stack > .card:first-child, .stack > :not([hidden]):first-child.card, .side > .card:first-child, .lead > .card:first-child { border-top: 0; padding-top: 0; }
+.side > .card[hidden] + .card { border-top: 0; padding-top: 0; }
 .cardhead { display: flex; align-items: baseline; gap: 4px 12px; margin-bottom: 16px; flex-wrap: wrap; }
 .cardhead > .btn, .cardhead > .seg, .cardhead > .sel, .cardhead > .daynav, .cardhead > .btnrow, .cardhead > .badge { align-self: center; }
 .stack { display: flex; flex-direction: column; }
