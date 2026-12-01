@@ -46,7 +46,7 @@ def main() -> None:
     sub.add_parser("plugins", help="Estrategias en Python disponibles")
     a = ap.parse_args()
     from .logs import setup
-    setup(to_file=a.cmd in ("run", "supervise", "dashboard"))
+    setup(a.cmd)  # cada proceso, su archivo
     logging.getLogger("qqqbots").info("Paper Desk %s · %s", __version__, a.cmd)
 
     if a.cmd == "run":

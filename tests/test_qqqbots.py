@@ -1897,15 +1897,45 @@ def decide(ctx, i, pos, p):
         old = config.TELEGRAM_BOT_TOKEN
         config.TELEGRAM_BOT_TOKEN = "123456:SECRETOTOKENDEPRUEBA"
         try:
-            logs.setup(to_file=True)
+            logs.setup("run")
             logging.getLogger("qqqbots").warning("fallo en https://api.telegram.org/bot%s/send", config.TELEGRAM_BOT_TOKEN)
             for h in logging.getLogger().handlers:
                 h.flush()
-            text = "\n".join(logs.tail(20))
+            try:
+                raise ConnectionError(f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/getUpdates")
+            except ConnectionError:
+                logging.getLogger("qqqbots").exception("Error en el bucle")
+            text = logs.log_file().read_text(encoding="utf-8")                    # el archivo tal cual, no lo que enseña el panel
             self.assertIn("bot***/send", text)
+            self.assertIn("bot***/getUpdates", text)                             # también dentro de la traza
             self.assertNotIn("SECRETOTOKEN", text)
         finally:
             config.TELEGRAM_BOT_TOKEN = old
+            for h in list(logging.getLogger().handlers):
+                if isinstance(h, logging.FileHandler):
+                    logging.getLogger().removeHandler(h)
+                    h.close()
+
+    def test_each_process_has_its_own_log(self):
+        import logging
+
+        from qqqbots import logs
+
+        def files():
+            return [Path(h.baseFilename).name for h in logging.getLogger().handlers if isinstance(h, logging.FileHandler)]
+        try:
+            seen = []
+            for cmd in ("run", "supervise", "dashboard"):
+                for h in list(logging.getLogger().handlers):
+                    h.close()
+                logs.setup(cmd)
+                seen += files()
+            self.assertEqual(seen, ["paperdesk.log", "supervisor.log", "panel.log"])  # nunca dos en el mismo archivo
+            for h in list(logging.getLogger().handlers):
+                h.close()
+            logs.setup("backup")
+            self.assertEqual(files(), [])                                         # las órdenes cortas, solo consola
+        finally:
             for h in list(logging.getLogger().handlers):
                 if isinstance(h, logging.FileHandler):
                     logging.getLogger().removeHandler(h)

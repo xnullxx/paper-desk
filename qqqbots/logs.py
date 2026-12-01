@@ -1,5 +1,7 @@
 """Registro del programa: en la consola y en qqqbots_data/logs/paperdesk.log, que rota solo (5 archivos de 2 MB como
-mucho). Las claves y contraseñas nunca se escriben: se cambian por *** antes de guardar cada línea."""
+mucho). El supervisor y el panel suelto tienen su propio archivo (supervisor.log, panel.log): en Windows un archivo
+abierto por dos procesos no se puede rotar y se perderían líneas. Las claves y contraseñas nunca se escriben: se
+cambian por *** antes de guardar cada línea."""
 from __future__ import annotations
 
 import logging
@@ -11,8 +13,11 @@ from . import config
 FMT = "%(asctime)s %(levelname)s %(message)s"
 
 
-def log_file():
-    return config.DATA_DIR / "logs" / "paperdesk.log"
+NAMES = {"run": "paperdesk", "supervise": "supervisor", "dashboard": "panel"}
+
+
+def log_file(cmd: str = "run"):
+    return config.DATA_DIR / "logs" / f"{NAMES[cmd]}.log"
 
 
 def secrets() -> list[str]:
@@ -21,39 +26,32 @@ def secrets() -> list[str]:
     return sorted((v for v in vals if v and len(v) >= 6), key=len, reverse=True)
 
 
-class Redact(logging.Filter):
-    """Quita los secretos del mensaje (las claves se pueden cambiar en marcha: se leen en cada línea)."""
+class Redact(logging.Formatter):
+    """Quita los secretos del texto final de cada línea, también de las trazas de error (las claves se pueden cambiar
+    en marcha: se leen en cada línea)."""
 
-    def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            msg = record.getMessage()
-        except Exception:  # noqa: BLE001
-            return True
-        clean = msg
-        for s in secrets():
-            clean = clean.replace(s, "***")
-        if clean != msg:
-            record.msg, record.args = clean, ()
-        return True
+    def format(self, record: logging.LogRecord) -> str:
+        out = super().format(record)
+        for x in secrets():
+            out = out.replace(x, "***")
+        return out
 
 
-def setup(to_file: bool = True, level=logging.INFO) -> None:
+def setup(cmd: str | None = "run", level=logging.INFO) -> None:
+    """`cmd`: orden que se ejecuta; las que no están en NAMES (backup, check…) solo escriben en la consola."""
     root = logging.getLogger()
     root.setLevel(level)
     for h in list(root.handlers):
         root.removeHandler(h)
-    red = Redact()
     con = logging.StreamHandler()
-    con.setFormatter(logging.Formatter(FMT, datefmt="%H:%M:%S"))
-    con.addFilter(red)
+    con.setFormatter(Redact(FMT, datefmt="%H:%M:%S"))
     root.addHandler(con)
-    if to_file:
+    if cmd in NAMES:
         try:
-            f = log_file()
+            f = log_file(cmd)
             f.parent.mkdir(parents=True, exist_ok=True)
             fh = logging.handlers.RotatingFileHandler(f, maxBytes=2_000_000, backupCount=4, encoding="utf-8")
-            fh.setFormatter(logging.Formatter(FMT, datefmt="%Y-%m-%d %H:%M:%S"))
-            fh.addFilter(red)
+            fh.setFormatter(Redact(FMT, datefmt="%Y-%m-%d %H:%M:%S"))
             root.addHandler(fh)
         except OSError as e:  # carpeta de solo lectura, disco lleno…: el programa sigue sin archivo
             logging.getLogger("qqqbots").warning("No puedo escribir el registro en archivo: %s", e)

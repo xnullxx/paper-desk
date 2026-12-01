@@ -433,7 +433,7 @@ cualquier indicador del panel (EMA, RSI, VWAP, zona de ruido, pre-apertura…). 
   bots creados y tus estrategias privadas en `qqqbots_data/backups/` (se guardan las 14 últimas). También desde
   **Ajustes** o con `qqq.cmd backup`. Para volver a una: `qqq.cmd restore CARPETA` con el programa parado (antes
   guarda una copia de lo actual). Las claves (`.env`) no se copian.
-- **Registro**: `qqqbots_data/logs/paperdesk.log`, que rota solo (5 archivos de 2 MB) y nunca guarda claves. Las
+- **Registro**: `qqqbots_data/logs/paperdesk.log` (y `supervisor.log`), que rota solo (5 archivos de 2 MB) y nunca guarda claves. Las
   últimas líneas se ven en **Ajustes**.
 - **Base de datos**: los cambios de estructura se aplican solos al abrir una base vieja (migraciones con
   `PRAGMA user_version`), sin borrar nada.
