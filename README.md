@@ -466,8 +466,10 @@ cualquier indicador del panel (EMA, RSI, VWAP, zona de ruido, pre-apertura…). 
 - **Versiones**: [CHANGELOG.md](CHANGELOG.md). La versión instalada sale en el pie del panel.
 - **Actualizar**: **Ajustes → Programa → Buscar actualizaciones** (con la bolsa cerrada y sin operaciones abiertas). Si
   lo tienes clonado con git, actualiza con git.
-- **Publicar una versión** (para quien mantiene el repositorio): sube `__version__`, y una etiqueta `vX.Y.Z`; GitHub
-  Actions hace las pruebas, construye el instalador y lo publica ([release.yml](.github/workflows/release.yml)).
+- **Publicar una versión** (para quien mantiene el repositorio): primero, en GitHub → **Actions → Publicar versión → Run
+  workflow**, se construye el instalador, se prueba (instalar, arrancar, reinstalar, cerrar y desinstalar) y queda para
+  descargar sin publicar nada. Cuando esté bien, sube `__version__` y una etiqueta `vX.Y.Z`: hace lo mismo y lo publica
+  ([release.yml](.github/workflows/release.yml)).
 
 ---
 

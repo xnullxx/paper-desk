@@ -49,6 +49,13 @@ Name: "autostart"; Description: "{cm:Auto}"; Flags: unchecked
 Source: "..\build\PaperDesk\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "..\build\PaperDesk\.env.example"; DestDir: "{app}"; DestName: ".env"; Flags: onlyifdoesntexist uninsneveruninstall
 
+; al instalar encima de otra versión no quedan archivos viejos (tus datos y tu .env no se tocan)
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\qqqbots"
+Type: filesandordirs; Name: "{app}\comunidad"
+Type: filesandordirs; Name: "{app}\python"
+Type: filesandordirs; Name: "{app}\versiones"
+
 [Icons]
 Name: "{userprograms}\Paper Desk\Paper Desk"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m qqqbots app"; WorkingDir: "{app}"; IconFilename: "{app}\paperdesk.ico"
 Name: "{userprograms}\Paper Desk\{cm:Stop}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-m qqqbots stop"; WorkingDir: "{app}"; IconFilename: "{app}\paperdesk.ico"
@@ -77,7 +84,7 @@ begin
     if Exec(Dir + '\python\python.exe', '-m qqqbots stop', Dir, SW_HIDE, ewWaitUntilTerminated, Code) then
     begin
       Result := Code <> 2;
-      if Code = 0 then Sleep(4000);
+      if Code = 0 then Sleep(6000);
     end;
 end;
 

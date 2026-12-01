@@ -96,9 +96,10 @@ def supervise(*a, **k) -> int:
     try:
         return _supervise(*a, **k)
     except Stop:
-        stop_file().unlink(missing_ok=True)
         log.info("Supervisor: cierre pedido")
         return 0
+    finally:
+        stop_file().unlink(missing_ok=True)  # así quien pidió cerrar sabe que ya está
 
 
 def _supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sleep=_nap, popen=subprocess.Popen,
@@ -132,7 +133,13 @@ def _supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sl
                     proc.kill()
                     break
                 sleep(10)
-        except (KeyboardInterrupt, Stop):
+        except Stop:
+            try:
+                proc.wait(10)  # al cerrar desde el panel o con «stop» ya se está cerrando él solo
+            except Exception:  # noqa: BLE001
+                proc.terminate()
+            raise
+        except KeyboardInterrupt:
             proc.terminate()
             raise
         if reason is None:

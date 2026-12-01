@@ -51,13 +51,20 @@ def launch(wait: float = 90, opener=None, is_alive=alive, do_start=start, sleep=
     return 0
 
 
-def stop(post=None, wait: float = 5) -> int:
+def stop(post=None, wait: float = 15) -> int:
     import requests
-    if not alive():  # parado, o esperando para volver a arrancar: que el supervisor (si lo hay) se cierre
+    def wait_supervisor() -> None:
+        """Pide al supervisor (si lo hay) que se cierre y espera a que lo haga: borra el aviso al irse."""
         from .supervisor import stop_file
         stop_file().write_text("1", encoding="utf-8")
-        time.sleep(wait)
+        end = time.monotonic() + wait
+        while stop_file().exists() and time.monotonic() < end:
+            time.sleep(min(0.3, wait))
         stop_file().unlink(missing_ok=True)
+        time.sleep(min(1.0, wait))
+
+    if not alive():  # parado, o esperando para volver a arrancar
+        wait_supervisor()
         return 0
     try:
         r = (post or requests.post)(url("/api/v2/shutdown"), json={}, timeout=10)
@@ -66,7 +73,10 @@ def stop(post=None, wait: float = 5) -> int:
     if r.status_code == 409:
         message("Hay operaciones abiertas: con el programa cerrado nadie vigila sus stops. Ciérralas antes, o cierra el programa desde el panel (Ajustes, Programa).")
         return 2
-    return 0 if r.status_code == 200 else 1
+    if r.status_code != 200:
+        return 1
+    wait_supervisor()
+    return 0
 
 
 def message(text: str) -> None:

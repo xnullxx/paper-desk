@@ -40,22 +40,17 @@ jobs:
       - name: Instalador
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
-          & $iscc "/DVer=${{ steps.ver.outputs.v }}" instalador\paperdesk.iss
+          function Buscar { Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Sort-Object FullName | Select-Object -Last 1 }
+          $iscc = Buscar
+          if (-not $iscc) { choco install innosetup -y --no-progress; $iscc = Buscar }
+          if (-not $iscc) { throw "No encuentro Inno Setup" }
+          $iscc.FullName
+          & $iscc.FullName "/DVer=${{ steps.ver.outputs.v }}" instalador\paperdesk.iss
           if ($LASTEXITCODE) { exit 1 }
-      - name: Probar el instalador
+      - name: Probar el instalador (instalar, arrancar, reinstalar encima, cerrar y desinstalar)
         shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP "PaperDesk"
-          Start-Process -Wait "build\PaperDesk-Setup-${{ steps.ver.outputs.v }}.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/TASKS="
-          $env:QQQBOTS_DATA_DIR = Join-Path $env:RUNNER_TEMP "datos"
-          New-Item -ItemType Directory -Force $env:QQQBOTS_DATA_DIR | Out-Null
-          Push-Location $dir
-          & .\python\python.exe -m qqqbots selfcheck
-          if ($LASTEXITCODE) { exit 1 }
-          Pop-Location
-          Start-Process -Wait "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES"
+        timeout-minutes: 15
+        run: instalador/probar.ps1 -Setup "build\PaperDesk-Setup-${{ steps.ver.outputs.v }}.exe" -Version "${{ steps.ver.outputs.v }}"
       - name: Zip y sumas
         shell: pwsh
         run: |

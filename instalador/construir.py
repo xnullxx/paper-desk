@@ -39,6 +39,10 @@ def poner_python(dest: Path, zip_path: Path) -> Path:
     py = dest / "python"
     with zipfile.ZipFile(zip_path) as z:
         z.extractall(py)
+    if os.name == "nt":  # antes de ejecutarlo: que esté firmado por quien lo hace
+        cmd = f"$s = Get-AuthenticodeSignature '{py / 'python.exe'}'; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'Python Software Foundation') {{ exit 1 }}"
+        env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}  # el de PowerShell 7 confunde al de Windows
+        subprocess.run(["powershell", "-NoProfile", "-Command", cmd], check=True, env=env)
     pth = next(py.glob("python3*._pth"))
     z = next(py.glob("python3*.zip")).name
     pth.write_text(f"{z}\n.\nLib\\site-packages\n..\nimport site\n", encoding="ascii")  # ".." = la carpeta del programa
