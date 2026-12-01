@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from datetime import datetime
 
 from . import config
@@ -81,10 +82,21 @@ class Store:
 
     def conn(self) -> sqlite3.Connection:
         c = getattr(self._local, "c", None)
+        if c is not None and time.monotonic() - self._local.checked > 5:
+            # si el disco ha fallado un momento (unidad de red o en la nube), la conexión vieja ya no sirve: se abre otra
+            self._local.checked = time.monotonic()
+            try:
+                c.execute("PRAGMA schema_version").fetchone()
+            except sqlite3.Error:
+                try:
+                    c.close()
+                except sqlite3.Error:
+                    pass
+                c = None
         if c is None:
             c = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
             c.row_factory = sqlite3.Row
-            self._local.c = c
+            self._local.c, self._local.checked = c, time.monotonic()
         return c
 
     # ---------------------------------------------------------------- ajustes del bot (pausa, capital, reinvertir)

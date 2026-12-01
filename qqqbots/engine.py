@@ -59,7 +59,10 @@ class _Side:
             log.exception("%s: error", self.label)
             if not self.alerted:
                 self.alerted = True
-                self.trader.alert(f"{self.label}: error (los demás bots siguen): {type(e).__name__}: {str(e)[:150]}")
+                try:
+                    self.trader.alert(f"{self.label}: error (los demás bots siguen): {type(e).__name__}: {str(e)[:150]}")
+                except Exception:  # noqa: BLE001  ni el aviso se puede guardar (disco): los demás bots siguen igual
+                    log.exception("%s: no pude avisar del error", self.label)
 
 
 RISK_DEFAULTS = {"max_daily_loss": 0.0, "max_weekly_loss": 0.0, "max_monthly_loss": 0.0, "max_exposure": 0.0, "server_stops": False,
@@ -326,7 +329,10 @@ class Watchdog:
         self.last_account = 0.0
 
     def alert(self, text: str) -> None:
-        self.system.event("system", "alert", text)
+        try:
+            self.system.event("system", "alert", text)
+        except Exception:  # noqa: BLE001  si falla el disco, al menos que llegue por Telegram (y que no tumbe el programa)
+            log.exception("No pude guardar el aviso")
         log.warning(text)
         self.tg.send(f"⚠️ {text}")
 

@@ -36,6 +36,7 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
 - Un bot en varios mercados a la vez: se edita en un sitio y cada mercado tiene su dinero, su historial y sus límites.
 - Órdenes límite para entrar y para el objetivo; mantener operaciones de un día para otro con un máximo de días.
 - Costes «medido»: horquillas reales de cada ETF medidas con cotizaciones, y llenado parcial según el volumen.
+- Corregido: si el disco fallaba un momento (por ejemplo, una unidad de Google Drive), el programa se caía y había que esperar al supervisor; ahora vuelve a abrir sus bases y su registro y sigue.
 - Corregido: si el stop puesto en Alpaca vendía con el programa apagado, la operación se apuntaba sin su resultado; y tras un reinicio se perdían el stop a precio de compra, el máximo alcanzado y la venta parcial ya hecha.
 - Versiones: cada cambio de reglas queda apuntado con lo que ganó mientras se usó, y se puede volver a cualquiera.
 - Informe de resultados en PDF y CSV para impuestos (Historial → Operaciones).

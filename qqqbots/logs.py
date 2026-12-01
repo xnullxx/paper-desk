@@ -37,6 +37,35 @@ class Redact(logging.Formatter):
         return out
 
 
+class FileLog(logging.handlers.RotatingFileHandler):
+    """Como el normal, pero si el archivo deja de responder (disco o unidad en la nube) lo vuelve a abrir, y si no se puede
+    sigue sin él: nunca llena la consola de errores."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        for attempt in (0, 1):
+            try:
+                if self.shouldRollover(record):
+                    self.doRollover()
+                logging.FileHandler.emit(self, record) if self.stream is None else self._write(record)
+                return
+            except (OSError, ValueError):
+                try:
+                    if self.stream:
+                        self.stream.close()
+                except (OSError, ValueError):
+                    pass
+                self.stream = None
+                if attempt == 0:
+                    try:
+                        self.stream = self._open()
+                    except OSError:
+                        return
+
+    def _write(self, record: logging.LogRecord) -> None:
+        self.stream.write(self.format(record) + self.terminator)
+        self.stream.flush()
+
+
 def setup(cmd: str | None = "run", level=logging.INFO) -> None:
     """`cmd`: orden que se ejecuta; las que no están en NAMES (backup, check…) solo escriben en la consola."""
     root = logging.getLogger()
@@ -50,7 +79,7 @@ def setup(cmd: str | None = "run", level=logging.INFO) -> None:
         try:
             f = log_file(cmd)
             f.parent.mkdir(parents=True, exist_ok=True)
-            fh = logging.handlers.RotatingFileHandler(f, maxBytes=2_000_000, backupCount=4, encoding="utf-8")
+            fh = FileLog(f, maxBytes=2_000_000, backupCount=4, encoding="utf-8")
             fh.setFormatter(Redact(FMT, datefmt="%Y-%m-%d %H:%M:%S"))
             root.addHandler(fh)
         except OSError as e:  # carpeta de solo lectura, disco lleno…: el programa sigue sin archivo

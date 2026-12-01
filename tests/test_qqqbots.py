@@ -2141,6 +2141,65 @@ os._exit(0)
         self.assertEqual(S.supervise(cmd=["x", "y"], popen=flaky, health_age=lambda: None, notify=told.append), 0)
         self.assertEqual((len(n), S.stop_file().exists()), (1, False))
 
+    def test_survives_a_disk_hiccup(self):
+        """Una unidad en la nube que falla un momento: se reabren bases y registro, y el aviso que no se puede guardar no
+        tumba el programa."""
+        import logging
+        import sqlite3
+        from unittest import mock
+
+        from qqqbots import engine as E
+        from qqqbots.logs import FileLog
+
+        s = Store("hiccup")
+        s.set_meta("a", "1")
+
+        class Broken:
+            def execute(self, *a):
+                raise sqlite3.OperationalError("locking protocol")
+
+            def close(self):
+                raise sqlite3.OperationalError("locking protocol")
+        s._local.c = Broken()
+        with self.assertRaises(sqlite3.OperationalError):
+            s.get_meta("a")
+        s._local.checked = -99
+        self.assertEqual(s.get_meta("a"), "1")
+        tg = FakeTg()
+        wd = E.Watchdog(tg, mock.Mock(event=mock.Mock(side_effect=sqlite3.OperationalError("locking protocol"))))
+        for _ in range(config.WATCHDOG_ERRORS + 1):
+            wd.loop_error(RuntimeError("x"))
+        self.assertTrue(wd.error_alerted)
+        bad = mock.Mock(alert=mock.Mock(side_effect=sqlite3.OperationalError("locking protocol")))
+        E._Side(bad, "Alpha")(lambda t: 1 / 0)                                 # no lanza
+        f = config.DATA_DIR / "logs" / "hiccup.log"
+        f.parent.mkdir(exist_ok=True)
+        f.unlink(missing_ok=True)
+        h = FileLog(f, maxBytes=2000, backupCount=1, encoding="utf-8")
+        rec = lambda t: logging.LogRecord("x", 20, "f", 1, t, None, None)  # noqa: E731
+        h.emit(rec("uno"))
+
+        class Dead:
+            def __getattr__(self, n):
+                def f(*a):
+                    raise OSError(22, "Invalid argument")
+                return f
+        real = h.stream
+        h.stream = Dead()
+        h.emit(rec("dos"))
+        real.close()
+        for i in range(60):
+            h.emit(rec(f"linea {i} " + "x" * 60))                              # y sigue rotando
+        h.close()
+        txt = f.read_text(encoding="utf-8") + (f.parent / "hiccup.log.1").read_text(encoding="utf-8")
+        self.assertIn("linea 59", txt)
+        self.assertTrue(f.stat().st_size <= 2200)
+        h2 = FileLog(f.parent / "otro.log", encoding="utf-8")
+        h2.stream.close()
+        h2.emit(rec("tres"))
+        h2.close()
+        self.assertIn("tres", (f.parent / "otro.log").read_text(encoding="utf-8"))
+
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""
         import re
