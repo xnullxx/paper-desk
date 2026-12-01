@@ -121,21 +121,34 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 
 <!-- ============================================================ HISTORIAL -->
 <main id="v-historial" hidden>
-  <section class="card">
-    <div class="cardhead"><h2>Capital de cada bot, día a día</h2></div>
-    <div id="histChart" class="midchart"></div>
-    <div class="legend small" id="histLegend"></div>
-  </section>
-  <section class="card" id="pfBox"></section>
-  <section class="card">
-    <div class="cardhead"><h2>Resultado mes a mes</h2></div>
-    <div class="tablewrap"><table class="tbl" id="histMonths"></table></div>
-  </section>
-  <section class="card">
-    <div class="cardhead"><h2>Comparación</h2></div>
-    <div class="tablewrap"><table class="tbl" id="histStats"></table></div>
-  </section>
-  <section class="card" id="journal"></section>
+  <div class="subtabs" id="histTabs" role="tablist" aria-label="Historial"></div>
+  <div id="h-perf" class="stack" role="tabpanel">
+    <section class="card">
+      <div class="cardhead"><h2>Rentabilidad acumulada</h2><span class="muted small">cada bot sobre su propio capital, en %</span></div>
+      <div id="histChart" class="midchart"></div>
+      <div class="sumempty" id="histEmpty" hidden><b>Todavía no hay nada que dibujar.</b><div class="muted">El gráfico y el calendario se llenan cuando los bots cierran sus primeras operaciones.</div></div>
+      <div class="legend small" id="histLegend"></div>
+    </section>
+    <section class="card" id="histCal"></section>
+    <section class="card">
+      <div class="cardhead"><h2>Resultado mes a mes</h2></div>
+      <div class="tablewrap"><table class="tbl" id="histMonths"></table></div>
+    </section>
+  </div>
+  <div id="h-ops" class="stack" role="tabpanel" hidden>
+    <section class="card">
+      <div class="cardhead"><h2>Operaciones y diario</h2><span class="muted small">notas y etiquetas para aprender de cada operación</span></div>
+      <div id="opsForm"></div>
+      <div id="opsList"></div>
+    </section>
+  </div>
+  <div id="h-cmp" class="stack" role="tabpanel" hidden>
+    <section class="card">
+      <div class="cardhead"><h2>Comparación</h2><span class="muted small">solo dinero de la cuenta; las operaciones de «solo avisar» no cuentan</span></div>
+      <div class="tablewrap"><table class="tbl" id="histStats"></table></div>
+    </section>
+    <section class="card" id="pfBox"></section>
+  </div>
 </main>
 
 <!-- ============================================================ AJUSTES -->
@@ -167,6 +180,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <script src="/static/builder.js"></script>
 <script src="/static/conn.js"></script>
 <script src="/static/ops.js"></script>
+<script src="/static/history.js"></script>
 <script src="/static/product.js"></script>
 <script src="/static/i18n_en.js"></script>
 <script src="/static/i18n.js"></script>

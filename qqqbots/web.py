@@ -131,6 +131,8 @@ def create_app() -> FastAPI:
     register_product(app, st)
     from .web_summary import register as register_summary
     register_summary(app, st)
+    from .web_history import register as register_history
+    register_history(app, st)
 
     @app.get("/login")
     def login_get(request: Request, t: str | None = None):

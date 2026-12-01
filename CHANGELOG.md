@@ -16,6 +16,8 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   cada bot activo y, en el móvil, barra inferior y operaciones en fichas.
 - Resumen nuevo: capital día a día comparado con QQQ, resultado de hoy, la semana, el mes y desde el inicio. Las
   operaciones de «solo avisar» ya no se suman como dinero y los bots que no reinvierten muestran su ganancia.
+- Historial por pestañas: rendimiento en % con calendario de días, operaciones con filtros, búsqueda, notas y CSV en
+  español, y comparación de bots.
 - Aviso antes de perder cambios sin guardar, botón Atrás, estados sinceros con el programa parado y errores claros.
 
 ## 1.0.0 — 2026-11-28

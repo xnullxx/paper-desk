@@ -29,6 +29,8 @@ def build(bots: list[dict], bench: dict[date, float], today: date) -> dict:
     closed, virtual, per_bot = [], 0, []
     for b in bots:
         mine: dict[date, float] = defaultdict(float)
+        count: dict[date, int] = defaultdict(int)
+        ps: list[float] = []
         for t in b["trades"]:
             if t["status"] != "closed":
                 continue
@@ -37,16 +39,25 @@ def build(bots: list[dict], bench: dict[date, float], today: date) -> dict:
                 continue
             d, p = date.fromisoformat(t["day"]), t["pnl"] or 0.0
             mine[d] += p
+            count[d] += 1
+            ps.append(p)
             by_day[d] += p
             closed.append((d, p))
-        eq, pts = b["capital"], [round(b["capital"], 2)]
+        eq, pts, top, down = b["capital"], [round(b["capital"], 2)], b["capital"], 0.0
         for d in sorted(mine):
             eq += mine[d]
             pts.append(round(eq, 2))
+            top = max(top, eq)
+            down = min(down, eq / top - 1 if top else 0.0)
         if b["unreal"]:
             pts.append(round(eq + b["unreal"], 2))
         per_bot.append({"mode": b["mode"], "name": b["name"], "color": b["color"], "capital": round(b["capital"], 2),
-                        "value": round(eq + b["unreal"], 2), "spark": pts[-60:]})
+                        "value": round(eq + b["unreal"], 2), "spark": pts[-60:],
+                        "daily": [[d.isoformat(), round(mine[d], 2), count[d]] for d in sorted(mine)],
+                        "n": len(ps), "wins": sum(p > 0 for p in ps), "avg": round(sum(ps) / len(ps), 2) if ps else None,
+                        "best": round(max(ps), 2) if ps else None, "worst": round(min(ps), 2) if ps else None,
+                        "pf": round(sum(p for p in ps if p > 0) / -sum(p for p in ps if p < 0), 2) if any(p < 0 for p in ps) else None,
+                        "days": len(mine), "green_days": sum(v > 0 for v in mine.values()), "max_dd_pct": round(down, 4)})
     realized = sum(by_day.values())
     total = round(start + realized + unreal, 2)
     first = min(by_day) if by_day else None

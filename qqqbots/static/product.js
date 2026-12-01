@@ -22,65 +22,6 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => { /* nada que quitar */ });
 }
 
-// ------------------------------------------------------------------ DIARIO DE OPERACIONES (Historial)
-S.jTag = "";
-S.jEdit = null;
-async function renderJournal() {
-  let j;
-  try { j = await api("/api/v2/journal" + (S.jTag ? `?tag=${encodeURIComponent(S.jTag)}` : "")); } catch (e) { return; }
-  S.journal = j;
-  const tagOpts = [`<option value="">todas las etiquetas</option>`, ...[...new Set([...j.all_tags, ...j.tags.map((t) => t.tag)])].sort()
-    .map((t) => `<option value="${esc(t)}" ${S.jTag === t ? "selected" : ""} ${t === "(sin etiqueta)" ? "" : "data-noi18n"}>${esc(t)}</option>`)].join("");
-  const chips = j.tags.filter((t) => t.n).slice(0, 12).map((t) => `<button class="hchip ${S.jTag === t.tag ? "on" : ""}" data-jtag="${esc(t.tag)}">
-    <b ${t.tag === "(sin etiqueta)" ? "" : "data-noi18n"}>${esc(t.tag)}</b> · ${t.n} op. · <span class="${cls(t.pnl)}">${money(t.pnl)}</span> · ${Math.round((t.wins / t.n) * 100)} % ganadoras</button>`).join("");
-  const jmax = S.jTag || S.jAll ? j.trades.length : 20;
-  const rows = j.trades.slice(0, jmax).map((t) => {
-    const key = `${t.mode}:${t.id}`, editing = S.jEdit === key;
-    const res = t.status === "closed" ? `<span class="${cls(t.pnl)}">${money(t.pnl)}</span> <span class="muted">(${pct(t.pnl_pct)})</span>` : `<span class="muted">abierta</span>`;
-    const main = `<tr class="${editing ? "jediting" : ""}"><td class="mono" data-l="Cuándo">${t.day ? dayLabel(t.day) : "—"} ${hm(t.buy_time)}</td><td data-l="Bot">${esc(t.bot)}</td>
-      <td data-l="Operación">${t.side === "CALL" ? "▲" : "▼"} ${fq(t.qty)} ${esc(t.contract)}${t.virtual ? ` <span class="badge">solo aviso</span>` : ""}</td><td class="r mono" data-l="Resultado">${res}</td>
-      <td class="jtags" data-l="Etiquetas">${t.tags.map((x) => `<span class="chip" data-noi18n>${esc(x)}</span>`).join(" ")}</td>
-      <td class="jnote" data-l="Nota" data-noi18n>${t.note ? esc(t.note) : `<span class="muted">—</span>`}</td>
-      <td><button class="btn ghost small" data-jedit="${key}" title="Escribir una nota o poner etiquetas">✎</button></td></tr>`;
-    if (!editing) return main;
-    return main + `<tr class="jform"><td colspan="7"><div class="jformbox">
-      <label class="small muted">Nota: ¿por qué entró? ¿qué aprendiste? (solo la ves tú)</label>
-      <textarea class="txt" id="jNote" rows="3" maxlength="2000" placeholder="Por ejemplo: entró justo antes del dato de empleo; el hueco de apertura era enorme…">${esc(t.note)}</textarea>
-      <label class="small muted">Etiquetas, separadas por comas (máximo 8)</label>
-      <input class="txt" id="jTags" maxlength="200" value="${esc(t.tags.join(", "))}" placeholder="fed, hueco grande, error mío" list="jTagList">
-      <datalist id="jTagList">${j.all_tags.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
-      <div class="btnrow"><button class="btn primary small" data-jsave="${key}">Guardar</button><button class="btn ghost small" data-jcancel>Cancelar</button></div>
-    </div></td></tr>`;
-  }).join("");
-  $("#journal").innerHTML = `<div class="cardhead"><h2>Diario de operaciones</h2><span class="muted small">notas y etiquetas para aprender de cada operación</span>
-      <div class="spacer"></div><select class="sel" id="jTagSel">${tagOpts}</select></div>
-    ${chips ? `<div class="hchips">${chips}</div>` : `<div class="muted small">Pon etiquetas a tus operaciones (✎) y aquí verás cuánto ganas o pierdes con cada una.</div>`}
-    <div class="tablewrap"><table class="tbl jtable cardsm"><tr><th>Cuándo</th><th>Bot</th><th>Operación</th><th class="r">Resultado</th><th>Etiquetas</th><th>Nota</th><th></th></tr>
-    ${rows || `<tr><td colspan="7" class="empty">Todavía no hay operaciones${S.jTag ? " con esa etiqueta" : ""}.</td></tr>`}</table></div>
-    ${j.trades.length > jmax ? `<div class="more"><button class="btn" data-jall>Ver las ${j.trades.length} operaciones</button></div>` : ""}
-    ${j.total > j.trades.length ? `<div class="muted small">Se ven las ${j.trades.length} más recientes de ${j.total}.</div>` : ""}`;
-}
-$("#journal").addEventListener("click", async (e) => {
-  const ed = e.target.closest("[data-jedit]"), sv = e.target.closest("[data-jsave]"), tg = e.target.closest("[data-jtag]");
-  if (ed) { S.jEdit = S.jEdit === ed.dataset.jedit ? null : ed.dataset.jedit; renderJournal(); return; }
-  if (e.target.closest("[data-jall]")) { S.jAll = true; renderJournal(); return; }
-  if (e.target.closest("[data-jcancel]")) { S.jEdit = null; renderJournal(); return; }
-  if (tg) { S.jTag = S.jTag === tg.dataset.jtag ? "" : tg.dataset.jtag; renderJournal(); return; }
-  if (sv) {
-    const [mode, id] = sv.dataset.jsave.split(":");
-    sv.disabled = true;
-    try {
-      await post(`/api/v2/journal/${mode}/${id}`, { note: $("#jNote").value, tags: $("#jTags").value });
-      S.jEdit = null;
-      toast("Guardado en el diario");
-    } catch (err) { toast(err.message); sv.disabled = false; return; }
-    renderJournal();
-  }
-});
-$("#journal").addEventListener("change", (e) => {
-  if (e.target.id === "jTagSel") { S.jTag = e.target.value; renderJournal(); }
-});
-
 // ------------------------------------------------------------------ AVISOS POR DISCORD / CORREO E INFORMES (Ajustes)
 S.ntEdit = { discord: false, email: false };
 S.ntMsg = {};

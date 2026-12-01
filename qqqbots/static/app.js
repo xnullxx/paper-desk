@@ -476,60 +476,10 @@ function renderDetail() {
       <td class="r mono ${cls(t.pnl_pct)}" data-l="%">${t.status === "closed" ? pct(t.pnl_pct) : "—"}</td><td class="r mono ${cls(t.pnl)}" data-l="Resultado"><b>${t.status === "closed" ? money(t.pnl) : "—"}</b></td></tr>`).join("")
       + (d.trades.length > 15 && S.trAll !== S.mode ? `<tr class="more"><td colspan="8"><button class="btn" data-trall>Ver las ${d.trades.length} operaciones</button></td></tr>` : "")
       : `<tr><td colspan="8" class="empty">Todavía no hay operaciones. La primera llegará cuando ${d.und} salga de su zona normal en una de las comprobaciones.</td></tr>`);
-  $("#csvLink").href = `/api/export/trades.csv?mode=${S.mode}&range=all`;
+  $("#csvLink").href = `/api/v2/trades.csv?bot=${encodeURIComponent(S.mode)}`;
 }
 
 $("#tradeTable").addEventListener("click", (e) => { if (e.target.closest("[data-trall]")) { S.trAll = S.mode; renderDetail(); } });
-
-// ------------------------------------------------------------------ HISTORIAL
-async function loadHistorial() {
-  if (typeof portfolioRender === "function" && !(S.pf && S.pf.status === "running")) portfolioRender();  // lab.js
-  const dets = await Promise.all(allModes().map((m) => api(`/api/v2/bot/${m}`)));
-  S.hist = dets;
-  if (S.charts.hist && S.charts.histS.length !== dets.length) {  // cambió el número de bots: gráfico nuevo
-    S.charts.hist.remove();
-    S.charts.hist = null;
-  }
-  if (!S.charts.hist) {
-    const h = C.createChart($("#histChart"), { ...chartOpts(320), timeScale: { borderColor: cv("--line") },
-      leftPriceScale: { visible: true, borderColor: cv("--line") } });
-    S.charts.hist = h;
-    S.charts.histS = dets.map((d) => h.addLineSeries({ color: d.color, lineWidth: 2 }));
-    // el total (suma de todos) en su propio eje, a la izquierda: si no, aplasta las líneas de cada bot
-    S.charts.histT = h.addLineSeries({ color: cv("--text"), lineWidth: 2, lineStyle: 2, priceScaleId: "left" });
-    if (!S.histRO) {
-      S.histRO = new ResizeObserver(() => { if (S.charts.hist) { S.charts.hist.applyOptions({ width: $("#histChart").clientWidth }); S.charts.hist.timeScale().fitContent(); } });
-      S.histRO.observe($("#v-historial"));
-    }
-  }
-  const days = [...new Set(dets.flatMap((d) => d.equity.map((e) => e.day)))].sort();
-  const lastOf = dets.map((d) => d.capital_start);
-  const total = days.map((day) => {
-    dets.forEach((d, i) => { const e = d.equity.find((x) => x.day === day); if (e) lastOf[i] = e.capital; });
-    return { time: day, value: Math.round(lastOf.reduce((a, b) => a + b, 0) * 100) / 100 };
-  });
-  dets.forEach((d, i) => S.charts.histS[i].setData(d.equity.map((e) => ({ time: e.day, value: e.capital }))));
-  S.charts.histT.setData(total);
-  S.charts.hist.timeScale().fitContent();
-  $("#histLegend").innerHTML = dets.map((d) => `<span><i style="background:${d.color}"></i>${esc(d.name)}</span>`).join("") + `<span><i style="background:var(--text)"></i>total (eje izquierdo)</span>` +
-    (days.length ? "" : `<span>Las líneas aparecerán cuando los bots cierren sus primeras operaciones.</span>`);
-  const months = [...new Set(dets.flatMap((d) => d.monthly.map((m) => m.month)))].sort().reverse();
-  $("#histMonths").innerHTML = `<tr><th>Mes</th>${dets.map((d) => `<th class="r">${esc(d.name)}</th>`).join("")}<th class="r">Total</th></tr>` +
-    (months.length ? months.map((mo) => {
-      const v = dets.map((d) => (d.monthly.find((x) => x.month === mo) || {}).pnl || 0);
-      const tot = v.reduce((a, b) => a + b, 0);
-      return `<tr><td>${monthLabel(mo)}</td>${v.map((x) => `<td class="r mono ${cls(x)}">${money(x)}</td>`).join("")}<td class="r mono ${cls(tot)}"><b>${money(tot)}</b></td></tr>`;
-    }).join("") : `<tr><td colspan="${dets.length + 2}" class="empty">Sin operaciones todavía.</td></tr>`);
-  const row = (label, f) => `<tr><td>${label}</td>${dets.map((d) => `<td class="r mono">${f(d)}</td>`).join("")}</tr>`;
-  $("#histStats").innerHTML = `<tr><th></th>${dets.map((d) => `<th class="r">${esc(d.name)}</th>`).join("")}</tr>` +
-    row("Capital inicial", (d) => usd(d.capital_start)) +
-    row("Resultado acumulado", (d) => { const r = d.trades.filter((t) => t.status === "closed").reduce((a, t) => a + (t.pnl || 0), 0); return `<span class="${cls(r)}">${money(r)}</span>`; }) +
-    row("Operaciones", (d) => d.stats.n) + row("Ganadoras", (d) => (d.stats.win_rate != null ? Math.round(d.stats.win_rate * 100) + " %" : "—")) +
-    row("Días en positivo", (d) => `${d.stats.green_days} de ${d.stats.days}`) +
-    row("Mejor / peor operación", (d) => (d.stats.n ? `${money(d.stats.best)} / ${money(d.stats.worst)}` : "—")) +
-    row("Peor caída desde un máximo", (d) => pct(d.stats.max_dd_pct));
-  if (typeof renderJournal === "function" && !S.jEdit) renderJournal();  // product.js (no pisa una nota a medio escribir)
-}
 
 // ------------------------------------------------------------------ AJUSTES
 async function renderAjustes() {
@@ -922,7 +872,7 @@ async function refresh(full = false) {
     const b = S.ov.bots.find((x) => x.mode === S.mode);
     if (b && S.det) $("#botOne").innerHTML = botCard(b, S.ov, true);
     if (full || !S.det || (S.det.day === S.ov.now.slice(0, 10) && Date.now() - (S.detAt || 0) > 20000)) { S.detAt = Date.now(); await loadDetail(); }
-  } else if (S.view === "historial" && (full || !S.hist)) await loadHistorial();
+  } else if (S.view === "historial" && (full || S.hist !== sumKey())) await loadHistorial();
   else if (S.view === "ajustes" && full) await renderAjustes();
   else if (S.view === "crear" && full) await renderCrear();
 }

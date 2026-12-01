@@ -479,6 +479,76 @@ class TestPanelControls(unittest.TestCase):
         self.assertEqual(e.exception.status_code, 400)
         self.post["/api/v2/custom/{bot_id}/delete"](b["id"])
 
+    def test_history_filters_stats_and_csv(self):
+        """Historial: filtros, estadísticas, páginas y un CSV que no mete fórmulas en Excel."""
+        from fastapi import HTTPException
+
+        from qqqbots import web_history as H
+
+        def row(i, day, pnl, **k):
+            r = {"mode": "m1", "id": i, "bot": "Bot Á", "day": day, "buy_time": f"{day}T10:00:00-05:00", "sell_time": f"{day}T11:00:00-05:00",
+                 "contract": "TQQQ", "side": "CALL", "qty": 2.5, "buy_price": 50.0, "sell_price": 51.0, "pnl": pnl, "pnl_pct": 0.01,
+                 "held_s": 3600, "status": "closed", "exit_reason": "End of day", "virtual": False, "note": "", "tags": []}
+            return {**r, **k}
+
+        rows = [row(1, "2026-11-02", 10.0, tags=["fed"], note="=1+1"), row(2, "2026-11-03", -4.0, side="PUT", contract="SQQQ"),
+                row(3, "2026-11-04", 3.0, mode="m2", bot="Bot B", exit_reason="Stop loss"), row(4, "2026-11-05", 99.0, virtual=True),
+                row(5, "2026-11-06", None, status="open", sell_time=None, sell_price=None, exit_reason=None, pnl_pct=None)]
+        ids = lambda **k: [r["id"] for r in H.pick(rows, **k)]  # noqa: E731
+        self.assertEqual(ids(), [5, 3, 2, 1])                                  # sin las virtuales, la más reciente primero
+        self.assertEqual(ids(kind="virtual"), [4])
+        self.assertEqual(ids(kind="all", sort="old"), [1, 2, 3, 4, 5])
+        self.assertEqual(ids(sort="best"), [1, 3, 2, 5])                       # la abierta, al final
+        self.assertEqual(ids(sort="worst"), [2, 3, 1, 5])
+        self.assertEqual(ids(result="win"), [3, 1])
+        self.assertEqual(ids(result="loss"), [2])
+        self.assertEqual(ids(result="open"), [5])
+        self.assertEqual(ids(side="short"), [2])
+        self.assertEqual(ids(bot="m2"), [3])
+        self.assertEqual(ids(reason="Stop loss"), [3])
+        self.assertEqual(ids(tag="fed"), [1])
+        self.assertEqual(ids(tag=H.NO_TAG), [5, 3, 2])
+        self.assertEqual(ids(date_from="2026-11-03", date_to="2026-11-04"), [3, 2])
+        self.assertEqual(ids(q="FED tqqq"), [1])
+        with self.assertRaises(HTTPException):
+            H.pick(rows, date_from="ayer")
+        s = H.stats(H.pick(rows))
+        self.assertEqual((s["n"], s["pnl"], s["wins"], s["best"], s["worst"], s["pf"], s["virtual_only"]), (3, 9.0, 2, 10.0, -4.0, 3.25, False))
+        self.assertTrue(H.stats(H.pick(rows, kind="virtual"))["virtual_only"])
+        self.assertEqual(H.stats([])["n"], 0)
+        o = H.options(rows)
+        self.assertEqual([b["mode"] for b in o["bots"]], ["m1", "m2"])
+        self.assertTrue(o["virtual"])
+        text = H.to_csv(rows)
+        self.assertEqual(text[0], chr(0xFEFF))
+        self.assertIn("'=1+1", text)
+        self.assertIn(";-4,0;", text)                                          # negativo con coma decimal, sin apóstrofo
+        self.assertIn("Motivo de la venta", text)
+        self.assertEqual(len(text.strip().splitlines()), 6)
+        self.assertEqual(H.safe_cell(-4.0), -4.0)                              # los números negativos no se tocan
+        for m in (self.mode, None):
+            page = self.get["/api/v2/trades"](bot=m, date_from=None, date_to=None, page=99, size=1)
+            self.assertEqual((page["page"], page["size"]), (page["pages"], 5))
+        with self.assertRaises(HTTPException):
+            self.get["/api/v2/trades"](date_from=None, date_to=None, sort="raro")
+
+    def test_summary_per_bot_days(self):
+        """El calendario y la comparación salen de los datos por bot: sus días suman el total y cuadran con el valor."""
+        from datetime import date
+
+        from qqqbots.web_summary import build
+
+        tr = lambda day, pnl, **k: {"status": "closed", "day": day, "pnl": pnl, **k}  # noqa: E731
+        d = build([{"mode": "a", "name": "A", "color": "#fff", "capital": 100.0, "unreal": 0.0,
+                    "trades": [tr("2026-11-02", 10.0), tr("2026-11-02", -4.0), tr("2026-11-03", -6.0), tr("2026-11-04", 50.0, kind="virtual")]},
+                   {"mode": "b", "name": "B", "color": "#000", "capital": 100.0, "unreal": 0.0, "trades": []}], {}, date(2026, 11, 5))
+        a, b = d["bots"]
+        self.assertEqual(a["daily"], [["2026-11-02", 6.0, 2], ["2026-11-03", -6.0, 1]])
+        self.assertEqual((a["n"], a["wins"], a["best"], a["worst"], a["pf"], a["green_days"], a["days"]), (3, 1, 10.0, -6.0, 1.0, 1, 2))
+        self.assertAlmostEqual(a["max_dd_pct"], -0.0566, places=4)
+        self.assertEqual(round(a["capital"] + sum(x[1] for x in a["daily"]), 2), a["value"])
+        self.assertEqual((b["daily"], b["n"], b["avg"], b["pf"]), ([], 0, None, None))
+
     def test_panel_ids_exist(self):
         """Todo lo que el JavaScript busca por id al cargar existe en la página (un id mal escrito rompe el panel)."""
         import re
