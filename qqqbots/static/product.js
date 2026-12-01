@@ -17,9 +17,10 @@ $("#btnTheme").addEventListener("click", () => {
 });
 applyThemeBtn();
 
-// ------------------------------------------------------------------ app instalable (móvil / escritorio)
-if ("serviceWorker" in navigator && (location.protocol === "https:" || ["127.0.0.1", "localhost"].includes(location.hostname))) {
-  navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => { /* sin app instalable: el panel funciona igual */ });
+// ------------------------------------------------------------------ app instalable: basta el manifiesto
+// Versiones anteriores instalaban un service worker que podía dejar el panel en "Sin conexión": se quita si sigue ahí.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.getRegistrations().then((rs) => rs.forEach((r) => r.unregister())).catch(() => { /* nada que quitar */ });
 }
 
 // ------------------------------------------------------------------ DIARIO DE OPERACIONES (Historial)

@@ -420,6 +420,72 @@ class TestPanelControls(unittest.TestCase):
         self.s = Store(FIRST)
         self.s.set_meta("desk", "{}")
 
+    def health(self, is_open=True, age=0, state="paper"):
+        import json
+        Store("system").set_meta("health", json.dumps({"is_open": is_open, "state": state,
+                                 "updated": (datetime.now(config.ET) - timedelta(seconds=age)).isoformat()}))
+
+    def test_sell_tells_the_truth(self):
+        flat = lambda: self.post["/api/control"](body={"action": "flatten"}, mode=self.mode)  # noqa: E731
+        n0 = len(self.s.pending_commands())
+        self.health()
+        self.assertEqual(flat()["sale"], "nada")                                 # sin posición: no hay nada que vender
+        tid = self.s.open_trade({"bot": self.name, "contract": "TQQQ", "day": "2026-11-30", "qty": 1})
+        try:
+            for kw, want in (({"age": 300}, "parado"), ({"is_open": False}, "cerrado"), ({"state": "setup"}, "parado")):
+                self.health(**kw)
+                self.s.update_desk({"paused": False})
+                self.assertEqual(flat()["sale"], want)
+                self.assertTrue(self.s.get_desk().paused)                        # pausar sí se puede siempre
+            Store("system").set_meta("health", "{}")
+            self.assertEqual(flat()["sale"], "parado")
+            self.assertEqual(len(self.s.pending_commands()), n0)                 # nada en cola: no venderá mañana por sorpresa
+            self.health()
+            r = flat()
+            self.assertEqual(r["sale"], "enviada")
+            self.s.finish_command(r["command"], "closed")
+        finally:
+            self.s.close_trade(tid, {"pnl": 0})
+            self.s.clear_trades()
+
+    def test_bad_values_are_rejected(self):
+        from fastapi import HTTPException
+
+        from qqqbots.engine import risk_settings, save_risk
+        system = Store("system")
+        save_risk(system, {"max_daily_loss": 50})
+        for bad in ("abc", "", None, -5, float("nan"), float("inf"), True, [1]):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                save_risk(system, {"max_daily_loss": bad})
+            self.assertEqual(risk_settings(system)["max_daily_loss"], 50)        # el límite sigue puesto
+        with self.assertRaises(HTTPException) as e:
+            self.post["/api/v2/risk"](body={"max_daily_loss": ""})
+        self.assertEqual(e.exception.status_code, 400)
+        self.assertEqual(save_risk(system, {"max_daily_loss": "0"})["max_daily_loss"], 0)  # 0 escrito a propósito: sí
+        b = self.post["/api/v2/custom"](body={"name": "v", "template": "orb", "und": "QQQ"})
+        save = self.post["/api/v2/custom/{bot_id}"]
+        for body in ({"capital": "abc"}, {"capital": -5}, {"capital": 5e9}, {"rules": "hola"}, {"rules": {"eval": "x", "protect": 3}},
+                     {"name": "no se guarda", "capital": None}):
+            try:
+                save(b["id"], body)
+                self.fail(f"aceptó {body}")
+            except HTTPException as ex:
+                self.assertEqual(ex.status_code, 400)
+        self.assertEqual(self.get["/api/v2/custom/{bot_id}"](b["id"])["name"], "v")  # un error no guarda a medias
+        with self.assertRaises(HTTPException):
+            self.post["/api/desk"](patch={"capital": "abc"}, mode=self.mode)
+        with self.assertRaises(HTTPException) as e:
+            self.get["/api/v2/reports"]("week", "zzz")
+        self.assertEqual(e.exception.status_code, 400)
+        self.post["/api/v2/custom/{bot_id}/delete"](b["id"])
+
+    def test_service_worker_removes_itself(self):
+        from qqqbots.web import STATIC
+        sw = (STATIC / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("unregister()", sw)
+        self.assertNotIn('"fetch"', sw)                                          # no se mete entre el panel y el programa
+        self.assertNotIn("serviceWorker.register(", (STATIC / "product.js").read_text(encoding="utf-8"))
+
     def test_controls(self):
         from fastapi import HTTPException
 
@@ -428,8 +494,17 @@ class TestPanelControls(unittest.TestCase):
         self.post["/api/desk"](patch={"paused": False, "capital": 250, "compound": False, "junk": 1}, mode=self.mode)
         ds = self.s.get_desk()
         self.assertEqual((ds.paused, ds.capital, ds.compound), (False, 250, False))
-        self.post["/api/control"](body={"action": "close", "bot": self.name}, mode=self.mode)
+        for c in self.s.pending_commands():
+            self.s.finish_command(c["id"], "limpieza")
+        self.health()
+        tid = self.s.open_trade({"bot": self.name, "contract": "TQQQ", "day": "2026-11-30", "qty": 1})
+        r = self.post["/api/control"](body={"action": "close", "bot": self.name}, mode=self.mode)
+        self.assertEqual(r["sale"], "enviada")
         self.assertEqual(self.s.pending_commands()[-1]["cmd"], "close")
+        self.assertFalse(self.get["/api/control/{mode}/{cid}"](self.mode, r["command"])["done"])
+        self.s.finish_command(r["command"], "closed")
+        self.assertEqual(self.get["/api/control/{mode}/{cid}"](self.mode, r["command"]), {"done": True, "result": "closed"})
+        self.s.close_trade(tid, {"pnl": 0})
         with self.assertRaises(HTTPException):
             self.post["/api/control"](body={"action": "close", "bot": "Otro bot"}, mode=self.mode)
         for bad in ("paper", "sim", "shares", "bt", "system"):
@@ -924,7 +999,7 @@ class TestStage1(unittest.TestCase):
         nt.on_bars([], live.bars(29, lambda k: 100 + 0.05 * k), live.at(10, 0))
         self.assertIsNotNone(nt.position)
         self.assertNotIn("stop_order", nt.position)
-        self.assertTrue(any("protective stop" in e["text"] for e in nt.store.events(10)))
+        self.assertTrue(any("no aceptó la orden de stop" in e["text"] for e in nt.store.events(10)))
         br.q["TQQQ"] = (46.9, 46.92)
         nt.on_tick(live.at(10, 30), live.at(16, 0, 0))                        # el stop del programa sigue
         self.assertEqual(nt.store.trades()[-1]["exit_reason"], "Stop loss")

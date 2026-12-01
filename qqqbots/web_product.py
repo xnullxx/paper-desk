@@ -71,7 +71,10 @@ def register(app: FastAPI, st) -> None:
         from . import reports
         if kind not in ("week", "month"):
             raise HTTPException(400, "kind")
-        d = date.fromisoformat(day) if day else reports.today()
+        try:
+            d = date.fromisoformat(day) if day else reports.today()
+        except ValueError:
+            raise HTTPException(400, "Fecha no válida (usa AAAA-MM-DD).") from None
         rep = reports.build(kind, d, _bots(st))
         return {**rep, "text": reports.text(rep), "settings": reports.settings(st("system"))}
 

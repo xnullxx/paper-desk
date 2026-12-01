@@ -9,6 +9,10 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
 - Los bots solo operan en la sesión regular (9:30–16:00 de Nueva York) aunque la bolsa amplíe su horario, y cada día
   se comprueba que las velas diarias sigan siendo las de esa sesión.
 - Aviso de que las señales de TradingView necesitan un plan de pago.
+- «Cerrar todo» y «Vender ya» dicen si se vendió de verdad, y nunca dejan ventas en cola para más tarde.
+- Una casilla vacía o no válida (límites, stop, capital) ya no quita la protección: se mantiene el valor anterior.
+- El panel ya no se queda en «Sin conexión» (se retira el service worker) y funciona sin internet, sin gráficos.
+- Aviso antes de perder cambios sin guardar, botón Atrás, estados sinceros con el programa parado y errores claros.
 
 ## 1.0.0 — 2026-11-28
 

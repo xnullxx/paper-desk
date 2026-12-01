@@ -24,6 +24,18 @@ def is_bot_mode(mode: str | None) -> bool:
     return mode in SPECS or CB.exists(mode)
 
 
+def check_capital(v) -> float:
+    """Capital válido, o 400 con un mensaje claro (nunca se cambia en silencio por otra cosa)."""
+    import math
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        x = math.nan
+    if isinstance(v, bool) or not math.isfinite(x) or not 10 <= x <= 1_000_000:
+        raise HTTPException(400, "El capital tiene que ser un número entre $10 y $1.000.000.")
+    return round(x, 2)
+
+
 def bot_name(mode: str) -> str | None:
     from .noise_live import SPECS
     if mode in SPECS:
@@ -151,6 +163,35 @@ def create_app() -> FastAPI:
         # el service worker tiene que servirse desde la raíz para controlar todo el panel (app instalable)
         return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Service-Worker-Allowed": "/"})
 
+    def engine_state() -> str:
+        """"parado" (sin señales de vida), "cerrado" (en marcha, mercado cerrado) o "abierto" (puede vender ya)."""
+        import json
+        try:
+            h = json.loads(st("system").get_meta("health") or "{}")
+            age = (datetime.now(config.ET) - datetime.fromisoformat(h["updated"])).total_seconds()
+        except (ValueError, KeyError, TypeError):
+            return "parado"
+        if age > 90 or h.get("state") == "setup":
+            return "parado"
+        return "abierto" if h.get("is_open") else "cerrado"
+
+    def ask_sell(s: Store, cmd: str, arg: str = "") -> dict:
+        """Pide vender y dice la verdad: "nada" (no hay posición), "parado" / "cerrado" (no se ha podido pedir) o
+        "enviada" (la orden está en el programa: el resultado se mira en /api/control/{mode}/{id})."""
+        pos = s.open_trades() or any((v or {}).get("position") for v in s.statuses().values())
+        if not pos:
+            return {"sale": "nada"}
+        state = engine_state()
+        if state != "abierto":  # no se deja en cola: se vendería más tarde, por sorpresa
+            return {"sale": state}
+        return {"sale": "enviada", "command": s.push_command(cmd, arg, src="panel")}
+
+    @app.exception_handler(Exception)
+    async def unexpected(request: Request, exc: Exception):
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": "El programa ha fallado al hacer esto. Los detalles están en Ajustes → Registro."},
+                            status_code=500)
+
     def bot_store(mode: str | None) -> Store:
         if mode == "system":
             raise HTTPException(400, "mode")
@@ -163,6 +204,8 @@ def create_app() -> FastAPI:
         if "signals_only" in patch and bool(patch["signals_only"]) != s.get_desk().signals_only:
             if any((v or {}).get("position") for v in s.statuses().values()) or s.open_trades():
                 raise HTTPException(409, "Tiene una operación abierta: espera a que se cierre para cambiar el modo.")
+        if "capital" in patch:
+            patch["capital"] = check_capital(patch["capital"])
         new = s.update_desk(patch)
         s.event("desk", "cmd", f"ajustes cambiados desde el panel: {patch}")
         return new.to_dict()
@@ -171,6 +214,7 @@ def create_app() -> FastAPI:
     def control(body: dict = Body(...), mode: str | None = None):
         s = bot_store(mode)
         action = body.get("action")
+        out: dict = {}
         if action == "pause":
             s.update_desk({"paused": True})
             s.event("desk", "cmd", "pausa (panel)")
@@ -179,15 +223,22 @@ def create_app() -> FastAPI:
             s.event("desk", "cmd", "reanudar (panel)")
         elif action == "flatten":
             s.update_desk({"paused": True})
-            s.push_command("flatten", src="panel")
+            out = ask_sell(s, "flatten")
         elif action == "close":
             bot = body.get("bot")
             if bot != bot_name(s.mode):
                 raise HTTPException(404)
-            s.push_command("close", bot, src="panel")
+            out = ask_sell(s, "close", bot)
         else:
             raise HTTPException(400, "action")
-        return {"ok": True, "settings": s.get_desk().to_dict()}
+        return {"ok": True, "settings": s.get_desk().to_dict(), **out}
+
+    @app.get("/api/control/{mode}/{cid}")
+    def control_result(mode: str, cid: int):
+        c = bot_store(mode).command(cid)
+        if not c:
+            raise HTTPException(404, "No existe esa orden.")
+        return {"done": bool(c["done"]), "result": c["result"]}
 
     @app.get("/api/export/trades.csv")
     def export(mode: str | None = None, range: str = "all"):

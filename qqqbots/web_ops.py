@@ -67,7 +67,10 @@ def register(app: FastAPI, st) -> None:
     @app.post("/api/v2/risk")
     def set_risk(body: dict = Body(...)):
         system = st("system")
-        new = save_risk(system, body)
+        try:
+            new = save_risk(system, body)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
         system.event("system", "cmd", f"límites de la cuenta cambiados desde el panel: {new}")
         return new
 

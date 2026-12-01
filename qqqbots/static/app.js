@@ -42,15 +42,17 @@ async function api(path, opts) {
   if (!r.ok) {
     let d = null;
     try { d = (await r.json()).detail; } catch (e) { /* sin detalle */ }
-    throw new Error(typeof d === "string" ? d : path + " " + r.status);
+    if (typeof d === "string") throw new Error(d);
+    throw new Error(r.status >= 500 ? "El programa ha fallado al hacer esto. Los detalles están en Ajustes → Registro." : `${path} ${r.status}`);
   }
   return r.json();
 }
 const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-function toast(text) {
+function toast(text, ms = 3500, bad = false) {
   const t = $("#toast");
   t.textContent = text; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3500);
+  t.classList.toggle("bad", bad);
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
 }
 
 // ------------------------------------------------------------------ lenguaje: qué está haciendo cada bot
@@ -228,10 +230,12 @@ function renderHeader() {
   if (age > 90000) parts.push(`<span class="neg"><span class="dot red"></span><b>El programa no está en marcha</b>${m.updated ? ` (última señal hace ${dur(age)})` : ""}</span>`);
   else if (m.is_open) parts.push(`<span><span class="dot green"></span><b>Mercado abierto</b> · cierra en ${dur(Date.parse(m.next_close) - Date.parse(ov.now))}</span>`);
   else parts.push(`<span><span class="dot"></span><b>Mercado cerrado</b> · ${openText(ov).replace("Abre", "abre")}</span>`);
-  const ok = (v) => (v === "ok" ? "green" : v === "off" ? "" : "red");
-  parts.push(`<span class="health"><span title="Programa: ${age > 90000 ? "parado" : "en marcha"}"><span class="dot ${age > 90000 ? "red" : "green"}"></span>programa</span>` +
-    `<span title="Conexión con Alpaca: ${esc(m.alpaca || "?")}"><span class="dot ${ok(m.alpaca)}"></span>Alpaca</span>` +
-    `<span title="Telegram: ${esc(m.telegram || "?")} ${esc(m.telegram_error || "")}"><span class="dot ${ok(m.telegram)}"></span>Telegram</span></span>`);
+  const down = age > 90000;  // parado: no se sabe cómo están Alpaca y Telegram (no se enseña el último verde)
+  const ok = (v) => (down || v === "off" ? "" : v === "ok" ? "green" : "red");
+  const tip = (v) => (down ? "sin datos (el programa está parado)" : esc(v || "?"));
+  parts.push(`<span class="health"><span title="Programa: ${down ? "parado" : "en marcha"}"><span class="dot ${down ? "red" : "green"}"></span>programa</span>` +
+    `<span title="Conexión con Alpaca: ${tip(m.alpaca)}"><span class="dot ${ok(m.alpaca)}"></span>Alpaca</span>` +
+    `<span title="Telegram: ${tip(m.telegram)} ${down ? "" : esc(m.telegram_error || "")}"><span class="dot ${ok(m.telegram)}"></span>Telegram</span></span>`);
   $("#market").innerHTML = parts.join("");
   const recent = (ov.alerts || []).filter((a) => Date.parse(ov.now) - Date.parse(a.ts) < 2 * 3600e3);
   $("#alerts").innerHTML = recent.slice(0, 2).map((a) => `<div class="alert">⚠ ${hm(a.ts)} · ${esc(a.text)}</div>`).join("");
@@ -285,7 +289,10 @@ function howTo(ov) {
 }
 
 // ------------------------------------------------------------------ DETALLE DE UN BOT
-const C = LightweightCharts;
+// Sin internet (los gráficos vienen de fuera) el panel funciona igual, sin dibujos
+const noChart = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : noChart), apply: () => noChart });
+const C = window.LightweightCharts || noChart;
+if (!window.LightweightCharts) document.body.classList.add("nocharts");
 const cv = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();  // colores del tema
 const chartOpts = (h) => ({
   height: h, layout: { background: { color: "transparent" }, textColor: cv("--muted") },
@@ -376,7 +383,7 @@ function renderDetail() {
     const z = d.zones.find((x) => x.time === m), dec = d.decisions.find((x) => x.signal === `Noise check ${m}`);
     const px = z ? priceAt(z.minute) : d.kind === "custom" ? priceAt(toMin(m) - 570) : null;
     const where = z && px ? (px > z.high ? `<span class="chip up">por encima</span>` : px < z.low ? `<span class="chip down">por debajo</span>` : `<span class="chip">dentro</span>`) : "";
-    return `<tr><td class="mono">${m}</td><td class="r mono">${px ? px.toFixed(2) : "—"}</td><td class="r mono">${z ? z.low.toFixed(2) + " – " + z.high.toFixed(2) : "—"}</td><td>${where}</td><td>${dec ? decisionText(dec, d) : `<span class="muted">${z ? "sin comprobación" : "aún no"}</span>`}</td></tr>`;
+    return `<tr><td class="mono">${m}</td><td class="r mono">${px ? px.toFixed(2) : "—"}</td><td class="r mono">${z ? z.low.toFixed(2) + " – " + z.high.toFixed(2) : "—"}</td><td>${where}</td><td>${dec ? decisionText(dec, d) : `<span class="muted">${d.day === (ov && ov.now.slice(0, 10)) && ov.market.is_open && toMin(m) > nowMin() ? "aún no" : "sin comprobación"}</span>`}</td></tr>`;
   }).join("");
   $("#decTable").innerHTML = `<tr><th>Hora</th><th class="r">${d.und}</th><th class="r">${d.kind === "custom" ? "" : "Zona normal"}</th><th>${d.kind === "custom" ? "" : "Dónde estaba"}</th><th>Qué hizo</th></tr>` + rows;
   }
@@ -596,10 +603,11 @@ $("#cfgEditor").addEventListener("click", async (e) => {
     dr.checks = S.cfg.data.check_times.filter((t) => set.has(t));
   } else if (ds.cfChoice) dr[ds.cfChoice] = +ds.v;
   else if (ds.cfDef) dr[ds.cfDef] = JSON.parse(JSON.stringify(S.cfg.data.defaults[ds.cfDef]));
-  else if (ds.cfClose !== undefined) { $("#cfgEditor").hidden = true; S.cfg = null; return; }
+  else if (ds.cfClose !== undefined) { if (unsavedCfg() && !confirm(LOSE)) return; $("#cfgEditor").hidden = true; S.cfg = null; return; }
   else if (ds.cfDiscard !== undefined) S.cfg.draft = JSON.parse(JSON.stringify(S.cfg.data.config));
   else if (ds.cfSave !== undefined) {
-    S.cfg.data = await post(`/api/v2/config/${S.cfg.mode}`, { config: dr });
+    try { S.cfg.data = await post(`/api/v2/config/${S.cfg.mode}`, { config: dr }); }
+    catch (err) { return toast("No se pudo guardar: " + err.message, 8000, true); }
     S.cfg.draft = JSON.parse(JSON.stringify(S.cfg.data.config));
     toast("Guardado. Se aplica desde la próxima comprobación (días de historia, ancho y horas: desde la próxima sesión).");
     refresh(true);
@@ -627,9 +635,8 @@ $("#cfgEditor").addEventListener("click", async (e) => {
 $("#cfgEditor").addEventListener("change", (e) => {
   const el = e.target.closest("[data-cf-num]");
   if (!el || !S.cfg) return;
-  let v = parseFloat(el.value);
-  if (isNaN(v)) v = 0;
-  v = Math.min(+el.max, Math.max(+el.min, v));
+  const v = typedNumber(el);
+  if (v === null) return renderEditor();
   const k = el.dataset.cfNum, t = el.dataset.type;
   S.cfg.draft[k] = t === "pct" ? Math.round(v * 100) / 10000 : t === "int" ? Math.round(v) : Math.round(v * 100) / 100;
   renderEditor();
@@ -682,13 +689,31 @@ async function toggleNotify() {
 }
 
 // ------------------------------------------------------------------ navegación y acciones
-function setView(v, mode) {
+function goHash(h, replace) {  // replace: no añade un paso al botón Atrás
+  if (location.hash === h) return;
+  if (replace) history.replaceState(null, "", h); else history.pushState(null, "", h);
+}
+// Número escrito en una casilla: vacío o no válido = se queda el de antes (nunca 0: un stop en 0 es "sin stop");
+// fuera de sus límites = el límite, y se dice. Devuelve null si no hay que cambiar nada.
+function typedNumber(el) {
+  const raw = el.value.trim(), x = raw === "" ? NaN : Number(raw);
+  if (!isFinite(x)) { toast("Esa casilla no puede quedar vacía: se mantiene el valor de antes.", 6000, true); return null; }
+  let v = x;
+  if (el.min !== "") v = Math.max(+el.min, v);
+  if (el.max !== "") v = Math.min(+el.max, v);
+  if (v !== x) toast(`Ese valor no está permitido: lo he dejado en ${v}${el.min !== "" && el.max !== "" ? ` (entre ${el.min} y ${el.max})` : ""}.`, 8000, true);
+  return v;
+}
+const unsavedCb = () => !!(S.cb && typeof cbDirty === "function" && cbDirty());
+const unsavedCfg = () => !!(S.cfg && !same(S.cfg.draft, S.cfg.data.config));
+const LOSE = "Tienes cambios sin guardar. ¿Descartarlos?";
+window.addEventListener("beforeunload", (e) => { if (unsavedCb() || unsavedCfg()) { e.preventDefault(); e.returnValue = ""; } });
+function setView(v, mode, replace = false) {
   S.view = v;
   if (mode && mode !== S.mode) { S.mode = mode; S.day = null; S.det = null; }
   ["resumen", "bot", "crear", "historial", "ajustes"].forEach((x) => ($("#v-" + x).hidden = x !== v));
   renderNav();
-  if (v === "crear" && S.cb) history.replaceState(null, "", `#crear/${S.cb.id}`);
-  else history.replaceState(null, "", v === "bot" ? `#${S.mode}` : `#${v}`);
+  goHash(v === "crear" && S.cb ? `#crear/${S.cb.id}` : v === "bot" ? `#${S.mode}` : `#${v}`, replace);
   window.scrollTo(0, 0);
   refresh(true);
 }
@@ -701,7 +726,10 @@ function renderNav() {
 $("#nav").addEventListener("click", (e) => {
   const b = e.target.closest("button[data-v]");
   if (!b) return;
-  if (b.dataset.v === "crear") S.cb = null;
+  if (b.dataset.v === "crear" && S.cb) {  // con cambios a medias: se vuelve a ellos; si ya se está ahí, se pregunta
+    if (!unsavedCb() || (S.view === "crear" && confirm(LOSE))) S.cb = null;
+    else if (S.view === "crear") return;
+  }
   setView(b.dataset.v, b.dataset.m);
 });
 $("#dPrev").onclick = () => { const i = S.det.days.indexOf(S.det.day); if (i > 0) { S.day = S.det.days[i - 1]; loadDetail(); } };
@@ -710,22 +738,46 @@ $("#btnNotify").onclick = toggleNotify;
 $("#togNotify").onclick = toggleNotify;
 $("#btnCloseAll").onclick = async () => {
   if (!confirm("¿Vender ya las posiciones abiertas de TODOS los bots y pausarlos?\n\nPara que vuelvan a operar, actívalos en Ajustes.")) return;
-  await Promise.all(allModes().map((m) => post(`/api/control?mode=${m}`, { action: "flatten" })));
-  toast("Hecho: posiciones cerradas (si había) y bots en pausa.");
+  const res = await Promise.all(S.ov.bots.map(async (b) => {
+    try { return { b, ...(await sellResult(b.mode, await post(`/api/control?mode=${b.mode}`, { action: "flatten" }))) }; }
+    catch (err) { return { b, bad: true, text: `no se pudo pedir (${err.message})` }; }
+  }));
+  const sold = res.filter((r) => r.sold), bad = res.filter((r) => r.bad);
+  if (bad.length) toast(`NO se ha vendido todo. ${bad.map((r) => `${r.b.name}: ${r.text}`).join(" · ")}. ${sold.length ? `Sí se vendió: ${sold.map((r) => r.b.name).join(", ")}.` : ""}`, 30000, true);
+  else toast(sold.length ? `Vendido: ${sold.map((r) => r.b.name).join(", ")}. Bots en pausa.` : "No había posiciones abiertas. Bots en pausa.", 8000);
   refresh(true);
 };
+// Qué pasó de verdad con una venta pedida desde el panel (espera la respuesta del programa hasta 60 s)
+async function sellResult(mode, r) {
+  if (r.sale === "nada") return { text: "no tenía posición" };
+  if (r.sale === "parado") return { bad: true, text: "el programa está parado y no puede vender: arráncalo o vende en Alpaca" };
+  if (r.sale === "cerrado") return { bad: true, text: "el mercado está cerrado: no se puede vender hasta que abra" };
+  toast("Vendiendo… esperando la respuesta de Alpaca", 60000);
+  for (let i = 0; i < 60; i++) {
+    await new Promise((ok) => setTimeout(ok, 1000));
+    let c = null;
+    try { c = await api(`/api/control/${mode}/${r.command}`); } catch (e) { continue; }
+    if (!c.done) continue;
+    if (c.result === "closed") return { sold: true, text: "vendido" };
+    if (c.result === "no open position") return { text: "no tenía posición" };
+    if (c.result && c.result.startsWith("market closed")) return { bad: true, text: "el mercado está cerrado: no se puede vender hasta que abra" };
+    return { bad: true, text: "la venta no ha entrado: míralo en Alpaca" };
+  }
+  return { bad: true, text: "el programa no ha contestado en 60 s: míralo en Alpaca" };
+}
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-go],[data-close],[data-pause],[data-resume],[data-set],[data-cap],[data-cf-open]");
   if (!el) return;
   e.preventDefault();
   const ds = el.dataset;
   if (ds.go) return setView("bot", ds.go);
-  if (ds.cfOpen) return openEditor(ds.cfOpen);
+  if (ds.cfOpen) { if (!unsavedCfg() || confirm(LOSE)) openEditor(ds.cfOpen); return; }
+  try {
   if (ds.close) {
     if (!confirm(`¿Vender ya la posición de ${ds.bot}?`)) return;
     el.disabled = true;
-    await post(`/api/control?mode=${ds.close}`, { action: "close", bot: ds.bot });
-    toast("Orden de venta enviada.");
+    const r = await sellResult(ds.close, await post(`/api/control?mode=${ds.close}`, { action: "close", bot: ds.bot }));
+    toast(r.bad ? `NO se ha vendido ${ds.bot}: ${r.text}.` : `${ds.bot}: ${r.text}.`, r.bad ? 30000 : 6000, !!r.bad);
   } else if (ds.pause) { await post(`/api/control?mode=${ds.pause}`, { action: "pause" }); toast("Bot en pausa."); }
   else if (ds.resume) { await post(`/api/control?mode=${ds.resume}`, { action: "resume" }); toast("Bot operando de nuevo."); }
   else if (ds.set === "paused") { await post(`/api/control?mode=${ds.mode}`, { action: ds.v === "true" ? "pause" : "resume" }); }
@@ -738,6 +790,7 @@ document.addEventListener("click", async (e) => {
     if (!confirm(`¿Cambiar el capital inicial a $${ds.cap}? Se aplica desde el día siguiente.`)) return;
     await post(`/api/desk?mode=${ds.mode}`, { capital: +ds.cap });
   }
+  } catch (err) { toast("No se pudo: " + err.message, 8000, true); }
   refresh(true);
 });
 
@@ -766,12 +819,17 @@ async function refresh(full = false) {
 
 function fromHash() {
   const h = location.hash.slice(1);
-  if (isBotMode(h)) { if (S.view !== "bot" || S.mode !== h) setView("bot", h); }
+  if (isBotMode(h)) { if (S.view !== "bot" || S.mode !== h) setView("bot", h, true); }
   else if (h.startsWith("crear/")) {
     const id = h.slice(6);
-    if (!S.cb || S.cb.id !== id) api(`/api/v2/custom/${id}`).then((b) => { S.view = null; openCb(b); setView("crear"); }).catch(() => setView("crear"));
-  } else if (["historial", "ajustes", "resumen", "crear"].includes(h)) { if (S.view !== h) { if (h === "crear") S.cb = null; setView(h); } }
-  else if (!S.ov) setView("resumen");
+    if (!S.cb || S.cb.id !== id) api(`/api/v2/custom/${id}`).then((b) => { S.view = null; openCb(b); setView("crear", null, true); }).catch(() => setView("crear", null, true));
+    else if (S.view !== "crear") setView("crear", null, true);
+  } else if (h === "crear") {
+    if (unsavedCb() && S.view === "crear") { if (!confirm(LOSE)) return history.pushState(null, "", `#crear/${S.cb.id}`); S.cb = null; }
+    else if (!unsavedCb()) S.cb = null;
+    setView("crear", null, true);
+  } else if (["historial", "ajustes", "resumen"].includes(h)) { if (S.view !== h) setView(h, null, true); }
+  else if (!S.view) setView("resumen", null, true);
 }
 window.addEventListener("hashchange", fromHash);
 

@@ -98,6 +98,11 @@ REASONS = {"End of day": "cierre del día", "Stop loss": "stop de pérdida", "Em
            "Breakeven stop": "stop a precio de compra", "Partial take profit": "venta parcial con ganancia"}
 
 
+COMMAND_RESULTS = {"no open position": "no tenía ninguna posición abierta", "closed": "vendido",
+                   "market closed: nothing could be sent": "el mercado está cerrado: no se ha podido vender nada",
+                   "sell failed, retrying": "la venta no ha entrado: míralo en Alpaca"}
+
+
 def fmt_time(t: datetime) -> str:
     t = t.astimezone(config.ET)
     return f"{DAYS[t.weekday()]} {t.day}/{t.month} · {t.strftime('%H:%M:%S')} (Nueva York)"
@@ -248,7 +253,8 @@ class CommandListener(threading.Thread):
                 for name, store in bots:
                     store.update_desk({"paused": True})
                     store.push_command("flatten", src="telegram")
-                reply = "🧯 Vendiendo todo lo abierto y pausando los bots. /reanudar para volver a operar."
+                reply = ("🧯 Bots en pausa. Pido vender lo abierto: cada bot te dirá ahora cómo ha quedado. "
+                         "/reanudar para volver a operar.")
             else:
                 reply = "¿Seguro? Esto vende ya todo lo abierto y pausa los bots. Para confirmarlo escribe: <b>/cerrar si</b>"
         elif cmd in ("ayuda", "start", "help", "menu"):

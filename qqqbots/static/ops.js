@@ -37,8 +37,13 @@ async function renderOps() {
 $("#ops").addEventListener("change", async (e) => {
   const el = e.target.closest("[data-risk]");
   if (!el) return;
-  try { await post("/api/v2/risk", { [el.dataset.risk]: Math.max(0, parseFloat(el.value) || 0) }); toast("Límite guardado."); }
-  catch (err) { toast("No se pudo guardar: " + err.message); }
+  const key = el.dataset.risk, raw = el.value.trim(), v = raw === "" ? null : Number(raw);
+  if (v === null || !isFinite(v) || v < 0) toast("No se ha cambiado: escribe un número igual o mayor que 0. Para quitar el límite, escribe 0.", 8000, true);
+  else if (v === 0 && +el.defaultValue > 0 && !confirm("¿Quitar este límite? Con 0 no hay ninguna protección de ese tipo para toda la cuenta.")) toast("Se mantiene el límite.");
+  else {
+    try { await post("/api/v2/risk", { [key]: v }); toast(v ? "Límite guardado." : "Guardado: sin límite."); }
+    catch (err) { toast("No se pudo guardar: " + err.message, 8000, true); }
+  }
   renderOps();
 });
 $("#ops").addEventListener("click", async (e) => {

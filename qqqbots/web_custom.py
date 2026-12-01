@@ -29,6 +29,11 @@ EXPORT_FORMAT = "paper-desk-bot"
 GALLERY = config.ROOT / "comunidad" / "bots"
 
 
+def check_capital(v) -> float:
+    from .web import check_capital as f
+    return f(v)
+
+
 def gallery() -> list[dict]:
     """Bots compartidos en comunidad/bots/*.paperdesk.json (los que no se puedan leer se saltan)."""
     import json as _json
@@ -53,6 +58,18 @@ def _plugins() -> list:
         return plugins.catalog()
     except Exception:  # noqa: BLE001
         return []
+
+
+def clean_rules(rules) -> dict:
+    """CR.validate, pero un texto o un JSON con otra forma da un 400 claro en vez de un error interno."""
+    if not isinstance(rules, dict):
+        raise HTTPException(400, "Las reglas no tienen el formato correcto.")
+    try:
+        return CR.validate(rules)
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "Las reglas no tienen el formato correcto.") from None
 
 
 def _events_summary() -> dict:
@@ -136,6 +153,7 @@ def register(app: FastAPI, st) -> None:
     def save(bot_id: str, body: dict = Body(...)):
         b = _bot(bot_id)
         patch = {}
+        cap = check_capital(body["capital"]) if "capital" in body else None  # antes de guardar nada
         if "name" in body:
             name = str(body["name"]).strip()[:40]
             if name:
@@ -143,7 +161,7 @@ def register(app: FastAPI, st) -> None:
         if body.get("color") in CB.PALETTE:
             patch["color"] = body["color"]
         if "rules" in body:
-            new = CR.validate(body["rules"])
+            new = clean_rules(body["rules"])
             if b.get("open_position") or (st(bot_id).statuses().get(b["name"], {}) or {}).get("position"):
                 if new["und"] != CR.validate(b["rules"])["und"] or new["leverage"] != CR.validate(b["rules"])["leverage"]:
                     raise HTTPException(409, "No se puede cambiar el índice ni el ETF con una operación abierta.")
@@ -153,7 +171,7 @@ def register(app: FastAPI, st) -> None:
         s = st(bot_id)
         desk = {}
         if "capital" in body:
-            desk["capital"] = float(body["capital"])
+            desk["capital"] = cap
         if "compound" in body:
             desk["compound"] = bool(body["compound"])
         if "signals_only" in body and bool(body["signals_only"]) != s.get_desk().signals_only:
@@ -176,13 +194,13 @@ def register(app: FastAPI, st) -> None:
         from . import lab
         from .costs import Costs
         b = _bot(bot_id)
-        rules = CR.validate(body.get("rules") or b["rules"])
+        rules = clean_rules(body.get("rules") or b["rules"])
         if rules.get("source") == "webhook":
             raise HTTPException(400, "Este bot recibe sus decisiones de TradingView: simula la estrategia en TradingView.")
         model = lab.costs_model(body)
         costs = Costs(model)
         ds = st(bot_id).get_desk()
-        capital = float(body.get("capital") or ds.capital)
+        capital = check_capital(body["capital"]) if body.get("capital") is not None else float(ds.capital)
         compound = bool(body.get("compound", ds.compound))
         q, etf, bull, bear, dd = _lab(rules)
         start, end = lab.period_dates(sorted(q), body.get("period"), "1y")
@@ -204,7 +222,7 @@ def register(app: FastAPI, st) -> None:
         from . import lab
         from .costs import Costs
         b = _bot(bot_id)
-        rules = CR.validate(body.get("rules") or b["rules"])
+        rules = clean_rules(body.get("rules") or b["rules"])
         q, etf, bull, bear, dd = _lab(rules)
         try:
             day = _date.fromisoformat(str(body.get("day")))
@@ -224,7 +242,7 @@ def register(app: FastAPI, st) -> None:
         from . import lab
         from .costs import Costs
         b = _bot(bot_id)
-        rules = CR.validate(body.get("rules") or b["rules"])
+        rules = clean_rules(body.get("rules") or b["rules"])
         costs = Costs(lab.costs_model(body))
         q, etf, bull, bear, dd = _lab(rules)
         start, end = lab.period_dates(sorted(q), body.get("period"), "3y")

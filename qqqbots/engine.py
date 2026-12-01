@@ -75,13 +75,19 @@ def risk_settings(system: Store) -> dict:
 
 
 def save_risk(system: Store, patch: dict) -> dict:
+    """Guarda los límites. Un valor vacío, negativo o que no es un número se rechaza (ValueError): nunca apaga un límite
+    sin querer. Para quitarlo hay que poner 0."""
+    import math
     cur = risk_settings(system)
     for k in ("max_daily_loss", "max_exposure"):
         if k in patch:
             try:
-                cur[k] = max(0.0, min(1e7, float(patch[k] or 0)))
+                v = float(patch[k])
             except (TypeError, ValueError):
-                pass
+                v = math.nan
+            if isinstance(patch[k], bool) or not math.isfinite(v) or v < 0:
+                raise ValueError("El límite tiene que ser un número igual o mayor que 0 (0 = sin límite). No se ha cambiado.")
+            cur[k] = min(1e7, v)
     if "server_stops" in patch:
         cur["server_stops"] = bool(patch["server_stops"])
     system.set_meta("risk", json.dumps(cur))

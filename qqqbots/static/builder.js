@@ -179,9 +179,25 @@ async function renderCrear() {
   };
   $("#cbCreate").onclick = async () => {
     const tpl = (document.querySelector("input[name=tpl]:checked") || {}).value || "blank";
-    const b = await post("/api/v2/custom", { name: $("#cbNewName").value, template: tpl, und: $("#cbNewUnd").value });
-    openCb(b);
+    try { openCb(await post("/api/v2/custom", { name: $("#cbNewName").value, template: tpl, und: $("#cbNewUnd").value })); }
+    catch (err) { toast("No se pudo crear: " + err.message, 8000, true); }
   };
+}
+const cbSaved = (data) => ({ name: data.name, color: data.color, rules: data.rules, capital: data.capital, compound: data.compound, signals_only: !!data.signals_only });
+function cbDirty() { return !!S.cb && JSON.stringify(cbSaved(S.cb.data)) !== JSON.stringify(S.cb.draft); }
+// números que el programa ha ajustado al guardar (fuera de sus límites): se dicen, no se cambian en silencio
+function cbAdjusted(sent, got, path = "") {
+  const out = [];
+  for (const k of Object.keys(sent || {})) {
+    const a = sent[k], b = (got || {})[k];
+    if (a && typeof a === "object") out.push(...cbAdjusted(a, b, `${path}${k}.`));
+    else if (typeof a === "number" && typeof b === "number" && Math.abs(a - b) > 1e-9) out.push({ path: path + k, from: a, to: b });
+  }
+  return out;
+}
+function cbFieldLabel(path) {
+  const el = document.querySelector(`#crEditor [data-cb-set="rules.${path}"]`), row = el && el.closest(".cfrow"), b = row && row.querySelector("b");
+  return { label: b ? b.textContent : path, pct: !!(el && el.dataset.pct) };
 }
 function openCb(b) {
   S.cb = { id: b.id, data: b, draft: { name: b.name, color: b.color, rules: clone(b.rules), capital: b.capital, compound: b.compound, signals_only: !!b.signals_only } };
@@ -190,7 +206,7 @@ function openCb(b) {
   S.replay = null;
   S.wf = null;
   wfLoadParams(b.id);
-  history.replaceState(null, "", `#crear/${b.id}`);
+  goHash(`#crear/${b.id}`);
   renderCrear();
   window.scrollTo(0, 0);
 }
@@ -278,8 +294,7 @@ const togRow = (label, help, path, v) => `<div class="cfrow"><div class="cflab">
 
 function renderCbEditor() {
   const { data, draft } = S.cb, r = draft.rules, cat = S.cat;
-  const saved = { name: data.name, color: data.color, rules: data.rules, capital: data.capital, compound: data.compound, signals_only: !!data.signals_only };
-  const dirty = JSON.stringify(saved) !== JSON.stringify(draft);
+  const dirty = cbDirty();
   const pairs = cat.underlyings[r.und].pairs;
   const cur = pairs.find((p) => p.value === r.leverage) || pairs[0];
   const pair = cur.label.replace(/^\dx · /, "").replace(" (solo compras)", "").split(" / ");
@@ -452,7 +467,7 @@ $("#crEditor").addEventListener("change", (e) => {
     if (/\.(left|right)$/.test(t.dataset.cbKind)) fixRight(getAt(d, t.dataset.cbKind.replace(/\.(left|right)$/, "")));
   } else if (t.dataset.cbSet) {
     let v = t.value;
-    if (t.dataset.num) { v = parseFloat(v); if (isNaN(v)) v = 0; if (t.min !== "") v = Math.max(+t.min, v); if (t.max !== "") v = Math.min(+t.max, v); }
+    if (t.dataset.num) { v = typedNumber(t); if (v === null) return renderCbEditor(); }
     if (t.dataset.pct) v = Math.round(v * 100) / 10000;
     setAt(d, t.dataset.cbSet, v);
     if (t.dataset.cbSet === "rules.und") d.rules.leverage = S.cat.underlyings[v].pairs[0].value;
@@ -526,11 +541,17 @@ $("#crEditor").addEventListener("click", async (e) => {
   else if (ds.cbSave !== undefined) {
     try {
       const b = await post(`/api/v2/custom/${S.cb.id}`, { name: d.name, color: d.color, rules: d.rules, capital: d.capital, compound: d.compound, signals_only: d.signals_only });
+      const adj = cbAdjusted(d.rules, b.rules).map((x) => {
+        const f = cbFieldLabel(x.path), n = (v) => (f.pct ? `${+(v * 100).toFixed(2)} %` : `${v}`);
+        return `${f.label}: ${n(x.from)} → ${n(x.to)}`;
+      });
       const sim = S.cbSim;
       openCb(b);
       S.cbSim = sim;
-      toast("Guardado." + (b.active ? " El bot aplica las reglas nuevas desde la próxima comprobación." : ""));
-    } catch (err) { toast("No se pudo guardar: " + err.message); }
+      const live = b.active ? " El bot aplica las reglas nuevas desde la próxima comprobación." : "";
+      if (adj.length) toast(`Guardado, pero he ajustado valores que no estaban permitidos. ${adj.slice(0, 4).join(" · ")}.${live}`, 12000, true);
+      else toast("Guardado." + live);
+    } catch (err) { toast("No se pudo guardar: " + err.message, 8000, true); }
     return;
   } else if (ds.cbPeriod) S.cbPeriod = ds.cbPeriod;
   else if (ds.cbCosts) S.cbCosts = ds.cbCosts;
@@ -545,7 +566,7 @@ $("#crEditor").addEventListener("click", async (e) => {
     try { S.cbSim = await post(`/api/v2/custom/${S.cb.id}/simulate`, { rules: d.rules, period: S.cbPeriod, capital: d.capital, compound: d.compound, costs: S.cbCosts }); }
     catch (err) { S.cbSim = { error: "No se pudo simular: " + err.message }; }
     if (S.cbSim.saved_rules) S.cb.data = await api(`/api/v2/custom/${S.cb.id}`);
-  } else if (ds.cbBack !== undefined) { S.cb = null; history.replaceState(null, "", "#crear"); return renderCrear(); }
+  } else if (ds.cbBack !== undefined) { if (cbDirty() && !confirm(LOSE)) return; S.cb = null; goHash("#crear"); return renderCrear(); }
   renderCbEditor();
 });
 // acciones de la lista y de la cabecera del editor
@@ -572,6 +593,7 @@ document.addEventListener("click", async (e) => {
       if (S.cb && S.cb.id === b.id) { S.cb.data = b; renderCbEditor(); } else renderCrear();
       refresh();
     } else if (ds.cbDup) {
+      if (cbDirty() && !confirm(LOSE)) return;
       openCb(await post(`/api/v2/custom/${ds.cbDup}/duplicate`, {}));
       toast("Copia creada (apagada).");
     } else if (ds.cbDel) {

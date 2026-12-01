@@ -118,6 +118,10 @@ class Store:
     def pending_commands(self) -> list[dict]:
         return [dict(r) for r in self.conn().execute("SELECT * FROM commands WHERE done=0 ORDER BY id")]
 
+    def command(self, cid: int) -> dict | None:
+        r = self.conn().execute("SELECT * FROM commands WHERE id=?", (cid,)).fetchone()
+        return dict(r) if r else None
+
     def finish_command(self, cid: int, result: str) -> None:
         with self.conn() as c:
             c.execute("UPDATE commands SET done=1, result=? WHERE id=?", (result, cid))

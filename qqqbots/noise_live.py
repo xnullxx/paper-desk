@@ -218,7 +218,7 @@ class NoiseTrader:
                     self._place_server_stop(self.cfg, None)
                 log.info("%s: recuperada posición %s× %s", self.name, fmt_qty(qty), tr["contract"])
             elif qty > 0:
-                self.alert(f"{self.name}: {fmt_qty(qty)} {tr['contract']} from {tr['day']} still held at Alpaca. Check it.")
+                self.alert(f"{self.name}: {fmt_qty(qty)} {tr['contract']} del {tr['day']} siguen en Alpaca. Revísalo.")
             else:
                 self.store.close_trade(tr["id"], {"exit_reason": "Reconciled (no position at broker)", "pnl": 0.0,
                                                   "pnl_pct": 0.0, "sell_time": datetime.now(config.ET).isoformat()})
@@ -343,7 +343,7 @@ class NoiseTrader:
         try:
             fill = self.ob.buy(sym, qty, bid, ask)
         except Exception as e:  # noqa: BLE001
-            self.alert(f"{self.name}: buy order for {sym} was rejected ({str(e)[:150]}).", now)
+            self.alert(f"{self.name}: Alpaca rechazó la compra de {sym} ({str(e)[:150]}).", now)
             self._log(now, label, side, "order error")
             return
         if not fill:
@@ -431,7 +431,7 @@ class NoiseTrader:
         if not fill:
             if not self._sell_alerted:
                 self._sell_alerted = True
-                self.alert(f"{self.name}: could not sell {fmt_qty(p['qty'])} {p['etf']} ({reason}). Retrying.", now)
+                self.alert(f"{self.name}: no pude vender {fmt_qty(p['qty'])} {p['etf']} ({tg.REASONS.get(reason, reason)}). Lo vuelvo a intentar.", now)
             return False
         price, order_id = fill
         self._record_close(p, price, order_id, reason, now, bid, ask)
@@ -469,8 +469,8 @@ class NoiseTrader:
         except Exception as e:  # noqa: BLE001
             if not self._stop_alerted:
                 self._stop_alerted = True
-                self.alert(f"{self.name}: Alpaca did not accept the protective stop order ({str(e)[:120]}). "
-                           "The program keeps watching the stop itself.", now)
+                self.alert(f"{self.name}: Alpaca no aceptó la orden de stop ({str(e)[:120]}). "
+                           "El programa sigue vigilando el stop.", now)
 
     def flatten(self, reason: str, now: datetime) -> None:
         if self.position:
@@ -490,7 +490,7 @@ class NoiseTrader:
                 result = f"unknown command {c['cmd']}"
             self.store.finish_command(c["id"], result)
             self.store.event("desk", "cmd", f"{c['cmd']} ({c['src']}): {result}", now)
-            self.tg.send(f"🧯 <b>{tg.html.escape(c['cmd'])}</b>: {tg.html.escape(result)}")
+            self.tg.send(f"🧯 <b>{tg.html.escape(self.name)}</b>: {tg.html.escape(tg.COMMAND_RESULTS.get(result, result))}")
 
     # ------------------------------------------------------------------ vigilancia y estado
     def reconcile(self) -> None:
@@ -501,8 +501,8 @@ class NoiseTrader:
         mine = {self.position["etf"]: self.position["qty"]} if self.position else {}
         for sym in set(held) | set(mine):
             if abs(held.get(sym, 0) - mine.get(sym, 0)) > 1e-4:
-                self.alert(f"{self.name}: position mismatch on {sym}: Alpaca has {held.get(sym, 0):g}, "
-                           f"the bot thinks {mine.get(sym, 0):g}. Check it in Alpaca.")
+                self.alert(f"{self.name}: no cuadra la posición de {sym}: en Alpaca hay {held.get(sym, 0):g} y el bot "
+                           f"cree que {mine.get(sym, 0):g}. Revísalo en Alpaca.")
 
     def today_stats(self, day: date | None = None) -> dict:
         d = (day or self.day or datetime.now(config.ET).date()).isoformat()
@@ -549,9 +549,9 @@ class NoiseTrader:
     def summary(self, now: datetime) -> None:
         st = self.today_stats(now.date())
         eq = self.equity()
-        self.tg.send(f"📊 <b>{self.name}</b> today: {st['trades']} trade(s) · <b>{tg.money(st['pnl'])}</b>\n"
-                     f"Capital for the next session: <b>${eq:,.2f}</b>"
-                     + (" (reinvesting)" if self.ds.compound else ""))
+        self.tg.send(f"📊 <b>{self.name}</b> hoy: {st['trades']} {'operación' if st['trades'] == 1 else 'operaciones'} · <b>{tg.money(st['pnl'])}</b>\n"
+                     f"Capital para la próxima sesión: <b>${eq:,.2f}</b>"
+                     + (" (reinvierte)" if self.ds.compound else ""))
 
 
 def _vwap(bars) -> float | None:
