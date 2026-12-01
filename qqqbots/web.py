@@ -17,7 +17,7 @@ from .store import Store
 STATIC = Path(__file__).parent / "static"
 # en la demo no se toca nada de fuera: ni cuentas, ni el arranque de Windows, ni la red
 DEMO_OFF = ("/api/v2/setup", "/api/v2/alerts", "/api/v2/remote", "/api/v2/autostart", "/api/v2/backups", "/api/v2/backup", "/api/v2/hook", "/api/v2/events",
-            "/api/v2/reports/send", "/api/v2/demo", "/api/v2/update", "/api/v2/broker")
+            "/api/v2/reports/send", "/api/v2/demo", "/api/v2/update", "/api/v2/broker", "/api/v2/secure", "/api/v2/shutdown")
 
 
 def is_bot_mode(mode: str | None) -> bool:
@@ -81,11 +81,12 @@ def create_app() -> FastAPI:
         if path.startswith("/api/v2/hook/") and request.method == "POST":
             return await call_next(request)  # señales de TradingView: llegan de fuera y exigen la clave secreta
         client = request.client.host if request.client else ""
-        if remote.is_local(client):
+        via = remote.via_secure(request)  # por Tailscale (https): siempre con el código
+        if remote.is_local(client) and not via:
             if host not in ("127.0.0.1", "localhost", "::1"):
                 return Response("Host no permitido", status_code=403)
         else:
-            if not (config.REMOTE_ACCESS and config.PANEL_TOKEN):
+            if not (config.PANEL_TOKEN and (via or config.REMOTE_ACCESS)):
                 return Response("Acceso desde otros dispositivos desactivado (Ajustes del panel)", status_code=403)
             if not remote.token_ok(request.cookies.get(remote.COOKIE)) and path != "/login":
                 from fastapi.responses import HTMLResponse
@@ -148,15 +149,18 @@ def create_app() -> FastAPI:
     register_risk(app, st)
     from .web_more import register as register_more
     register_more(app, st)
+    from .web_system import register as register_system
+    register_system(app, st)
+    from .brokers import register as register_brokers
+    register_brokers(app, st)
 
     @app.get("/login")
     def login_get(request: Request, t: str | None = None):
         from fastapi.responses import HTMLResponse, RedirectResponse
-        client = request.client.host if request.client else ""
-        if remote.is_local(client) or remote.token_ok(request.cookies.get(remote.COOKIE)):
+        if remote.local_request(request) or remote.token_ok(request.cookies.get(remote.COOKIE)):
             return RedirectResponse("/", status_code=303)
         if t:
-            return _login(client, t)
+            return _login(request, t)
         return HTMLResponse(remote.login_page())
 
     @app.post("/login")
@@ -164,17 +168,18 @@ def create_app() -> FastAPI:
         from urllib.parse import parse_qs
         body = (await request.body())[:2000].decode("utf-8", "replace")
         t = (parse_qs(body).get("t") or [""])[0]
-        return _login(request.client.host if request.client else "", t)
+        return _login(request, t)
 
-    def _login(client: str, t: str):
+    def _login(request: Request, t: str):
         from fastapi.responses import HTMLResponse, RedirectResponse
+        client = remote.who(request)
         if remote.throttled(client):
             return HTMLResponse(remote.login_page("Demasiados intentos. Espera unos minutos."), status_code=429)
         if not remote.token_ok(t.strip()):
             remote.failed(client)
             return HTMLResponse(remote.login_page("Código incorrecto."), status_code=401)
         r = RedirectResponse("/", status_code=303)
-        r.set_cookie(remote.COOKIE, config.PANEL_TOKEN, max_age=30 * 86400, httponly=True, samesite="strict", path="/")
+        r.set_cookie(remote.COOKIE, config.PANEL_TOKEN, max_age=30 * 86400, httponly=True, samesite="strict", path="/", secure=remote.via_secure(request))
         return r
 
     @app.get("/sw.js")

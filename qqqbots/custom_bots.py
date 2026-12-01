@@ -497,11 +497,18 @@ class CustomTrader(NoiseTrader):
         if p and p.get("stop_order") and self._cancel_server_stop(p):
             self._place_server_stop(self.cfg, now)
 
+    def _part(self, p: dict, frac: float) -> float:
+        part = CR.partial_qty(p["qty"], frac, p["bid"])
+        if getattr(self.ob, "whole_shares", False):
+            part = float(int(part))
+            return part if part and p["qty"] - part >= 1 else 0.0
+        return part
+
     def _partial(self, rules: dict, now: datetime) -> None:
         """Vende una parte con ganancia: la operación se parte en dos (la vendida, cerrada, y el resto, abierta)."""
         p = self.position
         pr = rules["protect"]
-        part = CR.partial_qty(p["qty"], pr["partial_frac"], p["bid"])
+        part = self._part(p, pr["partial_frac"])
         if not part:
             p["partial_done"] = True
             return
@@ -510,7 +517,7 @@ class CustomTrader(NoiseTrader):
         bid, ask = p["bid"], p["ask"] or p["bid"]
         if not self._release_orders(p, now, bid, ask):
             return
-        part = CR.partial_qty(p["qty"], pr["partial_frac"], p["bid"])  # la orden límite pudo vender algo mientras tanto
+        part = self._part(p, pr["partial_frac"])  # la orden límite pudo vender algo mientras tanto
         if not part:
             p["partial_done"] = True
             return

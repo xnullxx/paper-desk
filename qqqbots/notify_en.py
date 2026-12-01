@@ -24,6 +24,10 @@ def _r(pat: str, rep) -> tuple:
 
 _reasons = "|".join(sorted(map(re.escape, REASONS), key=len, reverse=True))
 RULES = [
+    _r(r"La actualización a la versión (\S+) no funciona en este ordenador: he vuelto a la (\S+)\.", r"The update to version \1 doesn't work on this computer: I've gone back to \2."),
+    _r(r"La versión (\S+) se caía al arrancar: he vuelto a la (\S+)\.", r"Version \1 crashed on start: I've gone back to \2."),
+    _r(r"Conectado a la cuenta nueva\.", "Connected to the new account."),
+    _r(r"Tu panel de Paper Desk:", "Your Paper Desk panel:"), _r(r"Abre Tailscale en el móvil y entra con tu código de acceso\.", "Open Tailscale on your phone and enter with your access code."),
     _r(r"la orden límite no llegó a entrar", "the limit order didn't fill"),
     _r(r"el stop puesto en Alpaca vendió (\S+) (\S+) a (\S+) con el programa apagado", r"the stop left at Alpaca sold \1 \2 at \3 while the program was off"),
     _r(r"la orden límite vendió (\S+) (\S+) a (\S+) con el programa apagado", r"the limit order sold \1 \2 at \3 while the program was off"),

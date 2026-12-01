@@ -10,7 +10,7 @@ S.setSec = isSec(localStorage.getItem("pd_setsec")) ? localStorage.getItem("pd_s
 // [sección, fila (data-s), título, otras palabras para encontrarlo]
 const SETS = [
   ["conexiones", "alpaca", "Alpaca", "claves api key cuenta paper broker secreto"], ["conexiones", "telegram", "Telegram", "token bot chat mensajes movil"],
-  ["conexiones", "fred", "Calendario de eventos", "fred ipc empleo resultados inflacion earnings cpi jobs"],
+  ["conexiones", "broker", "Bróker", "tradier simulado local ordenes cuenta broker"], ["conexiones", "fred", "Calendario de eventos", "fred ipc empleo resultados inflacion earnings cpi jobs"],
   ["bots", "bot-paused", "Operando", "pausa pausar reanudar parar bots pause"], ["bots", "bot-compound", "Reinvertir ganancias", "interes compuesto compound"],
   ["bots", "bot-signals", "Solo avisar (no operar)", "señales virtual signals"], ["bots", "bot-capital", "Capital inicial", "dinero invertir money"],
   ["bots", "bot-strategy", "Estrategia", "configurar reglas stop horas simular rules"],
@@ -20,9 +20,9 @@ const SETS = [
   ["avisos", "browser", "Avisos en este navegador", "sonido notificaciones ventana sound"], ["avisos", "discord", "Discord", "webhook canal"],
   ["avisos", "push", "Avisos push en el móvil", "ntfy telefono notificacion sin telegram phone"], ["avisos", "email", "Correo", "smtp gmail mail email"], ["avisos", "reports", "Informes", "semanal mensual resumen weekly monthly"],
   ["avisos", "tgcmds", "Desde Telegram", "comandos estado pausa cerrar commands"],
-  ["programa", "state", "Estado", "parado marcha version supervisor engine status"], ["programa", "autostart", "Arrancar solo al encender el ordenador", "inicio windows automatico supervisor startup"],
+  ["programa", "state", "Estado", "parado marcha version supervisor engine status"], ["programa", "update", "Actualizar", "version nueva actualizacion volver anterior rollback upgrade"], ["programa", "quit", "Cerrar Paper Desk", "apagar parar salir cerrar programa quit stop"], ["programa", "autostart", "Arrancar solo al encender el ordenador", "inicio windows automatico supervisor startup"],
   ["programa", "backups", "Copias de seguridad", "backup restaurar guardar recuperar restore"], ["programa", "logs", "Registro del programa", "log errores fallos"],
-  ["movil", "remote", "Abrir el panel desde el móvil (misma Wi-Fi)", "telefono wifi codigo acceso remoto tailscale vpn phone"],
+  ["movil", "secure", "Acceso seguro con Tailscale", "fuera de casa https cifrado vpn remoto internet secure"], ["movil", "remote", "Abrir el panel desde el móvil (misma Wi-Fi)", "telefono wifi codigo acceso remoto tailscale vpn phone"],
   ["apariencia", "theme", "Tema", "oscuro claro color dark light"], ["apariencia", "tz", "Hora que se enseña", "zona horaria local nueva york time zone"], ["avisos", "notifylang", "Idioma de los avisos", "ingles español telegram informes english"], ["apariencia", "lang", "Idioma", "ingles español english language"],
 ];
 
@@ -53,12 +53,12 @@ function showSec() {
 }
 async function renderSec() {
   const idle = (id) => !halfTyped($(id));
-  if (S.setSec === "conexiones" && idle("#conn")) await renderConn();
+  if (S.setSec === "conexiones") { if (idle("#conn")) await renderConn(); if (idle("#brokerCard")) await renderBroker(); }
   else if (S.setSec === "bots" && idle("#setGrid")) renderSetBots();
   else if (S.setSec === "riesgo") { if (idle("#riskCard")) renderRisk(); await renderAlloc(); }
   else if (S.setSec === "avisos") { renderBrowserAlerts(); if (idle("#notifyCard")) await renderNotifyCard(); }
-  else if (S.setSec === "programa") await renderSys();
-  else if (S.setSec === "movil") await renderRemoteCard();
+  else if (S.setSec === "programa") { await renderSys(); await renderUpdate(); }
+  else if (S.setSec === "movil") { await renderRemoteCard(); await renderSecure(); }
   else if (S.setSec === "apariencia") renderLook();
 }
 function goSec(sec, row) {

@@ -22,7 +22,7 @@ def log_file(cmd: str = "run"):
 
 def secrets() -> list[str]:
     vals = [config.ALPACA_SECRET_KEY, config.ALPACA_API_KEY, config.TELEGRAM_BOT_TOKEN, config.SMTP_PASSWORD,
-            config.DISCORD_WEBHOOK_URL, config.PANEL_TOKEN, config.FRED_API_KEY]
+            config.DISCORD_WEBHOOK_URL, config.PANEL_TOKEN, config.FRED_API_KEY, config.NTFY_TOPIC, config.TRADIER_TOKEN]
     return sorted((v for v in vals if v and len(v) >= 6), key=len, reverse=True)
 
 

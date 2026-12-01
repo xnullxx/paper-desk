@@ -1739,6 +1739,398 @@ os._exit(0)
             x = W.parse(" ".join(rnd.choice(bag) for _ in range(rnd.randint(1, 40))))
             self.assertEqual(CR.validate(x["rules"]), x["rules"])
 
+    # ------------------------------------------------------------------ actualizar, cerrar, acceso seguro y brókeres
+    @staticmethod
+    def _release(version, extra=None, drop=(), broken=False):
+        import hashlib
+        import io
+        import zipfile
+        files = {"qqqbots/__init__.py": f'__version__ = "{version}"\n', "qqqbots/__main__.py": "print(1)\n", "qqqbots/requirements.txt": "fastapi\n",
+                 "qqqbots/nuevo.py": "x = 1\n" if not broken else "def x(:\n", "README.md": "nuevo", ".env": "SECRETO=robado", "qqqbots_data/malo.db": "x", "privado/malo.json": "x", **(extra or {})}
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            for n, b in files.items():
+                if n not in drop:
+                    z.writestr("paper-desk/" + n, b)
+        data = buf.getvalue()
+        return data, f"{hashlib.sha256(data).hexdigest()}  paper-desk-{version}.zip\n"
+
+    def _prog(self):
+        """Una instalación de mentira en una carpeta temporal."""
+        import tempfile
+        from pathlib import Path
+        root = Path(tempfile.mkdtemp())
+        for n, b in {"qqqbots/__init__.py": '__version__ = "1.0.0"\n', "qqqbots/__main__.py": "print(0)\n", "qqqbots/viejo.py": "v = 1\n", "qqqbots/requirements.txt": "fastapi\r\n", ".env": "CLAVE=1\n",
+                     "qqqbots_data/noise.db": "datos", "privado/estrategias.json": "{}", "README.md": "viejo", "mio.txt": "mio", "qqqbots/__pycache__/a.pyc": "x"}.items():
+            (root / n).parent.mkdir(parents=True, exist_ok=True)
+            (root / n).write_bytes(b.encode())
+        return root
+
+    @staticmethod
+    def _tree(root):
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file() and "versiones" not in p.parts and "__pycache__" not in p.parts}
+
+    def test_update_with_backup_and_rollback(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from qqqbots import updater as U
+
+        root = self._prog()
+        before = self._tree(root)
+        data, sums = self._release("1.1.0")
+        rel = {"tag_name": "v1.1.0", "body": "Cosas nuevas", "published_at": "2026-12-01T00:00:00Z",
+               "assets": [{"name": "paper-desk-1.1.0.zip", "browser_download_url": "Z"}, {"name": "SHA256SUMS.txt", "browser_download_url": "S"}]}
+        net = {U.API: json_dumps(rel).encode(), "Z": data, "S": sums.encode()}
+        get = lambda u, limit=0: net[u]  # noqa: E731
+        U._state_file().unlink(missing_ok=True)
+        copies = []
+        with mock.patch.object(config, "ROOT", root):
+            info = U.check(get)
+            self.assertEqual((info["latest"], info["newer"], info["notes"]), ("1.1.0", True, "Cosas nuevas"))
+            backup = lambda **k: copies.append(k) or {"folder": "c"}  # noqa: E731
+            for bad in ({**net, "S": b"0" * 64 + b"  paper-desk-1.1.0.zip\n"}, {**net, "S": b"nada"}, {**net, "Z": data + b"x"}, {**net, "Z": b"no es un zip", "S": (__import__("hashlib").sha256(b"no es un zip").hexdigest() + "  paper-desk-1.1.0.zip").encode()}):
+                with self.assertRaises(U.UpdateError):
+                    U.apply(info, get=lambda u, limit=0: bad[u], backup=backup)
+            for kw in ({"broken": True}, {"drop": ("qqqbots/__main__.py",)}, {"extra": {"../../fuera.txt": "x"}}, {"extra": {"C:/x.txt": "x"}}):
+                d2, s2 = self._release("1.1.0", **kw)
+                with self.assertRaises(U.UpdateError, msg=str(kw)):
+                    U.apply(info, get=lambda u, limit=0: {"Z": d2, "S": s2.encode()}[u], backup=backup)
+            d3, _ = self._release("1.2.0")
+            with self.assertRaises(U.UpdateError):                             # dentro hay otra versión
+                import hashlib
+                U.apply(info, get=lambda u, limit=0: {"Z": d3, "S": f"{hashlib.sha256(d3).hexdigest()}  paper-desk-1.1.0.zip".encode()}[u], backup=backup)
+            self.assertEqual((self._tree(root), copies, U.state()), (before, [], {}))      # ningún fallo ha tocado nada
+            st = U.apply(info, get=get, backup=backup)
+            self.assertEqual((st["state"], st["pip"], len(copies)), ("puesta", False, 1))
+            now = self._tree(root)
+            self.assertEqual((now["README.md"], now["qqqbots/nuevo.py"].strip()), (b"nuevo", b"x = 1"))
+            self.assertNotIn("qqqbots/viejo.py", now)
+            for mine in (".env", "qqqbots_data/noise.db", "privado/estrategias.json", "mio.txt"):  # lo de la persona no se toca
+                self.assertEqual(now[mine], before[mine])
+            self.assertNotIn("qqqbots_data/malo.db", now)
+            ran = []
+            good = lambda cmd, **k: ran.append(cmd) or NS(returncode=0)  # noqa: E731
+            U.pre_start(good)
+            self.assertEqual((U.state()["state"], [c[-1] for c in ran]), ("prueba", ["selfcheck"]))
+            self.assertIsNone(U.pre_start(good))
+            self.assertFalse(U.crashed(500))                                   # lleva rato funcionando: no cuenta
+            self.assertFalse(U.crashed(5))
+            told = []
+            self.assertTrue(U.crashed(5, told.append))                         # la segunda caída al arrancar: vuelve sola
+            self.assertEqual((self._tree(root), U.state()["state"], len(told)), (before, "vuelta", 1))
+            self.assertIsNone(U.can_rollback())
+            with self.assertRaises(U.UpdateError):
+                U.rollback()
+            # si no carga, se deshace antes de arrancar; con dependencias nuevas las instala y luego vuelve a las de antes
+            d4, s4 = self._release("1.1.0", {"qqqbots/requirements.txt": "fastapi\notra\n"})
+            U.apply(info, get=lambda u, limit=0: {"Z": d4, "S": s4.encode()}[u], backup=backup)
+            self.assertTrue(U.state()["pip"])
+            ran.clear()
+            text = U.pre_start(lambda cmd, **k: ran.append(cmd) or NS(returncode=1 if cmd[-1] == "selfcheck" else 0), told.append)
+            self.assertIn("he vuelto a la 1.0.0", text)
+            self.assertEqual(self._tree(root), before)
+            self.assertEqual(["pip" in c for c in ran], [True, False, True])
+            # confirmada, se puede volver a mano
+            U.apply(info, get=get, backup=backup)
+            U.pre_start(good)
+            U.confirm()
+            self.assertEqual((U.state()["state"], U.can_rollback()["version"], U.crashed(5)), ("ok", "1.0.0", False))
+            self.assertEqual(U.rollback(), "1.0.0")
+            self.assertEqual(self._tree(root), before)
+            self.assertLessEqual(len(list((root / "versiones").iterdir())), U.KEEP_VERSIONS)
+            # un fallo a mitad de cambiar archivos lo deja todo como estaba
+            real, n = __import__("os").replace, [0]
+
+            def flaky(a, b):
+                n[0] += 1
+                if n[0] == 3:
+                    raise OSError("disco lleno")
+                return real(a, b)
+            with mock.patch.object(U.os, "replace", flaky), self.assertRaises(U.UpdateError):
+                U.apply(info, get=get, backup=backup, now=datetime(2030, 1, 1))
+            self.assertEqual(self._tree(root), before)
+            (root / ".git").mkdir()
+            with self.assertRaises(U.UpdateError):                             # un repositorio de git no se pisa nunca
+                U.apply(info, get=get, backup=backup)
+        for v in ("", "1", "x.y", "v1.2.3-beta"):
+            with self.assertRaises(U.UpdateError):
+                U.parse_version(v)
+        self.assertGreater(U.parse_version("v1.10"), U.parse_version("1.9.9"))
+        with self.assertRaises(U.UpdateError):
+            U._get("http://example.com/x.zip")
+        U._state_file().unlink(missing_ok=True)
+
+    def test_update_and_shutdown_need_quiet(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from fastapi import HTTPException
+
+        from qqqbots import updater as U
+        from qqqbots import web_system as W
+
+        here = NS(client=NS(host="127.0.0.1"), headers={"host": "127.0.0.1:8050"})
+        away = NS(client=NS(host="127.0.0.1"), headers={"host": "pc.tail1.ts.net"})
+        phone = NS(client=NS(host="192.168.1.9"), headers={"host": "192.168.1.5:8050"})
+        for path, args in (("/api/v2/update/check", ()), ("/api/v2/update/apply", ({},)), ("/api/v2/update/rollback", ()), ("/api/v2/shutdown", ({},)), ("/api/v2/secure", ({"on": True},)), ("/api/v2/secure/send", ())):
+            for who in (away, phone):
+                with self.assertRaises(HTTPException) as e:
+                    self.post[path](who, *args)
+                self.assertEqual(e.exception.status_code, 403)
+        exits = []
+        with mock.patch.object(W, "_exit_soon", exits.append), mock.patch.object(U, "apply", lambda info: exits.append("apply")), \
+                mock.patch.object(U, "check", lambda: {"current": "1.0.0", "latest": "9.0.0", "newer": True, "notes": "", "published": ""}):
+            with self.assertRaises(HTTPException):                             # solo la versión que se ha enseñado
+                self.post["/api/v2/update/apply"](here, {"version": "8.0.0"})
+            self.post["/api/v2/update/check"](here)
+            sysm = Store("system")
+            sysm.set_meta("health", json_dumps({"is_open": True}))
+            with self.assertRaises(HTTPException):
+                self.post["/api/v2/update/apply"](here, {"version": "9.0.0"})
+            sysm.set_meta("health", json_dumps({"is_open": False}))
+            with mock.patch("qqqbots.connections.open_positions", lambda st: ["noise"]):
+                for path, args in (("/api/v2/update/apply", ({"version": "9.0.0"},)), ("/api/v2/update/rollback", ()), ("/api/v2/shutdown", ({},))):
+                    with self.assertRaises(HTTPException) as e:
+                        self.post[path](here, *args)
+                    self.assertEqual(e.exception.status_code, 409)
+                self.assertEqual(exits, [])
+                self.post["/api/v2/shutdown"](here, {"force": True})
+            with mock.patch("qqqbots.connections.open_positions", lambda st: []):
+                self.assertFalse(self.post["/api/v2/update/apply"](here, {"version": "9.0.0"})["restarting"])
+            self.assertEqual(exits, [0, "apply"])
+            sysm.set_meta("health", "null")
+
+    def test_secure_access(self):
+        from unittest import mock
+
+        from qqqbots import remote
+        from qqqbots import secure as X
+        from qqqbots.web import create_app
+
+        up = json_dumps({"BackendState": "Running", "Self": {"DNSName": "Mi-PC.tail12ab.ts.net."}})
+        calls = []
+
+        def run(answers):
+            def f(args, timeout=15):
+                calls.append(args)
+                return answers.get(" ".join(args[:2]), (0, ""))
+            return f
+        found = lambda: "tailscale"  # noqa: E731
+        with self.assertRaises(X.SecureError):
+            X.enable(run({}), lambda: None)
+        with self.assertRaises(X.SecureError):
+            X.enable(run({"status --json": (0, json_dumps({"BackendState": "NeedsLogin"}))}), found)
+        with self.assertRaises(X.SecureError) as e:
+            X.enable(run({"status --json": (0, up), "serve --bg": (1, "enable it at https://login.tailscale.com/f/serve?node=abc now")}), found)
+        self.assertIn("https://login.tailscale.com/f/serve?node=abc", str(e.exception))
+        self.assertEqual(config.SECURE_HOST, "")
+        ok = {"status --json": (0, up), "serve --bg": (0, ""), "serve status": (0, f'{{"Proxy": "{X.target()}"}}')}
+        config.save_env({"PANEL_TOKEN": ""})
+        s = X.enable(run(ok), found)
+        self.assertEqual((s["on"], s["url"], config.SECURE_HOST), (True, "https://mi-pc.tail12ab.ts.net", "mi-pc.tail12ab.ts.net"))
+        self.assertTrue(config.PANEL_TOKEN)
+        # lo que llega por esa dirección viene de 127.0.0.1, pero siempre pide el código
+        app = create_app()
+        h = {"host": "mi-pc.tail12ab.ts.net"}
+        self.assertEqual(asgi_status(app, "GET", "/", h), 401)
+        self.assertEqual(asgi_status(app, "GET", "/api/v2/version", h), 401)
+        self.assertEqual(asgi_status(app, "GET", "/api/v2/version", {**h, "cookie": f"{remote.COOKIE}={config.PANEL_TOKEN}"}), 200)
+        self.assertEqual(asgi_status(app, "GET", "/api/v2/version", {**h, "cookie": f"{remote.COOKIE}=otro"}), 401)
+        self.assertEqual(asgi_status(app, "POST", "/api/v2/risk", {**h, "cookie": f"{remote.COOKIE}={config.PANEL_TOKEN}", "origin": "https://malo.com"}), 403)
+        self.assertEqual(asgi_status(app, "POST", "/api/v2/shutdown", {**h, "content-type": "application/json", "cookie": f"{remote.COOKIE}={config.PANEL_TOKEN}"}), 403)
+        self.assertEqual(asgi_status(app, "GET", "/api/v2/version", {"host": "otra.tail12ab.ts.net"}), 403)
+        self.assertEqual(asgi_status(app, "GET", "/api/v2/version", {"host": "127.0.0.1:8050"}), 200)
+        for _ in range(11):
+            remote.failed("ts:")
+        self.assertEqual(asgi_status(app, "POST", "/login", h, b"t=mal"), 429)
+        remote._FAILS.clear()
+        X.disable(run(ok), found)
+        self.assertEqual((config.SECURE_HOST, calls[-1][:1]), ("", ["status"]) if calls[-1][0] == "status" else ("", ["serve"]))
+        self.assertEqual(asgi_status(app, "GET", "/", h), 403)
+        config.save_env({"PANEL_TOKEN": ""})
+
+    def test_local_broker(self):
+        from unittest import mock
+
+        from qqqbots import brokers as B
+
+        class Data:
+            q = {"TQQQ": (49.99, 50.01), "BTC/USD": (99.0, 101.0)}
+
+            def quote(self, s):
+                return self.q[s]
+        path = config.DATA_DIR / "broker_local_test.json"
+        path.unlink(missing_ok=True)
+        b = B.LocalBroker(Data(), path)
+        self.assertEqual(b.buy("TQQQ", 10, 0, 0)[:2], (50.01, 10))
+        self.assertAlmostEqual(b.check()["equity"], 10000 - 10 * 0.02, places=4)
+        b2 = B.LocalBroker(Data(), path)                                       # sobrevive a un reinicio
+        self.assertEqual((b2.has_position("TQQQ"), b2.positions(["TQQQ", "SQQQ"])), (10, {"TQQQ": 10}))
+        stop, lim = b2.place_stop("TQQQ", 10, 45), b2.place_limit("TQQQ", 10, "sell", 55)
+        self.assertEqual(b2.order_state(stop)["status"], "new")
+        Data.q = {**Data.q, "TQQQ": (44.0, 44.02)}
+        self.assertEqual(b2.order_state(stop), {"status": "filled", "filled_qty": 10, "price": 44.0})
+        self.assertEqual(b2.has_position("TQQQ"), 0)
+        Data.q = {**Data.q, "TQQQ": (60.0, 60.02)}
+        self.assertEqual(b2.order_state(lim)["status"], "rejected")            # ya no hay acciones
+        buy = b2.place_limit("TQQQ", 2, "buy", 50)
+        self.assertEqual(b2.cancel_stop(buy)["status"], "canceled")
+        old = b2.place_limit("TQQQ", 2, "buy", 50)
+        b2.orders[old]["day"] = "2020-01-01"
+        self.assertEqual(b2.order_state(old)["status"], "expired")             # las órdenes son del día
+        b2.place_limit("TQQQ", 2, "buy", 50)
+        self.assertEqual((b2.cancel_open_orders(), b2.cancel_open_orders()), (1, 0))
+        with self.assertRaises(RuntimeError):
+            b2.buy("TQQQ", 1e6, 0, 0)
+        with self.assertRaises(RuntimeError):
+            b2.sell("TQQQ", 1, 0, 0)
+        px, got, _ = b2.buy("BTC/USD", 1, 0, 0)
+        self.assertAlmostEqual(got, 1 - config.CRYPTO_FEE)
+        path.write_text("{roto", encoding="utf-8")
+        self.assertEqual(B.LocalBroker(Data(), path).cash, B.LocalBroker.START)
+        path.unlink()
+
+    def test_tradier_broker(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from fastapi import HTTPException
+
+        from qqqbots import brokers as B
+
+        class Data:
+            def quote(self, s):
+                return 49.99, 50.01
+
+        class Sandbox:
+            def __init__(self):
+                self.sent, self.orders, self.fill, self.pos = [], {}, True, None
+
+            def __call__(self, method, url, token, data=None):
+                assert url.startswith("https://sandbox.tradier.com/v1/"), url   # nunca la cuenta de verdad
+                p = url[len(B.TRADIER):]
+                if token == "malo":
+                    raise RuntimeError("Tradier no acepta ese token en la cuenta de pruebas")
+                if p == "/user/profile":
+                    return {"profile": {"account": {"account_number": "VA1234567"}}}
+                if p.endswith("/balances"):
+                    return {"balances": {"total_equity": 100000, "cash": {"cash_available": 90000}}}
+                if p.endswith("/positions"):
+                    return {"positions": self.pos}
+                if method == "POST":
+                    self.sent.append(data)
+                    oid = len(self.sent)
+                    q = float(data["quantity"])
+                    part = self.fill if isinstance(self.fill, float) else (q if self.fill else 0.0)
+                    self.orders[oid] = {"id": oid, "status": "filled" if part == q else "partially_filled" if part else "open", "exec_quantity": part, "avg_fill_price": 50.0 if part else 0}
+                    return {"order": {"id": oid, "status": "ok"}}
+                if p.endswith("/orders"):
+                    return {"orders": {"order": list(self.orders.values())} if self.orders else "null"}
+                o = self.orders[int(p.rsplit("/", 1)[1])]
+                if method == "DELETE" and o["status"] in ("open", "partially_filled"):
+                    o["status"] = "canceled"
+                return {"order": o}
+        h = Sandbox()
+        b = B.TradierBroker(Data(), "t", "VA1234567", http=h, sleep=lambda s: None)
+        b.WAIT = 0
+        self.assertEqual(b.check()["equity"], 100000)
+        self.assertEqual(b.buy("TQQQ", 3.9, 0, 0)[:2], (50.0, 3.0))            # solo acciones enteras
+        self.assertEqual((h.sent[-1]["quantity"], h.sent[-1]["type"], h.sent[-1]["price"]), ("3", "limit", "50.01"))
+        with self.assertRaises(RuntimeError):
+            b.buy("TQQQ", 0.9, 0, 0)
+        with self.assertRaises(RuntimeError):
+            b.buy("BTC/USD", 2, 0, 0)
+        h.fill = False
+        self.assertIsNone(b.buy("TQQQ", 2, 0, 0))                              # no entra: se quita
+        self.assertEqual(h.orders[len(h.sent)]["status"], "canceled")
+        h.fill = 1.0
+        self.assertEqual(b.buy("TQQQ", 2, 0, 0)[1], 1.0)                       # entra una
+        h.fill = True
+        self.assertEqual(b.sell("TQQQ", 3, 0, 0)[0], 50.0)
+        oid = b.place_stop("TQQQ", 3, 45.5)
+        self.assertEqual((h.sent[-1]["type"], h.sent[-1]["stop"], b.order_state(oid)["status"]), ("stop", "45.50", "filled"))
+        for raw, want in ((None, {}), ("null", {}), ({"position": {"symbol": "TQQQ", "quantity": 2}}, {"TQQQ": 2.0}), ({"position": [{"symbol": "TQQQ", "quantity": 2}, {"symbol": "X", "quantity": 1}]}, {"TQQQ": 2.0})):
+            h.pos = raw
+            self.assertEqual(b.positions(["TQQQ", "SQQQ"]), want)
+        h.fill = False
+        b.place_limit("TQQQ", 1, "buy", 40)
+        self.assertEqual(b.cancel_open_orders(), 1)
+        # un bot con este bróker nunca pide fracciones
+        live, bot, s, br, make = self._limit_bot("Enteras")
+        br.whole_shares = True
+        s.update_desk({"capital": 120})
+        ct = make()
+        ct.start_day(live.today)
+        ct.on_bars([], live.bars(4, lambda k: 100 + 0.1 * k), live.at(9, 35))
+        self.assertEqual(ct.position["qty"], 2.0)
+        ct.close("Manual close", live.at(9, 40))
+        s.update_desk({"capital": 40})
+        ct.start_day(live.today)
+        ct._open("CALL", 100, live.at(10, 0), "10:00", ct.cfg)
+        self.assertIsNone(ct.position)
+        self.assertIn("whole share", s.signal_log()[-1]["action"])
+        from qqqbots import custom_bots as CB
+        CB.update(bot["id"], archived=True, active=False)
+        # desde el panel: se comprueba antes de guardar y no se cambia con algo abierto
+        setb = self.post["/api/v2/broker"]
+        tok = "a" * 28
+        with mock.patch.object(B, "check_tradier", lambda t, a: B.check_tradier.__wrapped__(t, a) if False else (_ for _ in ()).throw(RuntimeError("no vale"))):
+            for body in ({"broker": "otro"}, {"broker": "tradier"}, {"broker": "tradier", "token": tok, "account": "VA1234567"}):
+                with self.assertRaises(HTTPException):
+                    setb(body)
+        self.assertEqual(B.current(), "alpaca")
+        with mock.patch("qqqbots.connections.open_positions", lambda st: ["noise"]), self.assertRaises(HTTPException):
+            setb({"broker": "local"})
+        with mock.patch("qqqbots.connections.open_positions", lambda st: []):
+            from qqqbots import engine as E
+            k = E.alpaca_keys()
+            self.assertEqual(setb({"broker": "local"})["broker"], "local")
+            self.assertNotEqual(E.alpaca_keys(), k)                            # el motor se entera y vuelve a conectar
+            with mock.patch.object(B, "check_tradier", lambda t, a: {"equity": 1}):
+                r = setb({"broker": "tradier", "token": tok, "account": "VA1234567"})
+            self.assertEqual((r["broker"], r["tradier"]["token"]), ("tradier", "••••aaaa"))
+            setb({"broker": "alpaca"})
+        self.assertEqual(B.check_tradier("t", "VA1234567", http=h)["equity"], 100000)
+        with self.assertRaises(RuntimeError):
+            B.check_tradier("t", "VA0000000", http=h)
+        config.save_env({"TRADIER_TOKEN": "", "TRADIER_ACCOUNT": ""})
+
+    def test_app_launcher(self):
+        from types import SimpleNamespace as NS
+
+        from qqqbots import app as A
+
+        opened, started, up = [], [], [False]
+        self.assertEqual(A.launch(1, opened.append, lambda: True, lambda: started.append(1)), 0)
+        self.assertEqual((len(opened), started), (1, []))                      # ya en marcha: solo abre
+        alive = iter([False, False, False, True])
+        self.assertEqual(A.launch(60, opened.append, lambda: next(alive), lambda: started.append(1), sleep=lambda s: None), 0)
+        self.assertEqual((len(opened), started), (2, [1]))
+        self.assertEqual(A.launch(0, opened.append, lambda: False, lambda: None, sleep=lambda s: None), 1)
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(A.alive(lambda u, timeout: NS(status_code=200, json=lambda: {"version": "1"})))
+        for r in (NS(status_code=200, json=lambda: {"version": "1", "demo": True}), NS(status_code=200, json=lambda: {}), NS(status_code=404, json=lambda: {})):
+            self.assertFalse(A.alive(lambda u, timeout: r))
+        seen = []
+        A.start(lambda cmd, **k: seen.append((cmd, k)))
+        self.assertEqual(seen[0][0][1:], ["-m", "qqqbots", "supervise"])
+
+    def test_supervisor_undoes_a_broken_update(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from qqqbots import supervisor as S
+        from qqqbots import updater as U
+
+        told, codes = [], iter([1, 1, 0])
+        U._save_state({"state": "prueba", "from": "1.0.0", "to": "1.1.0", "folder": "x", "crashes": 0})
+        with mock.patch.object(U, "rollback", lambda why: U._save_state({"state": "vuelta"}) or "1.0.0"):
+            S.supervise(cmd=["x", "y"], sleep=lambda s: None, popen=lambda c, env: NS(poll=lambda c=next(codes): c), health_age=lambda: None, notify=told.append)
+        self.assertEqual(U.state()["state"], "vuelta")
+        self.assertTrue(any("he vuelto a la 1.0.0" in t for t in told))
+        U._state_file().unlink(missing_ok=True)
+
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""
         import re
@@ -1854,7 +2246,7 @@ os._exit(0)
 
         old = config.DATA_DIR
         ask = self.post["/api/v2/backups/restore"]
-        here, away = NS(client=NS(host="127.0.0.1")), NS(client=NS(host="192.168.1.9"))
+        here, away = NS(client=NS(host="127.0.0.1"), headers={"host": "127.0.0.1:8050"}), NS(client=NS(host="192.168.1.9"), headers={"host": "127.0.0.1:8050"})
 
         def code(req=here, folder="copia"):
             with self.assertRaises(HTTPException) as e:

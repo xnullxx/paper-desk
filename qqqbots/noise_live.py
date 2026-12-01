@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time as _time
 from datetime import date, datetime, time, timedelta
 
@@ -361,6 +362,11 @@ class NoiseTrader:
         frac = vol_fraction(cfg.size_pct, getattr(cfg, "vol_target", 0.0), cfg.leverage, self.prev_closes,
                             getattr(cfg, "vol_days", 20))
         qty = R.qty_for(self.capital, cfg, price, frac)
+        if getattr(self.ob, "whole_shares", False):  # hay brókeres que no admiten fracciones
+            qty = float(math.floor(qty))
+            if not qty:
+                self._log(now, label, side, f"blocked: capital ${self.capital:.2f} below one whole share of {sym} (${price:.2f})")
+                return None
         if not qty:
             self._log(now, label, side, f"blocked: capital ${self.capital:.2f} below $1 order")
             return None

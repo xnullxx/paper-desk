@@ -169,7 +169,7 @@ def register(app: FastAPI, st) -> None:
     # ------------------------------------------------------------------ acceso desde el móvil
     def remote_status(request: Request) -> dict:
         from . import remote
-        local = remote.is_local(request.client.host if request.client else "")
+        local = remote.local_request(request)
         port = config.DASHBOARD_PORT
         out = {"enabled": config.REMOTE_ACCESS, "listening": getattr(app.state, "bind_host", None) == "0.0.0.0",
                "local": local, "port": port}
@@ -185,7 +185,7 @@ def register(app: FastAPI, st) -> None:
     @app.post("/api/v2/remote")
     def set_remote(request: Request, body: dict = Body(...)):
         from . import remote
-        if not remote.is_local(request.client.host if request.client else ""):
+        if not remote.local_request(request):
             raise HTTPException(403, "Esto solo se puede cambiar desde el ordenador donde corre el programa.")
         vals = {}
         if "enabled" in body:

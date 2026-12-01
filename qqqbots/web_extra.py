@@ -208,7 +208,7 @@ def register(app: FastAPI, st) -> None:
     @app.post("/api/v2/demo")
     def demo_start(request: Request):
         from . import demo
-        if not remote.is_local(request.client.host if request.client else ""):
+        if not remote.local_request(request):
             raise HTTPException(403, "La demo solo se abre en el ordenador donde corre el programa.")
         port = demo.running()
         if not port:
@@ -221,8 +221,7 @@ def register(app: FastAPI, st) -> None:
 
     @app.post("/api/v2/backups/restore")
     def restore(request: Request, body: dict = Body(...)):
-        client = request.client.host if request.client else ""
-        if not remote.is_local(client):
+        if not remote.local_request(request):
             raise HTTPException(403, "Las copias solo se restauran desde el ordenador donde corre el programa.")
         if os.environ.get("QQQBOTS_SUPERVISED") != "1":
             raise HTTPException(409, "El programa no funciona con supervisor: ciérralo y usa «qqq.cmd restore».")

@@ -18,7 +18,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import config
+from . import config, updater  # updater ya cargado: si la versión nueva está rota, quien deshace es este
 from .backup import RESTART_CODE
 
 log = logging.getLogger("qqqbots")
@@ -77,6 +77,10 @@ def supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sle
     cmd = cmd or [sys.executable, "-m", "qqqbots", "run"]
     restarts, fails = 0, 0
     while True:
+        try:
+            updater.pre_start(notify=notify)
+        except Exception:  # noqa: BLE001
+            log.exception("Supervisor: no pude terminar la actualización")
         started = time.monotonic()
         log.info("Supervisor: arranco el programa (%s)", " ".join(cmd[-2:]))
         proc = popen(cmd, env={**os.environ, "QQQBOTS_SUPERVISED": "1"})
@@ -105,6 +109,11 @@ def supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sle
             log.info("Supervisor: reinicio pedido desde el panel")
             sleep(1)
             continue
+        try:
+            if updater.crashed(time.monotonic() - started, notify=notify):
+                continue  # ha vuelto a la versión anterior: se arranca ya
+        except Exception:  # noqa: BLE001
+            log.exception("Supervisor: no pude deshacer la actualización")
         fails = fails + 1 if time.monotonic() - started < 600 else 1  # más de 10 min funcionando: se reinicia la espera
         wait = BACKOFF[min(fails, len(BACKOFF)) - 1]
         restarts += 1

@@ -143,7 +143,7 @@ async function renderRemoteCard() {
         y escribe el código. Luego, en el menú del navegador, «Añadir a pantalla de inicio» para tenerlo como una app.</div></div></div>
       <div class="setrow"><div><b>Código de acceso</b><div class="muted small">Trátalo como una contraseña. Si cambias el código, los dispositivos conectados tendrán que volver a entrar.</div></div>
         <div class="btnrow"><span class="mono codebox" id="rmCode">${esc(r.token)}</span><button class="btn small" data-remote="copy">Copiar</button><button class="btn small" data-remote="rotate">Cambiar código</button></div></div>` : ""}
-    <div class="muted small">Fuera de casa: usa una VPN como <b>Tailscale</b> (gratis) en el ordenador y en el móvil. <b>No abras el puerto en el router</b>: el panel va sin cifrar (http) y controla tus bots.</div>`;
+    <div class="muted small">Esto es solo para tu Wi-Fi de casa, sin cifrar. Para entrar desde fuera usa el acceso seguro de arriba. <b>No abras el puerto en el router</b>: el panel controla tus bots.</div>`;
   }
   $("#remoteCard").innerHTML = `<div class="cardhead"><h2>Acceso desde el móvil</h2><span class="muted small">el panel en otros dispositivos de tu red</span></div>${body}`;
 }

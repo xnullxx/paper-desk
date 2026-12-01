@@ -9,6 +9,8 @@
   python -m qqqbots check            comprueba las claves de Alpaca y la cuenta paper
   python -m qqqbots backup           copia de seguridad de los datos ahora (qqqbots_data/backups)
   python -m qqqbots restore CARPETA  vuelve a poner una copia (con el programa parado)
+  python -m qqqbots app              lo arranca en segundo plano (si no lo está) y abre el panel
+  python -m qqqbots stop             lo cierra
   python -m qqqbots plugins          estrategias en Python disponibles y si cargan bien
   python -m qqqbots --version        versión instalada
 """
@@ -48,10 +50,16 @@ def main() -> None:
     rs.add_argument("folder", nargs="?", help="Carpeta de qqqbots_data/backups (sin nada: lista las copias)")
     rs.add_argument("--yes", action="store_true", help="No preguntar")
     sub.add_parser("plugins", help="Estrategias en Python disponibles")
+    sub.add_parser("app", help="Arranca en segundo plano (si hace falta) y abre el panel")
+    sub.add_parser("stop", help="Cierra el programa")
+    sub.add_parser("selfcheck", help="Comprueba que todo el programa carga")
     a = ap.parse_args()
     if a.cmd == "demo":  # antes de leer la configuración: carpeta propia y ninguna clave
         from .demo import prepare_env
         prepare_env()
+    if a.cmd == "run" and not __import__("os").environ.get("QQQBOTS_SUPERVISED"):  # con supervisor ya lo hace él
+        from .updater import pre_start
+        pre_start()
     from .logs import setup
     setup(a.cmd)  # cada proceso, su archivo
     logging.getLogger("qqqbots").info("Paper Desk %s · %s", __version__, a.cmd)
@@ -117,6 +125,16 @@ def main() -> None:
             return
         r = restore(a.folder)
         print(f"Restaurado: {', '.join(r['restored'])}. Lo que había antes está en backups/{r['safety_copy']}.")
+    elif a.cmd == "app":
+        from .app import launch
+        sys.exit(launch())
+    elif a.cmd == "stop":
+        from .app import stop
+        sys.exit(stop())
+    elif a.cmd == "selfcheck":
+        from .updater import selfcheck
+        selfcheck()
+        print("Todo carga bien.")
     elif a.cmd == "plugins":
         from .plugins import catalog, dirs
         print("Carpetas: " + " · ".join(str(d) for d in dirs()))

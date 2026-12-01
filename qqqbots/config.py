@@ -34,7 +34,7 @@ TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID")
 FRED_API_KEY = env("FRED_API_KEY")  # opcional: calendario oficial del IPC y del empleo
 # opcionales, desde el panel: avisos por Discord y por correo, y acceso desde el móvil
 OPTIONAL_KEYS = ("FRED_API_KEY", "DISCORD_WEBHOOK_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD",
-                 "ALERT_EMAIL_TO", "PANEL_TOKEN", "NTFY_TOPIC", "NTFY_SERVER")
+                 "ALERT_EMAIL_TO", "PANEL_TOKEN", "NTFY_TOPIC", "NTFY_SERVER", "BROKER", "TRADIER_TOKEN", "TRADIER_ACCOUNT", "SECURE_HOST")
 DISCORD_WEBHOOK_URL = env("DISCORD_WEBHOOK_URL")
 SMTP_HOST = env("SMTP_HOST")
 SMTP_PORT = env("SMTP_PORT")
@@ -43,6 +43,10 @@ SMTP_PASSWORD = env("SMTP_PASSWORD")
 ALERT_EMAIL_TO = env("ALERT_EMAIL_TO")
 NTFY_TOPIC = env("NTFY_TOPIC")               # avisos push al móvil con ntfy (el canal es como una contraseña)
 NTFY_SERVER = env("NTFY_SERVER")             # otro servidor ntfy (vacío = ntfy.sh)
+BROKER = env("BROKER")                       # dónde van las órdenes: vacío = Alpaca paper, "local" o "tradier" (brokers.py)
+TRADIER_TOKEN = env("TRADIER_TOKEN")         # solo de la cuenta de pruebas (sandbox)
+TRADIER_ACCOUNT = env("TRADIER_ACCOUNT")
+SECURE_HOST = env("SECURE_HOST")             # nombre https de Tailscale por el que se acepta el panel (secure.py)
 NOTIFY_LANG = env("NOTIFY_LANG", "es")       # idioma de los avisos e informes: es / en
 PANEL_TOKEN = env("PANEL_TOKEN")             # código para entrar desde otros dispositivos
 REMOTE_ACCESS = env("REMOTE_ACCESS") == "1"  # escuchar en la red de casa (apagado por defecto)

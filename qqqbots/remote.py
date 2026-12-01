@@ -4,7 +4,7 @@ Con el acceso remoto activado, el panel escucha en la red local (0.0.0.0) y cual
 ordenador necesita el código de acceso: lo escribe una vez (o abre el enlace con el código) y queda recordado en una
 cookie solo para el panel (HttpOnly, SameSite=Strict, 30 días). Este ordenador entra siempre sin código.
 
-Para usarlo fuera de casa: una VPN como Tailscale. Nunca abras el puerto en el router: el tráfico va sin cifrar (http).
+Para usarlo fuera de casa: Tailscale, que además lo cifra (secure.py). Nunca abras el puerto en el router: el tráfico va sin cifrar (http).
 """
 from __future__ import annotations
 
@@ -26,6 +26,25 @@ def bind_host() -> str:
 
 def is_local(client_ip: str | None) -> bool:
     return (client_ip or "") in LOCAL_IPS or (client_ip or "").startswith("::ffff:127.")
+
+
+def local_request(request) -> bool:
+    """¿La petición es de este ordenador? (lo que llega por Tailscale también viene de 127.0.0.1, pero con otro nombre)."""
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
+    return is_local(request.client.host if request.client else "") and host in LOCAL_IPS
+
+
+def via_secure(request) -> bool:
+    """¿Llega por la dirección https de Tailscale que se activó en Ajustes?"""
+    host = (request.headers.get("host") or "").split(":", 1)[0].lower()
+    return bool(config.SECURE_HOST) and host == config.SECURE_HOST and is_local(request.client.host if request.client else "")
+
+
+def who(request) -> str:
+    """Para contar intentos fallidos: la IP, o la cuenta de Tailscale si llega por ahí."""
+    if via_secure(request):
+        return "ts:" + str(request.headers.get("tailscale-user-login") or "")[:80]
+    return request.client.host if request.client else ""
 
 
 def new_token() -> str:

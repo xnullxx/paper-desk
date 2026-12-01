@@ -392,14 +392,15 @@ def write_health(system: Store, tg: Telegram, clock, now: datetime, state: str, 
     system.set_meta("health", json.dumps(h))
 
 
-def alpaca_keys() -> tuple[str, str, bool]:
-    return config.ALPACA_API_KEY, config.ALPACA_SECRET_KEY, config.ALPACA_PAPER
+def alpaca_keys() -> tuple:
+    """Todo lo que, al cambiar, obliga a conectar otra vez."""
+    return (config.ALPACA_API_KEY, config.ALPACA_SECRET_KEY, config.ALPACA_PAPER, config.BROKER, config.TRADIER_TOKEN, config.TRADIER_ACCOUNT)
 
 
 def connect(system: Store, tg: Telegram, wd: Watchdog, sleep=_time.sleep):
     """Conecta con la cuenta paper de Alpaca. Si faltan las claves o no valen, espera (el panel sigue abierto para
     ponerlas en Ajustes → Conexiones) y lo vuelve a intentar en cuanto cambian, o cada minuto."""
-    from .broker_alpaca import AlpacaBroker
+    from . import brokers
 
     told = None
     while True:
@@ -410,13 +411,13 @@ def connect(system: Store, tg: Telegram, wd: Watchdog, sleep=_time.sleep):
             err = "ALPACA_PAPER=false: este programa solo opera en la cuenta paper"
         else:
             try:
-                broker = AlpacaBroker()
+                broker = brokers.make()
                 acct = broker.check()
-                log.info("Alpaca PAPER · equity $%.2f · buying power $%.2f", acct["equity"], acct["buying_power"])
+                log.info("%s · equity $%.2f · buying power $%.2f", brokers.NAMES[brokers.current()], acct["equity"], acct["buying_power"])
                 wd.alpaca, wd.last_error = "ok", None
                 return broker
             except Exception as e:  # noqa: BLE001
-                err = f"No pude conectar con Alpaca: {type(e).__name__}"
+                err = f"No pude conectar con {brokers.NAMES[brokers.current()]}: {type(e).__name__}"
         if err != told:
             log.warning("%s · ponlas en el panel: Ajustes → Conexiones (http://%s:%s)", err, config.DASHBOARD_HOST,
                         config.DASHBOARD_PORT)
@@ -466,6 +467,8 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
     clock = None
     from .session import Sessions, daily_mismatch
     sessions = Sessions()
+    from . import updater
+    born = _time.monotonic()
 
     while True:
         try:
@@ -475,7 +478,7 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
                 keys = alpaca_keys()
                 bots.set_broker(broker)
                 current_day, last_bar_t = None, None  # empieza el día otra vez con la cuenta nueva
-                wd.alert("Conectado a la cuenta de Alpaca nueva.")
+                wd.alert("Conectado a la cuenta nueva.")
             clock = sessions.clock(broker.clock())  # solo la sesión regular, aunque la bolsa abra de noche (session.py)
             now = datetime.now(config.ET)
             if _time.monotonic() - last_sync >= 30:
@@ -531,6 +534,9 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
                 wd.refresh_account(broker)
                 write_health(system, tg, clock, now, "closed", last_bar_t, wd)
                 wd.loop_ok()
+                if born and _time.monotonic() - born > updater.OK_AFTER_S:
+                    born = 0.0
+                    updater.confirm()
                 wait = (clock.next_open.astimezone(config.ET) - now).total_seconds()
                 _time.sleep(max(5, min(10, wait)))
                 continue
@@ -587,6 +593,9 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
             wd.refresh_account(broker)
             write_health(system, tg, clock, now, "paper", last_bar_t, wd)
             wd.loop_ok()
+            if born and _time.monotonic() - born > updater.OK_AFTER_S:
+                born = 0.0
+                updater.confirm()
             _time.sleep(2)
         except KeyboardInterrupt:
             raise
