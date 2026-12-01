@@ -18,7 +18,7 @@ from pathlib import Path
 from . import config
 
 KEEP = 14
-FILES = ("custom_bots.json", "events.json", "calendar.json", "sims.json")
+FILES = ("custom_bots.json", "events.json", "calendar.json", "sims.json", "gallery_checks.json")
 RESTART_CODE = 75  # el programa se cierra a propósito para volver a arrancar (restaurar una copia)
 
 

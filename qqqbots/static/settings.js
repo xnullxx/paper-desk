@@ -18,7 +18,7 @@ const SETS = [
   ["bots", "bot-limits", "Límites de pérdida de este bot", "limite diario semanal mensual bot loss"], ["riesgo", "max_exposure", "Dinero invertido a la vez, como máximo", "exposicion limite exposure"],
   ["riesgo", "server_stops", "Dejar también el stop puesto en Alpaca", "orden stop servidor apagado server"],
   ["avisos", "browser", "Avisos en este navegador", "sonido notificaciones ventana sound"], ["avisos", "discord", "Discord", "webhook canal"],
-  ["avisos", "email", "Correo", "smtp gmail mail email"], ["avisos", "reports", "Informes", "semanal mensual resumen weekly monthly"],
+  ["avisos", "push", "Avisos push en el móvil", "ntfy telefono notificacion sin telegram phone"], ["avisos", "email", "Correo", "smtp gmail mail email"], ["avisos", "reports", "Informes", "semanal mensual resumen weekly monthly"],
   ["avisos", "tgcmds", "Desde Telegram", "comandos estado pausa cerrar commands"],
   ["programa", "state", "Estado", "parado marcha version supervisor engine status"], ["programa", "autostart", "Arrancar solo al encender el ordenador", "inicio windows automatico supervisor startup"],
   ["programa", "backups", "Copias de seguridad", "backup restaurar guardar recuperar restore"], ["programa", "logs", "Registro del programa", "log errores fallos"],

@@ -62,6 +62,19 @@ def email_send(subject: str, text: str, smtp=None) -> None:
         s.send_message(msg)
 
 
+NTFY_DEFAULT = "https://ntfy.sh"
+
+
+def push_send(text: str, server: str | None = None, topic: str | None = None, post=None) -> None:
+    """Aviso push con ntfy. El título es la primera línea; lo importante llega con prioridad alta."""
+    lines = to_text(text).strip().split("\n", 1)
+    msg = {"topic": topic or config.NTFY_TOPIC, "title": f"Paper Desk · {lines[0][:120]}" if len(lines) > 1 else "Paper Desk",
+           "message": (lines[1] if len(lines) > 1 else lines[0])[:3500], "priority": 4 if text.lstrip().startswith(("⚠️", "🚨")) else 3}
+    r = (post or _post)((server or config.NTFY_SERVER or NTFY_DEFAULT) + "/", msg)
+    if r is not None and getattr(r, "status_code", 200) >= 300:
+        raise RuntimeError(f"ntfy respondió {r.status_code}")
+
+
 def email_ready() -> bool:
     return bool(config.SMTP_HOST and config.SMTP_USER and config.SMTP_PASSWORD and config.ALERT_EMAIL_TO)
 
@@ -78,7 +91,7 @@ class Forwarder:
         self._t: threading.Thread | None = None
 
     def forward(self, text: str) -> None:
-        if not (config.DISCORD_WEBHOOK_URL or email_ready()):
+        if not (config.DISCORD_WEBHOOK_URL or config.NTFY_TOPIC or email_ready()):
             return
         if self._t is None:
             self._t = threading.Thread(target=self._worker, daemon=True, name="alerts")
@@ -94,6 +107,8 @@ class Forwarder:
             jobs = []
             if config.DISCORD_WEBHOOK_URL:
                 jobs.append(("discord", lambda: discord_send(config.DISCORD_WEBHOOK_URL, text)))
+            if config.NTFY_TOPIC:
+                jobs.append(("push", lambda: push_send(text)))
             if email_ready() and text.lstrip().startswith(IMPORTANT):
                 jobs.append(("email", lambda: email_send(subject_of(text), text)))
             for name, job in jobs:
@@ -109,7 +124,7 @@ class Forwarder:
 
 
 def _redact(s: str) -> str:
-    for secret in (config.DISCORD_WEBHOOK_URL, config.SMTP_PASSWORD):
+    for secret in (config.DISCORD_WEBHOOK_URL, config.SMTP_PASSWORD, config.NTFY_TOPIC):
         if secret:
             s = s.replace(secret, "***")
     return s

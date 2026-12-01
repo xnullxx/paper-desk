@@ -377,6 +377,7 @@ function renderCbEditor() {
     <div class="card cbhead" style="--c:${draft.color}"><a href="#crear" class="btn ghost small" data-cb-back>← Tus bots</a><span class="sw"></span><h2 data-noi18n>${esc(draft.name)}</h2>
       ${data.active ? `<span class="badge live">activo en paper</span>` : `<span class="badge">apagado</span>`}<span id="cbChip">${verdictChip(data)}</span><div class="spacer"></div>
       <a class="btn ghost" href="/api/v2/custom/${data.id}/export" title="Descarga el bot (sus reglas) en un archivo para guardarlo o compartirlo">Exportar</a>
+      <button class="btn ghost" data-versions="${data.id}">Versiones</button>
       <button class="btn ${data.active ? "" : "primary"}" data-cb-act="${data.id}" data-on="${!data.active}">${data.active ? "Apagar" : "Activar en paper"}</button></div>
     <div class="setwrap">
       <aside class="setside"><nav class="setmenu" id="cbMenu" aria-label="Pasos del bot">${cbMenuHtml()}</nav></aside>
@@ -783,13 +784,15 @@ async function renderGallery() {
   let list = [];
   try { list = await api("/api/v2/gallery"); } catch (e) { /* sin galería */ }
   if (!list.length) { box.hidden = true; return; }
-  box.innerHTML = `<div class="cardhead"><h2>Bots de la comunidad</h2><span class="muted small">Ejemplos compartidos en el repositorio (carpeta <span class="mono">comunidad/bots</span>). Se importan apagados: simúlalos antes.</span></div>
+  box.innerHTML = `<div class="cardhead"><h2>Bots de la comunidad</h2><span class="muted small">Ejemplos compartidos en el repositorio (carpeta <span class="mono">comunidad/bots</span>). Se importan apagados: simúlalos antes.</span><div class="spacer"></div><button class="btn small" data-galall>Comprobar todos</button></div>
     <div class="botgrid">${list.map((g) => `<article class="bot" style="--c:${esc(g.color || "#38bdf8")}">
       <div class="bothead"><span class="sw"></span><h3 data-noi18n>${esc(g.name)}</h3><span class="tag">${esc((S.cat.underlyings[g.und] || {}).label || g.und)}</span></div>
       <div class="small">${esc(g.notes)}</div>
       <div class="muted small" style="margin-top:6px">${esc(g.describe)}</div>
+      <div data-galres="${esc(g.file)}"></div>
       <div class="botfoot"><span class="muted small">${esc(g.author)}</span><div class="spacer"></div><button class="btn small" data-gallery="${esc(g.file)}">Importar</button></div>
     </article>`).join("")}</div>`;
+  paintGalChecks();  // more.js
 }
 document.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-gallery]");

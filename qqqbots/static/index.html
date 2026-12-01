@@ -42,6 +42,8 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <div class="pop popnotes" id="popNotes" hidden></div>
 <div class="popgl" id="popGl" role="dialog" aria-label="Qué significa" data-noi18n hidden></div>
 <dialog class="dlg" id="glDlg" aria-labelledby="glT"><div class="cardhead"><h2 id="glT">Glosario</h2><div class="spacer"></div><button class="btn small" data-dlgclose>Cerrar</button></div><input class="txt" type="search" id="glQ" placeholder="Buscar un término" aria-label="Buscar un término"><dl id="glList" data-noi18n></dl></dialog>
+<dialog class="dlg wide" id="verDlg" aria-labelledby="verT"></dialog>
+<dialog class="dlg" id="repDlg" aria-labelledby="repT"></dialog>
 <dialog class="dlg" id="legalDlg" aria-labelledby="legalT" data-noi18n></dialog>
 <div class="pop" id="popMenu" hidden>
   <button class="popitem" id="btnGuide"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4 4 10-10"/></svg><span>Guía de inicio</span></button>
@@ -220,6 +222,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <script src="/static/history.js"></script>
 <script src="/static/settings.js"></script>
 <script src="/static/risk.js"></script>
+<script src="/static/more.js"></script>
 <script src="/static/product.js"></script>
 <script src="/static/a11y.js"></script>
 <script src="/static/i18n_en.js"></script>

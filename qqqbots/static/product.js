@@ -23,7 +23,7 @@ if ("serviceWorker" in navigator) {
 }
 
 // ------------------------------------------------------------------ AVISOS POR DISCORD / CORREO E INFORMES (Ajustes)
-S.ntEdit = { discord: false, email: false };
+S.ntEdit = { discord: false, email: false, push: false };
 S.ntMsg = {};
 const ntMsg = (k) => (S.ntMsg[k] ? `<div class="connmsg ${S.ntMsg[k].ok ? "pos" : "neg"}">${esc(S.ntMsg[k].text)}</div>` : "");
 async function renderNotifyCard() {
@@ -40,6 +40,18 @@ async function renderNotifyCard() {
     <div class="connform"><input class="txt mono" id="ntDiscord" type="password" placeholder="https://discord.com/api/webhooks/…" autocomplete="off" spellcheck="false">
       <button class="btn primary" data-nt="discord-save">Comprobar y guardar</button>${d.url ? `<button class="btn ghost" data-nt="discord-cancel">Cancelar</button>` : ""}</div>`}
     ${ntMsg("discord")}</div>`;
+  const pu = a.push, editP = !pu.topic || S.ntEdit.push;
+  const push = `<div class="connblock" data-s="push"><div class="connhead"><span class="dot ${pu.topic ? "green" : ""}"></span><b>Avisos push en el móvil</b>
+      <span class="muted small">opcional · los mismos avisos que Telegram, con la app gratuita ntfy (Android y iPhone, sin cuenta)</span></div>
+    ${!editP ? `<div class="setrow"><div>Conectado · canal <span class="mono" data-noi18n>${esc(pu.topic)}</span> en <span class="mono">${esc(pu.server)}</span>${a.errors.push ? ` · <span class="neg">último error: ${esc(a.errors.push)}</span>` : ""}</div>
+      <div class="btnrow"><button class="btn small" data-nt="push-edit">Cambiar</button><button class="btn small ghost danger" data-nt="push-remove">Quitar</button></div></div>` : `
+    <ol class="steps small"><li>Instala <b>ntfy</b> en el móvil (Play Store o App Store).</li>
+      <li>Pulsa <b>Crear canal</b>: sale un nombre largo que no se puede adivinar. En ntfy pulsa <b>+</b> y escribe ese mismo nombre.</li>
+      <li>Pulsa <b>Enviar prueba y guardar</b>. El nombre del canal es como una contraseña: quien lo sepa puede leer los avisos, así que no lo compartas. Los avisos pasan por el servidor de ntfy (puedes poner otro tuyo).</li></ol>
+    <div class="connform"><input class="txt mono" id="ntTopic" aria-label="Canal de ntfy" placeholder="paperdesk-…" value="${esc(pu.topic || "")}" autocomplete="off" spellcheck="false"><button class="btn" data-nt="push-new">Crear canal</button></div>
+    <div class="connform" style="margin-top:8px"><input class="txt mono" id="ntServer" aria-label="Servidor de ntfy" value="${esc(pu.server)}" spellcheck="false">
+      <button class="btn primary" data-nt="push-save">Enviar prueba y guardar</button>${pu.topic ? `<button class="btn ghost" data-nt="push-cancel">Cancelar</button>` : ""}</div>`}
+    ${ntMsg("push")}</div>`;
   const email = `<div class="connblock" data-s="email"><div class="connhead"><span class="dot ${m.ready ? "green" : ""}"></span><b>Correo</b>
       <span class="muted small">opcional · solo lo importante: problemas e informes semanales y mensuales</span></div>
     ${!editE ? `<div class="setrow"><div>Envía desde <b>${esc(m.user)}</b> a <b>${esc(m.to)}</b> (${esc(m.host)}:${esc(m.port)})${a.errors.email ? ` · <span class="neg">último error: ${esc(a.errors.email)}</span>` : ""}</div>
@@ -57,7 +69,7 @@ async function renderNotifyCard() {
     </div>`}
     ${ntMsg("email")}</div>`;
   const reports = `<div class="connblock" data-s="reports"><div class="connhead"><span class="dot ${rs.weekly || rs.monthly ? "green" : ""}"></span><b>Informes</b>
-      <span class="muted small">resultado de cada bot, operaciones y ganadoras · por Telegram (y Discord/correo si están conectados)</span></div>
+      <span class="muted small">resultado de cada bot, operaciones y ganadoras · por Telegram (y Discord, push o correo si están conectados)</span></div>
     <div class="setrow" data-s="notifylang"><div><b>Idioma de los avisos</b><div class="muted small">El de Telegram, Discord, correo, push e informes.</div></div>
       <div class="seg" role="group" aria-label="Idioma de los avisos" data-noi18n>${[["es", "Español"], ["en", "English"]].map(([k, l]) => `<button class="${nl.lang === k ? "on" : ""}" data-nlang="${k}">${l}</button>`).join("")}</div></div>
     <div class="setrow"><div><b>Informe semanal</b><div class="muted small">Al cierre de la última sesión de la semana.</div></div>
@@ -67,7 +79,7 @@ async function renderNotifyCard() {
     <div class="setrow"><div><b>Esta semana hasta ahora</b><div class="muted small">${esc(rep.name)} · ${rep.n} operaciones · <span class="${cls(rep.total)}">${money(rep.total)}</span></div></div>
       <div class="btnrow"><button class="btn small" data-nt="rep-week">Enviar el semanal ahora</button><button class="btn small" data-nt="rep-month">Enviar el mensual ahora</button></div></div>
     ${ntMsg("rep")}</div>`;
-  $("#notifyCard").innerHTML = `<div class="cardhead"><h2>Más avisos e informes</h2><span class="muted small">además de Telegram</span></div>${discord}${email}${reports}`;
+  $("#notifyCard").innerHTML = `<div class="cardhead"><h2>Más avisos e informes</h2><span class="muted small">además de Telegram</span></div>${discord}${push}${email}${reports}`;
 }
 $("#notifyCard").addEventListener("click", async (e) => {
   const nlang = e.target.closest("[data-nlang]");
@@ -86,12 +98,18 @@ $("#notifyCard").addEventListener("click", async (e) => {
   const say = (ok, text) => { S.ntMsg[key] = { ok, text }; };
   if (act.endsWith("-edit")) { S.ntEdit[key] = true; S.ntMsg[key] = null; return renderNotifyCard(); }
   if (act.endsWith("-cancel")) { S.ntEdit[key] = false; S.ntMsg[key] = null; return renderNotifyCard(); }
-  if (act.endsWith("-remove") && !confirm(key === "discord" ? "¿Quitar Discord?" : "¿Quitar el correo? Se borran también la contraseña y el servidor guardados.")) return;
-  const keep = ["#ntDiscord", "#ntHost", "#ntPort", "#ntUser", "#ntTo"].map((s) => [s, $(s) ? $(s).value : null]);
+  if (act.endsWith("-remove") && !confirm(key === "discord" ? "¿Quitar Discord?" : key === "push" ? "¿Quitar los avisos push?" : "¿Quitar el correo? Se borran también la contraseña y el servidor guardados.")) return;
+  const keep = ["#ntDiscord", "#ntHost", "#ntPort", "#ntUser", "#ntTo", "#ntTopic", "#ntServer"].map((s) => [s, $(s) ? $(s).value : null]);
+  if (act === "push-new") {
+    try { $("#ntTopic").value = (await post("/api/v2/alerts/push/new", {})).topic; } catch (err) { toast(err.message, 8000, true); }
+    return;
+  }
   el.disabled = true;
   el.textContent = "Comprobando…";
   try {
-    if (act === "discord-save") { await post("/api/v2/alerts/discord", { url: $("#ntDiscord").value }); S.ntEdit.discord = false; say(true, "Conectado: mira el canal de Discord, te ha llegado un mensaje de prueba."); }
+    if (act === "push-save") { await post("/api/v2/alerts/push", { topic: $("#ntTopic").value, server: $("#ntServer").value }); S.ntEdit.push = false; say(true, "Conectado: te ha llegado un aviso de prueba al móvil."); }
+    else if (act === "push-remove") { await post("/api/v2/alerts/push", { topic: "" }); say(true, "Avisos push quitados."); }
+    else if (act === "discord-save") { await post("/api/v2/alerts/discord", { url: $("#ntDiscord").value }); S.ntEdit.discord = false; say(true, "Conectado: mira el canal de Discord, te ha llegado un mensaje de prueba."); }
     else if (act === "discord-remove") { await post("/api/v2/alerts/discord", { url: "" }); say(true, "Discord quitado."); }
     else if (act === "email-save") {
       await post("/api/v2/alerts/email", { host: $("#ntHost").value, port: $("#ntPort").value, user: $("#ntUser").value, password: $("#ntPass").value, to: $("#ntTo").value });

@@ -26,6 +26,10 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   enlace para saltar al contenido y respeto a «reducir movimiento».
 - Centro de avisos (campana), guía de inicio, glosario con «?» en los términos técnicos, simulaciones guardadas que se
   pueden comparar y restaurar copias de seguridad desde el panel (con reinicio seguro).
+- Versiones: cada cambio de reglas queda apuntado con lo que ganó mientras se usó, y se puede volver a cualquiera.
+- Informe de resultados en PDF y CSV para impuestos (Historial → Operaciones).
+- Galería comprobada: la app simula y valida aquí mismo cada bot de la comunidad; si cambia el archivo, el resultado deja de valer.
+- Avisos push en el móvil con ntfy, sin Telegram.
 - Modo demo (qqq.cmd demo, o desde el panel): sin cuenta, sin claves y sin internet. Aviso legal y de privacidad al empezar.
 - Hora local en el panel y avisos e informes también en inglés (con comandos /status, /pause…).
 - Riesgo: límites de pérdida por semana y mes y por bot, aviso o bloqueo de apuestas repetidas, reparto del dinero y pausa de

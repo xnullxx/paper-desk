@@ -30,6 +30,11 @@ def json_dumps(x):
     return json.dumps(x)
 
 
+def json_loads(x):
+    import json
+    return json.loads(x)
+
+
 class TestNoise(unittest.TestCase):
     """Zona de ruido (simulación): 15 días tranquilos y un día que sale de la zona."""
 
@@ -1005,6 +1010,139 @@ os._exit(0)
                 self.assertEqual(call("POST", path)[0], 409, path)
             self.assertIn(b'"demo":true', call("GET", "/api/v2/version")[1])
         self.assertIn(b'"demo":false', call("GET", "/api/v2/version")[1])
+
+    def test_versions_and_restore(self):
+        """Versiones: se apuntan al guardar cambios, con lo que hizo cada una, y volver a una pasa por el guardado normal."""
+        from fastapi import HTTPException
+
+        from qqqbots import custom_bots as CB
+        from qqqbots import custom_rules as CR
+        from qqqbots import versions as V
+
+        b = CB.create("Con versiones", "orb")
+        s, save = Store(b["id"]), self.post["/api/v2/custom/{bot_id}"]
+        r0 = CR.validate(b["rules"])
+        save(b["id"], {"rules": r0})
+        self.assertEqual(V.load(s), [])                              # sin cambios no apunta nada
+        r1 = json_loads(json_dumps(r0))
+        r1["protect"]["stop_loss"] = 0.02
+        save(b["id"], {"rules": r1})
+        from types import SimpleNamespace as NS
+        t = NS(store=s, name="Con versiones")
+        tid = s.open_trade({"bot": "Con versiones", "side": "CALL", "contract": "TQQQ", "qty": 1, "buy_time": datetime.now(config.ET).isoformat(), "buy_price": 50.0, "day": "2026-12-01", "kind": "noise"})
+        s.close_trade(tid, {"sell_time": datetime.now(config.ET).isoformat(), "sell_price": 53.0, "pnl": 3.0, "pnl_pct": 0.06, "exit_reason": "End of day"})
+        r2 = json_loads(json_dumps(r1))
+        r2["limits"]["max_trades_day"] = 4
+        save(b["id"], {"rules": r2})
+        got = self.get["/api/v2/versions/{mode}"](b["id"])
+        self.assertEqual([(v["n"], v["pnl"], v["current"]) for v in got["list"]], [(0, 0, True), (1, 3.0, False), (0, 0, False)])
+        self.assertEqual([c["path"] for c in got["list"][0]["changes"]], ["limits.max_trades_day"])
+        self.assertIsNone(got["list"][2]["at"])
+        self.post["/api/v2/versions/{mode}/restore"](b["id"], {"id": got["list"][2]["id"]})
+        self.assertEqual(CR.validate(CB.get(b["id"])["rules"]), r0)
+        rows = V.load(s)
+        self.assertEqual(len(rows), 4)
+        self.assertIn("Vuelta a la versión", rows[-1]["note"])
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/versions/{mode}/restore"](b["id"], {"id": "zzz"})
+        for i in range(V.KEEP + 10):
+            V.add(s, None, {"i": i}, "x")
+        self.assertEqual(len(V.load(s)), V.KEEP)
+        s.set_meta("versions", "{roto")
+        self.assertEqual(V.load(s), [])
+        CB.update(b["id"], archived=True)
+        # bots fijos
+        self.s.set_meta("versions", "")
+        cfg = self.get["/api/v2/config/{mode}"](self.mode)["config"]
+        self.post["/api/v2/config/{mode}"](self.mode, {"config": {**cfg, "close_before_min": 9}})
+        lst = self.get["/api/v2/versions/{mode}"](self.mode)["list"]
+        self.assertEqual((len(lst), lst[0]["current"]), (2, True))
+        self.post["/api/v2/versions/{mode}/restore"](self.mode, {"id": lst[1]["id"]})
+        self.assertEqual(self.get["/api/v2/config/{mode}"](self.mode)["config"], cfg)
+        self.s.set_meta("versions", "")
+
+    def test_pdf_and_tax_csv(self):
+        import re
+        import zlib
+        from datetime import date
+
+        from qqqbots import web_more as W
+        from qqqbots.pdf import Pdf, enc
+
+        tr = [{"name": "Bot Ñandú (=1+1)" if i % 2 else "=Alfa", "contract": "TQQQ", "qty": 1.5, "buy_price": 50.0, "sell_price": 51.0 - i % 3, "pnl": 1.5 * (1 - i % 3),
+               "buy_time": f"2026-11-{1 + i % 28:02d}T10:00:00-05:00", "sell_time": f"2026-11-{1 + i % 28:02d}T15:56:00-05:00", "exit_reason": "End of day"} for i in range(120)]
+        for lang in ("es", "en"):
+            raw = W.build_pdf(tr, date(2026, 1, 1), date(2026, 12, 1), lang)
+            self.assertTrue(raw.startswith(b"%PDF-1.4") and raw.rstrip().endswith(b"%%EOF"))
+            off = int(re.search(rb"startxref\n(\d+)", raw)[1])
+            self.assertEqual(raw[off:off + 4], b"xref")
+            for m in re.finditer(rb"^(\d{10}) 00000 n", raw, re.M):     # cada objeto empieza donde dice la tabla
+                self.assertRegex(raw[int(m[1]):int(m[1]) + 12], rb"^\d+ 0 obj")
+            pages = int(re.search(rb"/Count (\d+)", raw)[1])
+            self.assertGreater(pages, 2)
+            text = b"".join(zlib.decompress(x) for x in re.findall(rb"stream\n(.*?)\nendstream", raw, re.S))
+            self.assertIn(enc("Bot Ñandú"), text)
+            self.assertIn(b"simulado" if lang == "es" else b"simulated", text)
+        self.assertIn(b"Sin operaciones", b"".join(zlib.decompress(x) for x in re.findall(rb"stream\n(.*?)\nendstream", W.build_pdf([], date(2026, 1, 1), date(2026, 2, 1)), re.S)))
+        p = Pdf("x")
+        p.put(50, 50, "a(b)c\\d → € ✓")
+        self.assertIn(b"a\\(b\\)c\\\\d", p.pages[0][0])
+        c = W.tax_csv(tr, 2026)
+        self.assertIn("'=Alfa", c)
+        rows = c.strip().splitlines()
+        self.assertEqual(len(rows), 122)
+        self.assertEqual(rows[-1].split(";")[6], f"{sum(t['pnl'] for t in tr):.2f}".replace(".", ","))
+        self.assertEqual(len(W.tax_csv(tr, 2025).strip().splitlines()), 2)
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            self.get["/api/v2/report.pdf"](date_from="2026-12-01", date_to="2026-01-01")
+        self.assertEqual(self.get["/api/v2/report.pdf"](date_from=None, date_to=None).media_type, "application/pdf")
+
+    def test_push_alerts(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from fastapi import HTTPException
+
+        from qqqbots import alerts
+
+        sent = []
+        ok = lambda url, msg: sent.append((url, msg)) or NS(status_code=200)  # noqa: E731
+        alerts.push_send("⚠️ <b>Uy</b> &amp; más\nsegunda línea", "https://ntfy.sh", "t" * 20, post=ok)
+        self.assertEqual(sent[0][0], "https://ntfy.sh/")
+        self.assertEqual((sent[0][1]["title"], sent[0][1]["message"], sent[0][1]["priority"]), ("Paper Desk · ⚠️ Uy & más", "segunda línea", 4))
+        with self.assertRaises(RuntimeError):
+            alerts.push_send("x", post=lambda *a: NS(status_code=403))
+        setp, topic = self.post["/api/v2/alerts/push"], self.post["/api/v2/alerts/push/new"]()["topic"]
+        self.assertGreaterEqual(len(topic), 30)
+        for bad in ({"topic": "corto"}, {"topic": topic, "server": "ftp://x"}, {"topic": "con espacios dentro del canal"}):
+            with self.assertRaises(HTTPException):
+                setp(bad)
+        with mock.patch.object(alerts, "_post", ok):
+            self.assertEqual(setp({"topic": topic})["topic"], topic)
+        self.assertEqual(config.NTFY_TOPIC, topic)
+        with mock.patch.object(alerts, "_post", mock.Mock(side_effect=OSError)):
+            with self.assertRaises(HTTPException):
+                setp({"topic": "z" * 20})
+        self.assertEqual(config.NTFY_TOPIC, topic)                   # si la prueba falla no se cambia
+        self.assertNotIn(topic, alerts._redact(f"error en {topic}"))
+        setp({"topic": ""})
+        self.assertEqual(config.NTFY_TOPIC, "")
+
+    def test_gallery_checks_follow_the_rules(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots import web_custom, web_more
+
+        g = web_custom.gallery()[0]
+        h = web_more.rules_hash(CR.validate(g["doc"]["rules"]))
+        web_more.checks_file().write_text(json_dumps({g["file"]: {"hash": h, "pnl": 1}, "otro": {"hash": "x"}}), encoding="utf-8")
+        self.assertEqual(list(self.get["/api/v2/gallery/checks"]()), [g["file"]])
+        web_more.checks_file().write_text(json_dumps({g["file"]: {"hash": "vieja", "pnl": 1}}), encoding="utf-8")
+        self.assertEqual(self.get["/api/v2/gallery/checks"](), {})
+        web_more.checks_file().unlink()
+        from fastapi import HTTPException
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/gallery/check"]({"file": "../../x"})
 
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""

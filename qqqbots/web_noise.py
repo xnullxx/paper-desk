@@ -313,6 +313,10 @@ def register(app: FastAPI, st) -> None:
         old = R.load(s, SPECS[mode]["config"]).to_dict()
         new = R.validate({**old, **(body.get("config") or {})}, SPECS[mode]["pairs"])
         R.save(s, new)
+        from . import versions
+        if old != new.to_dict():
+            spec = SPECS[mode]
+            versions.add(s, old, new.to_dict(), describe(spec, new), describe(spec, R.validate(old, spec["pairs"])), str(body.get("version_note") or "")[:120])
         diff = {k: v for k, v in new.to_dict().items() if old.get(k) != v}
         s.event("desk", "cmd", f"estrategia cambiada desde el panel: {diff}" if diff else "estrategia guardada sin cambios")
         return config_payload(s, mode)
@@ -320,7 +324,11 @@ def register(app: FastAPI, st) -> None:
     @app.post("/api/v2/config/{mode}/reset")
     def reset_config(mode: str):
         s = _mode(mode)
-        R.save(s, default_cfg(SPECS[mode]))
+        from . import versions
+        was, new = R.load(s, SPECS[mode]["config"]), default_cfg(SPECS[mode])
+        R.save(s, new)
+        if was.to_dict() != new.to_dict():
+            versions.add(s, was.to_dict(), new.to_dict(), describe(SPECS[mode], new), describe(SPECS[mode], was), "Valores por defecto")
         s.event("desk", "cmd", "estrategia restablecida a los valores por defecto")
         return config_payload(s, mode)
 

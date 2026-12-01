@@ -583,7 +583,7 @@ function renderEditor() {
     <div class="muted small cfnow">Guardada ahora: ${esc(data.describe)}</div>
     ${groups}
     <div class="cfgfoot"><span>${dirty.length ? `<b class="warnc">${dirty.length} cambio${dirty.length > 1 ? "s" : ""} sin guardar</b>` : `<span class="muted">Sin cambios pendientes</span>`}</span><div class="spacer"></div>
-      <button class="btn" data-cf-reset ${nondef.length ? "" : "disabled"}>Volver a la configuración por defecto</button>
+      <button class="btn ghost" data-versions="${S.cfg.mode}">Versiones</button><button class="btn" data-cf-reset ${nondef.length ? "" : "disabled"}>Volver a la configuración por defecto</button>
       <button class="btn" data-cf-discard ${dirty.length ? "" : "disabled"}>Descartar cambios</button>
       <button class="btn primary" data-cf-save ${dirty.length ? "" : "disabled"}>Guardar</button></div>
     <div class="simbox">

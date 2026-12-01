@@ -176,6 +176,10 @@ def register(app: FastAPI, st) -> None:
                 if new["und"] != CR.validate(b["rules"])["und"] or new["leverage"] != CR.validate(b["rules"])["leverage"]:
                     raise HTTPException(409, "No se puede cambiar el índice ni el ETF con una operación abierta.")
             patch["rules"] = new
+            from . import versions
+            was = CR.validate(b["rules"])
+            if was != new:
+                versions.add(st(bot_id), was, new, CR.describe(new), CR.describe(was), str(body.get("version_note") or "")[:120])
         s = st(bot_id)
         if patch.get("name", b["name"]) != b["name"]:
             if (s.statuses().get(b["name"], {}) or {}).get("position") or s.open_trades():

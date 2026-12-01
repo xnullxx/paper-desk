@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import Body, FastAPI, HTTPException, Request
 
 from . import config
+from .notify_en import out
 
 
 def _modes(st) -> list[str]:
@@ -91,8 +92,9 @@ def register(app: FastAPI, st) -> None:
         if kind not in ("week", "month"):
             raise HTTPException(400, "kind")
         tg = Telegram(store=st("system"))
-        if not tg.enabled and not config.DISCORD_WEBHOOK_URL:
-            raise HTTPException(400, "Conecta Telegram (o Discord) para recibir el informe.")
+        from . import alerts
+        if not tg.enabled and not config.DISCORD_WEBHOOK_URL and not config.NTFY_TOPIC and not alerts.email_ready():
+            raise HTTPException(400, "Conecta Telegram, Discord, push o correo para recibir el informe.")
         tg.send(reports.text(reports.build(kind, reports.today(), _bots(st))))
         tg.flush(10)
         return {"ok": True}
@@ -104,11 +106,12 @@ def register(app: FastAPI, st) -> None:
         return {"discord": {"url": mask(config.DISCORD_WEBHOOK_URL)},
                 "email": {"host": config.SMTP_HOST, "port": config.SMTP_PORT or "587", "user": config.SMTP_USER,
                           "password": bool(config.SMTP_PASSWORD), "to": config.ALERT_EMAIL_TO, "ready": alerts.email_ready()},
+                "push": {"topic": config.NTFY_TOPIC or None, "server": config.NTFY_SERVER or alerts.NTFY_DEFAULT},
                 "errors": dict(alerts.FORWARD.last_error)}
 
     @app.get("/api/v2/alerts")
     def get_alerts():
-        return alerts_status()
+        return alerts_status()  # el canal de push se enseña: hace falta para suscribirse desde el móvil
 
     @app.post("/api/v2/alerts/discord")
     def set_discord(body: dict = Body(...)):
@@ -119,7 +122,7 @@ def register(app: FastAPI, st) -> None:
                                      "En Discord: ajustes del canal → Integraciones → Webhooks → Copiar URL.")
         if url:
             try:
-                alerts.discord_send(url, "✅ <b>Paper Desk</b> conectado: aquí llegarán los avisos.")
+                alerts.discord_send(url, out("✅ <b>Paper Desk</b> conectado: aquí llegarán los avisos."))
             except Exception:  # noqa: BLE001
                 raise HTTPException(400, "Discord no aceptó el mensaje de prueba: revisa el webhook.") from None
         config.save_env({"DISCORD_WEBHOOK_URL": url})
@@ -151,8 +154,8 @@ def register(app: FastAPI, st) -> None:
         for k, v in new.items():  # se prueba antes de guardar
             setattr(config, k, v)
         try:
-            alerts.email_send("Paper Desk · correo conectado", "✅ A partir de ahora te llegarán aquí los avisos importantes "
-                              "y los informes semanales y mensuales de Paper Desk.")
+            alerts.email_send(out("Paper Desk · correo conectado"), out("✅ A partir de ahora te llegarán aquí los avisos importantes "
+                              "y los informes semanales y mensuales de Paper Desk."))
         except Exception as e:  # noqa: BLE001
             for k, v in old.items():
                 setattr(config, k, v)

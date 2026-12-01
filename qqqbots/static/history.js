@@ -218,7 +218,7 @@ function renderOpsList() {
   $("#opsList").innerHTML = `${chips ? `<div class="hchips">${chips}</div>` : ""}
     ${s.n ? `<div class="statgrid opsk">${kpi(s.n, s.virtual_only ? "virtuales cerradas" : "cerradas")}${kpi(money(s.pnl), s.virtual_only ? "resultado virtual" : "resultado", cls(s.pnl))}${kpi(Math.round((s.wins / s.n) * 100) + " %", "ganadoras")}${kpi(money(s.avg), "media por operación", cls(s.avg))}${kpi(s.pf == null ? "—" : s.pf.toFixed(2), "factor de beneficio")}${kpi(`${money(s.best)} / ${money(s.worst)}`, "mejor / peor")}</div>` : ""}
     <div class="cardhead opshead"><span class="muted small">${d.total} ${d.total === 1 ? "operación" : "operaciones"}${nf ? ` con estos filtros (de ${d.all} en total)` : ""}</span><div class="spacer"></div>
-      ${nf ? `<button class="btn small ghost" data-fclear>Quitar filtros</button>` : ""}<a class="btn small" href="/api/v2/trades.csv?${esc(opsQuery())}">Descargar CSV</a></div>
+      ${nf ? `<button class="btn small ghost" data-fclear>Quitar filtros</button>` : ""}<a class="btn small" href="/api/v2/trades.csv?${esc(opsQuery())}">Descargar CSV</a><button class="btn small" data-reports>Informe PDF e impuestos</button></div>
     <div class="tablewrap"><table class="tbl jtable opstable cardsm"><tr><th>Cuándo</th><th>Bot</th><th>Operación</th><th class="r">Entrada → salida</th><th>Motivo</th><th class="r">Resultado</th><th>Nota y etiquetas</th><th></th></tr>
     ${rows || `<tr><td colspan="8" class="empty">${d.all ? "Ninguna operación con estos filtros." : "Todavía no hay operaciones. Aparecerán aquí cuando los bots empiecen a operar."}</td></tr>`}</table></div>${pager}`;
 }

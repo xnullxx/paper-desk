@@ -146,6 +146,8 @@ def create_app() -> FastAPI:
     register_extra(app, st)
     from .web_risk import register as register_risk
     register_risk(app, st)
+    from .web_more import register as register_more
+    register_more(app, st)
 
     @app.get("/login")
     def login_get(request: Request, t: str | None = None):
