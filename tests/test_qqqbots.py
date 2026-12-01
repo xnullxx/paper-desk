@@ -1954,5 +1954,88 @@ def decide(ctx, i, pos, p):
         self.assertTrue(_re.search(r"\*\.sh text eol=lf", (root / ".gitattributes").read_text(encoding="utf-8")))
 
 
+class TestSession(unittest.TestCase):
+    """Los bots solo operan en la sesión regular, aunque la bolsa abra 23 horas."""
+
+    CAL = None
+
+    def at(self, d, h, m=0):
+        return datetime(2026, 12, d, h, m, tzinfo=config.ET)
+
+    def raw(self, is_open, nxt_open, nxt_close):
+        from types import SimpleNamespace as NS
+        return NS(is_open=is_open, next_open=nxt_open, next_close=nxt_close)
+
+    def cal(self, **extra):
+        from datetime import date as _d
+        c = {_d(2026, 12, x): 390 for x in (7, 8, 9, 10, 11, 14, 15)}
+        c.update({_d(2026, 12, int(k[1:])): v for k, v in extra.items()})
+        return {k: v for k, v in c.items() if v is not None}
+
+    def test_normal_hours_unchanged(self):
+        from qqqbots.session import regular
+        c = regular(self.raw(True, self.at(8, 9, 30), self.at(7, 16)), self.cal(), self.at(7, 11))
+        self.assertEqual((c.is_open, c.next_close, c.next_open, c.outside), (True, self.at(7, 16), self.at(8, 9, 30), False))
+        c = regular(self.raw(False, self.at(7, 9, 30), self.at(7, 16)), self.cal(), self.at(7, 8))
+        self.assertEqual((c.is_open, c.next_open, c.next_close), (False, self.at(7, 9, 30), self.at(7, 16)))
+        c = regular(self.raw(False, self.at(14, 9, 30), self.at(14, 16)), self.cal(), self.at(11, 18))  # viernes tarde
+        self.assertEqual(c.next_open, self.at(14, 9, 30))
+
+    def test_23_hour_clock_is_limited(self):
+        from qqqbots.session import regular
+        for h, m, want in ((2, 0, False), (9, 29, False), (9, 30, True), (15, 59, True), (16, 0, False), (21, 30, False)):
+            c = regular(self.raw(True, self.at(8, 21), self.at(8, 20)), self.cal(), self.at(8, h, m))
+            self.assertEqual((c.is_open, c.outside), (want, not want), (h, m))
+            if want:
+                self.assertEqual(c.next_close, self.at(8, 16))                   # vende antes de las 16:00, no de las 20:00
+        c = regular(self.raw(True, self.at(7, 21), self.at(7, 20)), self.cal(), self.at(6, 22))            # domingo noche
+        self.assertEqual((c.is_open, c.next_open), (False, self.at(7, 9, 30)))
+
+    def test_half_day_holiday_and_halt(self):
+        from qqqbots.session import regular
+        c = regular(self.raw(True, self.at(9, 4), self.at(8, 20)), self.cal(d8=210), self.at(8, 12, 30))
+        self.assertEqual(c.next_close, self.at(8, 13))
+        self.assertFalse(regular(self.raw(True, self.at(9, 4), self.at(8, 20)), self.cal(d8=210), self.at(8, 13, 5)).is_open)
+        self.assertFalse(regular(self.raw(True, self.at(9, 4), self.at(8, 20)), self.cal(d8=None), self.at(8, 11)).is_open)
+        c = regular(self.raw(False, self.at(9, 9, 30), self.at(9, 16)), self.cal(), self.at(8, 11))        # cerrado sin previo aviso
+        self.assertEqual((c.is_open, c.next_open), (False, self.at(9, 9, 30)))
+        c = regular(self.raw(True, self.at(9, 9, 30), self.at(8, 13)), self.cal(), self.at(8, 11))         # Alpaca cierra antes
+        self.assertEqual(c.next_close, self.at(8, 13))
+        self.assertTrue(regular(self.raw(True, self.at(9, 9, 30), self.at(8, 16)), {}, self.at(8, 11)).is_open)  # sin calendario
+        self.assertFalse(regular(self.raw(True, self.at(14, 9, 30), self.at(12, 16)), {}, self.at(12, 11)).is_open)  # sábado
+
+    def test_sessions_calendar_retry_and_stale(self):
+        from datetime import date as _d
+
+        from qqqbots.session import Sessions
+        calls = []
+
+        def fetch(a, b):
+            calls.append(a)
+            if len(calls) == 1:
+                raise OSError("sin internet")
+            return self.cal()
+        s = Sessions(fetch)
+        self.assertEqual(s.calendar(_d(2026, 12, 8), mono=0), {})
+        self.assertEqual(s.calendar(_d(2026, 12, 8), mono=5), {})                # no insiste cada 2 s
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(s.calendar(_d(2026, 12, 8), mono=601))
+        s.calendar(_d(2026, 12, 8), mono=5000)
+        self.assertEqual(len(calls), 2)                                          # una lectura al día
+        old = Sessions(lambda a, b: {_d(2026, 12, 4): 390})                      # calendario viejo: hoy no es festivo
+        self.assertEqual(old.calendar(_d(2026, 12, 8), mono=0), {})
+
+    def test_daily_mismatch(self):
+        from datetime import date as _d
+
+        from qqqbots.session import daily_mismatch
+        bars = lambda s, d: [(k, 101.0, 99.0) for k in range(390)] + [(-60, 120.0, 80.0)]  # noqa: E731
+        go = lambda dly, n=390: daily_mismatch("QQQ", _d(2026, 12, 8), n, bars=bars, daily=lambda s, d: dly)  # noqa: E731
+        self.assertIsNone(go((101.0, 99.0)))
+        self.assertIn("no coincide", go((120.0, 99.0)))
+        self.assertIsNone(go(None))
+        self.assertIsNone(daily_mismatch("QQQ", _d(2026, 12, 8), bars=lambda s, d: [], daily=lambda s, d: (1, 1)))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -593,6 +593,7 @@ async function renderHook(data) {
   const msg = JSON.stringify({ bot: data.id, position: "{{strategy.market_position}}" });
   box.innerHTML = `<h3>Conectar con TradingView</h3>
     <div class="muted small">El bot abre y cierra cuando lo diga tu estrategia de TradingView, con su dinero, sus protecciones (stop, objetivo, venta antes del cierre) y sus avisos. Las señales que lleguen con el mercado cerrado se ignoran.</div>
+    <div class="alert">💳 TradingView solo envía estas señales con un plan de pago (desde Essential, a noviembre de 2026; compruébalo en su web) y con la verificación en dos pasos activada. El resto de Paper Desk no necesita cuenta de TradingView.</div>
     <ol class="steps small">
       <li>TradingView necesita una dirección pública que llegue a este ordenador. La forma más sencilla es <b>Cloudflare Tunnel</b> (gratis): instala <span class="mono">cloudflared</span> y ejecuta <span class="mono">cloudflared tunnel --url http://127.0.0.1:${location.port || 8050}</span>. Te dará una dirección como <span class="mono">https://algo.trycloudflare.com</span>. Por ese túnel solo se acepta esta ruta de señales: el resto del panel sigue siendo solo de tu ordenador.</li>
       <li>En TradingView, crea una <b>alerta</b> de tu estrategia → Notificaciones → <b>Webhook URL</b>:<br><span class="mono hookurl">https://TU-TUNEL${info ? esc(info.path) : "/api/v2/hook/…"}</span></li>

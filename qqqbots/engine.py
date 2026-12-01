@@ -354,6 +354,8 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
     warm: dict[str, list] = {}       # velas de días anteriores por índice (para los indicadores de los bots creados)
     last_rec = last_sync = 0.0
     clock = None
+    from .session import Sessions, daily_mismatch
+    sessions = Sessions()
 
     while True:
         try:
@@ -364,7 +366,7 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
                 bots.set_broker(broker)
                 current_day, last_bar_t = None, None  # empieza el día otra vez con la cuenta nueva
                 wd.alert("Conectado a la cuenta de Alpaca nueva.")
-            clock = broker.clock()
+            clock = sessions.clock(broker.clock())  # solo la sesión regular, aunque la bolsa abra de noche (session.py)
             now = datetime.now(config.ET)
             if _time.monotonic() - last_sync >= 30:
                 last_sync = _time.monotonic()
@@ -390,6 +392,13 @@ def run_live(with_web: bool = True, open_browser: bool = False) -> None:
                                              f"simulado {r['sim']['pnl']:+.2f} $ ({r['sim']['n']} op.)")
                         if lines:
                             tg.send("🔬 <b>Real frente a simulado</b> (hoy)\n" + "\n".join(lines))
+                        for und in sorted({t.und for t in bots.traders() if not config.is_crypto(t.und)}):
+                            try:  # ¿las velas diarias siguen siendo las de la sesión regular?
+                                warn = daily_mismatch(und, current_day, sess)
+                                if warn:
+                                    wd.alert(warn)
+                            except Exception as e:  # noqa: BLE001
+                                log.warning("No pude comprobar la vela diaria de %s: %s", und, e)
                 # tras el cierre (también los días de cierre anticipado a las 13:00): resumen del día, una vez
                 if current_day and system.get_meta("summary_day") != current_day.isoformat() \
                         and now.date() == current_day and now.time() >= time(12, 0):

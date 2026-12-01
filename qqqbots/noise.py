@@ -259,8 +259,8 @@ def market_calendar(start: date, end: date) -> dict[date, int]:
 
             tc = TradingClient(config.ALPACA_API_KEY, config.ALPACA_SECRET_KEY, paper=True)
             for c in tc.get_calendar(GetCalendarRequest(start=min(start, date(2016, 1, 1)), end=max(end, date(2027, 12, 31)))):
-                o, cl = c.open, c.close
-                cal[c.date] = (cl.hour * 60 + cl.minute) - (o.hour * 60 + o.minute)
+                o, cl = c.open, c.close  # solo la sesión regular, aunque el calendario traiga algún día la ampliada
+                cal[c.date] = max(0, min(960, cl.hour * 60 + cl.minute) - max(570, o.hour * 60 + o.minute))
             f.write_text(json.dumps([[d.isoformat(), v] for d, v in sorted(cal.items())]))
         except Exception as e:  # noqa: BLE001
             log.warning("Calendario de Alpaca no disponible (%s); estimo los cierres anticipados por las velas", e)

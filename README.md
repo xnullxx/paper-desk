@@ -489,6 +489,12 @@ cuenta real.
 **¿Con cuánto dinero funciona?** Con fracciones de acción, Alpaca acepta órdenes desde $1, así que $100 por bot es
 suficiente para probar.
 
+**¿Necesito pagar TradingView?** No, salvo que quieras que un bot opere con las alertas de una estrategia tuya de
+TradingView: sus webhooks necesitan un plan de pago (desde Essential, a noviembre de 2026) y verificación en dos pasos.
+
+**La bolsa amplía su horario a 23 horas. ¿Los bots operan de noche?** No. Solo en la sesión regular (9:30–16:00 de
+Nueva York), que es la de las reglas y las simulaciones, aunque el mercado esté abierto a otras horas.
+
 **¿Tengo que dejar el ordenador encendido?** Sí, durante la sesión del mercado (de 9:30 a 16:00, hora de Nueva
 York). Si lo cierras, los bots no operan, y una posición abierta no se venderá sola al final del día: ciérrala antes
 (botón **Cerrar todo**) o vuelve a abrir el programa esa misma sesión para que el bot la recupere.

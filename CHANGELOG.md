@@ -4,6 +4,12 @@ Formato: [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) · versione
 (MAYOR.MENOR.PARCHE: la MAYOR cambia si algo deja de ser compatible, la MENOR con funciones nuevas, la PARCHE con
 arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --version`.
 
+## Sin publicar
+
+- Los bots solo operan en la sesión regular (9:30–16:00 de Nueva York) aunque la bolsa amplíe su horario, y cada día
+  se comprueba que las velas diarias sigan siendo las de esa sesión.
+- Aviso de que las señales de TradingView necesitan un plan de pago.
+
 ## 1.0.0 — 2026-11-28
 
 Primera versión numerada. Incluye todo lo anterior más:
