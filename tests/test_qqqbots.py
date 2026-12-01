@@ -2130,6 +2130,16 @@ os._exit(0)
         self.assertEqual(U.state()["state"], "vuelta")
         self.assertTrue(any("he vuelto a la 1.0.0" in t for t in told))
         U._state_file().unlink(missing_ok=True)
+        # cerrar mientras espera para volver a arrancar
+        S.stop_file().write_text("viejo", encoding="utf-8")
+        n = []
+
+        def flaky(c, env):
+            n.append(1)
+            S.stop_file().write_text("1", encoding="utf-8")
+            return NS(poll=lambda: 1, terminate=lambda: None)
+        self.assertEqual(S.supervise(cmd=["x", "y"], popen=flaky, health_age=lambda: None, notify=told.append), 0)
+        self.assertEqual((len(n), S.stop_file().exists()), (1, False))
 
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""

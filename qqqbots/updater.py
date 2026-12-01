@@ -185,12 +185,12 @@ def apply(info: dict, get=_get, backup=None, now: datetime | None = None) -> dic
     if backup is None:
         from .backup import backup_all as backup
     b = backup(label=f"antes-de-{info['latest']}", keep=0)
-    at = now or datetime.now(config.ET)
-    snap = _root() / "versiones" / f"{current()}_{at.strftime('%Y%m%d_%H%M%S_%f')}"
+    at, old = now or datetime.now(config.ET), current()
+    snap = _root() / "versiones" / f"{old}_{at.strftime('%Y%m%d_%H%M%S_%f')}"
     req = _root() / "qqqbots" / "requirements.txt"
     pip = not req.exists() or req.read_bytes().replace(b"\r\n", b"\n") != files.get("qqqbots/requirements.txt", b"").replace(b"\r\n", b"\n")
     _swap(files, snap)
-    _save_state({"state": "puesta", "from": current(), "to": info["latest"], "folder": snap.name, "at": at.isoformat(), "pip": pip, "backup": (b or {}).get("folder"), "crashes": 0})
+    _save_state({"state": "puesta", "from": old, "to": info["latest"], "folder": snap.name, "at": at.isoformat(), "pip": pip, "backup": (b or {}).get("folder"), "crashes": 0})
     _prune()
     return state()
 

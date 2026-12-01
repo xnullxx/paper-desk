@@ -27,9 +27,9 @@ En concreto, el programa:
 3. **Opera con ETFs**: compra el ETF alcista del índice si cree que sube, o el ETF inverso si cree que baja (así se
    puede "apostar a la baja" sin ventas en corto). Puede usar ETFs sin apalancar, 2x o 3x.
 4. **Usa fracciones de acción**, así que funciona con capitales pequeños (desde $1 por orden).
-5. **Cierra todo antes del final del día**: nunca mantiene posiciones de un día para otro.
+5. **Cierra todo antes del final del día**, salvo que en un bot tuyo elijas mantener de un día para otro.
 6. **Te lo cuenta todo** en un panel web (en español o en inglés, también en el móvil) y, si quieres, por Telegram,
-   Discord o correo.
+   Discord, correo o avisos push.
 
 Todo funciona sobre la **cuenta paper de Alpaca**, que es gratuita y usa dinero simulado con precios reales.
 
@@ -63,12 +63,16 @@ Todo funciona sobre la **cuenta paper de Alpaca**, que es gratuita y usa dinero 
 
 | | |
 |---|---|
+| 🎬 **Demo** | `qqq.cmd demo` (o el botón del panel): todo el panel con un mercado inventado, sin cuenta ni claves. |
 | 🧱 **Crear bots sin código** | Reglas por bloques del tipo *"SI el precio cruza hacia arriba el VWAP Y son más de las 10:00, ENTONCES compra"*. |
+| 💬 **O con tus palabras** | Escribes *"compra cuando el RSI baje de 30 y cierra cuando suba de 55"* y te dice qué ha entendido y qué no. Se lee en tu ordenador, sin servicios de IA. |
+| 🗺️ **Varios mercados a la vez** | Las mismas reglas en hasta 8 mercados, cada uno con su dinero e historial. |
+| 🎯 **Órdenes límite y de un día para otro** | Entrar con una orden límite, dejar el objetivo puesto y, si quieres, mantener la operación varios días. |
 | 🌎 **22 mercados** | Índices (QQQ, SPY, IWM, DIA), sectores (semiconductores, tecnología, financieras, energía, biotecnología, China), oro, bonos, 8 acciones grandes con sus ETFs 1x, 2x o 3x, y Bitcoin y Ether (en el horario de la bolsa). |
 | 🧩 **Reglas potentes** | Fórmulas (*apertura + 2 × ATR*), grupos *A Y (B O C)*, "hace N minutos", "durante N minutos", stop según el ATR, stop a precio de compra, venta parcial y entrada con retroceso. |
 | 🐍 **O tu propio código** | Si las reglas se quedan cortas, una estrategia en Python (`decide()`) que se simula y opera igual. |
 | 📡 **TradingView** | Un bot puede operar con las alertas de tu estrategia de TradingView (webhook con clave secreta). |
-| 📈 **Simular con datos reales** | Repite el pasado minuto a minuto (desde 2017) con exactamente tus reglas, con costes simples, realistas o pesimistas. |
+| 📈 **Simular con datos reales** | Repite el pasado minuto a minuto (desde 2017) con exactamente tus reglas, con costes simples, realistas, pesimistas o **medidos** (horquillas reales de cada ETF y llenado parcial). |
 | 📊 **Métricas de verdad** | Ratio de Sharpe y de Sortino, rentabilidad y volatilidad anual, peor caída… y la comparación con **comprar y mantener** el índice. |
 | 🔍 **Comprobar si la estrategia aguanta** | Años antiguos frente a los 2 últimos, resultado de cada semestre y **prueba de sensibilidad** para detectar reglas que solo funcionaron por casualidad. |
 | 🧪 **Investigación** | Monte Carlo, resultado por tipo de día, por hora y por día de la semana, Sharpe ajustado por el número de pruebas, **optimización walk-forward** y **cartera** de varios bots con correlaciones. |
@@ -77,12 +81,15 @@ Todo funciona sobre la **cuenta paper de Alpaca**, que es gratuita y usa dinero 
 | 🔁 **Compartir bots** | Exporta un bot a un archivo `.paperdesk.json` e impórtalo en otro ordenador. |
 | 🤖 **Operar en vivo (paper)** | Los bots compran y venden solos en tu cuenta paper de Alpaca, con stops vigilados cada ~2 segundos (y, si quieres, también puestos dentro de Alpaca). |
 | 📣 **Modo "solo avisar"** | El bot decide igual pero no envía órdenes: te avisa de cada compra y venta que haría. |
-| 🛡️ **Riesgo de toda la cuenta** | Pérdida máxima del día y dinero invertido a la vez como máximo, sumando todos los bots. |
+| 🛡️ **Riesgo** | Pérdida máxima por día, semana y mes (de la cuenta y de cada bot), dinero invertido a la vez, aviso de apuestas repetidas, reparto del dinero y pausa del bot que se aleja de su simulación. |
+| 🕰️ **Versiones** | Cada cambio de reglas queda apuntado con lo que ganó mientras se usó, y se puede volver a cualquiera. |
 | 🔄 **Funciona solo** | Supervisor que lo vuelve a arrancar si se cae, arranque al encender el ordenador e informe diario "real frente a simulado". |
 | 💰 **Capital propio por bot** | Cada bot tiene su dinero (por ejemplo $100) y puede reinvertir lo ganado cada día. |
 | 🖥️ **Panel web** | En español o en inglés, tema oscuro o claro; se instala como app y se puede abrir desde el móvil (con código de acceso). |
-| 📒 **Diario e informes** | Notas y etiquetas en cada operación (y cuánto ganas con cada etiqueta); informes semanales y mensuales. |
-| 📱 **Telegram, Discord y correo** | Avisos de cada compra y venta, resumen diario y comandos como `/estado`, `/pausa` o `/cerrar`. |
+| 📒 **Diario e informes** | Notas y etiquetas en cada operación (y cuánto ganas con cada etiqueta); informes semanales y mensuales, PDF y CSV para impuestos. |
+| 🔄 **Actualizar con un botón** | Con copia de seguridad, y si la versión nueva no funciona en tu ordenador vuelve sola a la anterior. |
+| 🏦 **Otros brókeres** | Además de Alpaca: una cuenta simulada en tu ordenador y Tradier (cuenta de pruebas, sin probar con una cuenta real suya). |
+| 📱 **Telegram, push, Discord y correo** | Avisos de cada compra y venta, resumen diario y comandos como `/estado`, `/pausa` o `/cerrar`. |
 | 🔒 **Tus claves y estrategias, solo tuyas** | Todo se guarda en tu ordenador; el repositorio no contiene ninguna estrategia privada. |
 
 ---
@@ -146,8 +153,10 @@ configura desde el panel: horas de comprobación, días de historia, ancho de la
 - **Velas de 1, 5 o 15 minutos** para los indicadores técnicos.
 - **Cuándo cerrar** cada operación (con sus propias condiciones).
 - **Cada cuánto decide**: cada N minutos o a horas fijas, y entre qué horas puede abrir operaciones.
-- **Protecciones**: stop de pérdida, objetivo de ganancia, stop que sigue al precio, tiempo máximo en la operación
-  y minutos antes del cierre en los que vende siempre.
+- **Protecciones**: stop de pérdida, objetivo de ganancia (si quieres, como orden límite), stop que sigue al precio,
+  tiempo máximo en la operación y minutos antes del cierre en los que vende. Opcional: mantenerla hasta N días (con la
+  bolsa cerrada ningún stop funciona).
+- **Cómo entra**: al momento, esperando un retroceso o con una orden límite por debajo del precio.
 - **Límites y tamaño**: operaciones por día, pausa tras cerrar, volver a entrar o no tras un stop, qué parte del
   capital usa y, si quieres, **tamaño según la volatilidad**: los días muy movidos usa menos dinero y los tranquilos
   más, para que el riesgo sea parecido cada día (como en el estudio original).
@@ -168,6 +177,8 @@ Antes de activar un bot puedes simularlo en el último mes, 3 meses, 6 meses, 1 
   - **Realista** (por defecto): horquilla según la liquidez del ETF, su precio y la hora (más cara al abrir y al
     cerrar), y la orden se ejecuta en el minuto siguiente a la decisión, como en vivo.
   - **Pesimista**: el doble de horquilla y algo de deslizamiento.
+  - **Medido**: la horquilla real de cada ETF según la hora, medida con cotizaciones de las últimas 5 sesiones, y
+    llenado parcial (como mucho el 10 % de lo que se negocia en cada minuto).
 - Puede reinvertir lo ganado cada día o mantener el capital fijo.
 - Te muestra el capital día a día, cada operación, el porcentaje de aciertos, la peor caída, el **ratio de Sharpe y de
   Sortino**, la rentabilidad y la volatilidad anual, los días con operaciones y el mejor y el peor día.
@@ -197,8 +208,8 @@ Mientras el mercado está abierto, el motor:
 5. **Cada 5 minutos** compara las posiciones de Alpaca con las que creen tener los bots y avisa si no cuadran.
 6. **Vigila** que lleguen velas y que no haya errores seguidos, y te avisa por Telegram si algo falla.
 
-Si un bot falla, avisa una vez y los demás siguen funcionando. Si reinicias el programa durante la sesión, cada bot
-recupera la posición que tenía abierta ese día.
+Si un bot falla, avisa una vez y los demás siguen funcionando. Si reinicias el programa, cada bot recupera la posición
+que tenía abierta, con su stop, su máximo y sus órdenes puestas.
 
 ### 5. El dinero de cada bot
 
@@ -212,6 +223,7 @@ lo ganado o perdido hasta ayer; sin él, opera siempre con el capital inicial. L
 - **Las claves se quedan en tu ordenador**, en el archivo `.env`, y el panel nunca las vuelve a mostrar enteras.
 - **El panel solo escucha en tu ordenador** (`127.0.0.1`) y rechaza peticiones que no vengan de su propia página.
   El acceso desde el móvil está apagado por defecto; si lo activas, pide un código de acceso y limita los intentos.
+  Desde fuera de casa, cifrado con Tailscale y sin abrir nada en el router.
 - **El registro del programa nunca guarda claves**: se cambian por `***`.
 - **Telegram solo obedece a tu chat.** Cerrar todas las posiciones pide confirmación.
 
@@ -230,6 +242,13 @@ lo ganado o perdido hasta ayer; sin él, opera siempre con el capital inicial. L
 ---
 
 ## Instalación
+
+**La forma fácil en Windows**: cuando haya una versión publicada, baja `PaperDesk-Setup-X.Y.Z.exe` de
+[Releases](https://github.com/xnullxx/paper-desk/releases). Trae su propio Python, se instala solo para tu usuario (sin
+permisos de administrador) y se actualiza desde el panel. No está firmado con un certificado: Windows avisará la primera
+vez (*Más información → Ejecutar de todas formas*); puedes comprobar su suma con `SHA256SUMS.txt`.
+
+**Desde el código** (Windows, Mac y Linux):
 
 **1. Descarga el proyecto.** Con Git:
 
@@ -334,7 +353,11 @@ que vende todas las posiciones abiertas y pausa los bots.
 
 En **Ajustes → Acceso desde el móvil** activa el acceso, reinicia el programa y abre en el móvil la dirección que
 aparece (misma Wi-Fi), con el código de acceso. En el menú del navegador, **Añadir a pantalla de inicio** lo deja
-como una app. Fuera de casa, usa una VPN como [Tailscale](https://tailscale.com); **no abras el puerto en el router**.
+como una app.
+
+**Fuera de casa**: instala [Tailscale](https://tailscale.com) (gratis) en el ordenador y en el móvil y enciende **Acceso
+seguro con Tailscale** en la misma pantalla. Te da una dirección https que solo ven tus aparatos y que además pide el
+código. **No abras el puerto en el router**.
 
 ### Crear tu primer bot
 
@@ -363,6 +386,9 @@ Para compartir un bot, pulsa **Exportar** en su editor: se descarga un archivo `
 .\qqq.cmd supervise --open # bots en vivo (paper) + panel, con reinicio automático, y abre el navegador
 .\qqq.cmd run              # lo mismo sin supervisor
 .\qqq.cmd autostart on     # arrancar solo al iniciar sesión en Windows (off / status)
+.\qqq.cmd app              # lo arranca en segundo plano, sin ventana, y abre el panel
+.\qqq.cmd stop             # lo cierra
+.\qqq.cmd demo             # el panel con datos inventados, sin cuenta ni claves
 .\qqq.cmd dashboard        # solo el panel, sin operar
 .\qqq.cmd check            # comprueba la conexión con Alpaca
 .\qqq.cmd telegram-setup   # conecta Telegram desde la terminal
@@ -438,6 +464,10 @@ cualquier indicador del panel (EMA, RSI, VWAP, zona de ruido, pre-apertura…). 
 - **Base de datos**: los cambios de estructura se aplican solos al abrir una base vieja (migraciones con
   `PRAGMA user_version`), sin borrar nada.
 - **Versiones**: [CHANGELOG.md](CHANGELOG.md). La versión instalada sale en el pie del panel.
+- **Actualizar**: **Ajustes → Programa → Buscar actualizaciones** (con la bolsa cerrada y sin operaciones abiertas). Si
+  lo tienes clonado con git, actualiza con git.
+- **Publicar una versión** (para quien mantiene el repositorio): sube `__version__`, y una etiqueta `vX.Y.Z`; GitHub
+  Actions hace las pruebas, construye el instalador y lo publica ([release.yml](.github/workflows/release.yml)).
 
 ---
 
@@ -458,7 +488,14 @@ paper-desk/
 │   ├── custom_rules.py       creador de bots: indicadores, decisiones, simulación y comprobación
 │   ├── custom_bots.py        registro de bots creados y su ejecución en vivo
 │   ├── strategies.py         carga tus bots de privado/ (o el ejemplo)
+│   ├── words.py              crear un bot escribiendo lo que tiene que hacer
 │   ├── broker_alpaca.py      órdenes y precios en Alpaca
+│   ├── brokers.py            otros sitios donde enviar las órdenes (simulado, Tradier)
+│   ├── limits.py             límites de pérdida, apuestas repetidas y reparto del dinero
+│   ├── costs.py, spreads.py  costes de la simulación y horquillas medidas
+│   ├── versions.py, pdf.py   versiones de cada bot e informe en PDF
+│   ├── updater.py, app.py    actualizar con vuelta atrás y arrancar como aplicación
+│   ├── demo.py               modo demo
 │   ├── noise.py              velas de 1 minuto, caché y calendario del mercado
 │   ├── store.py              base de datos SQLite de cada bot
 │   ├── telegram.py           avisos y comandos
@@ -468,11 +505,12 @@ paper-desk/
 │   ├── plugins.py            estrategias en Python
 │   ├── alerts.py, reports.py Discord, correo e informes
 │   ├── backup.py, logs.py    copias de seguridad y registro
-│   ├── remote.py             acceso desde el móvil
+│   ├── remote.py, secure.py  acceso desde el móvil (Wi-Fi y Tailscale)
 │   ├── supervisor.py         reinicio automático y arranque con Windows
 │   ├── web*.py, static/      panel web (i18n_en.js: textos en inglés)
 │   └── ejemplos/             estrategia de ejemplo y plugin de ejemplo
-├── .github/workflows/        pruebas automáticas en cada cambio (Windows, Linux y Mac)
+├── instalador/               instalador de Windows
+├── .github/workflows/        pruebas automáticas en cada cambio (Windows, Linux y Mac) y publicar versiones
 └── tests/                    pruebas automáticas
 ```
 

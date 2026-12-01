@@ -11,3 +11,6 @@ tests
 **/*.pyc
 *.db
 *.log
+build
+versiones
+instalador

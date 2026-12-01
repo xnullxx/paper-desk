@@ -223,6 +223,7 @@ input[type="range"] { accent-color: var(--accent); }
 .tog.on { background: var(--text); border-color: var(--text); }
 .tog.on .sw { left: 19px; background: var(--bg); }
 .tog:focus-visible { border-radius: 10px; }
+.tog::after { content: ""; position: absolute; inset: -5px; }
 .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
 .swatch { width: 24px; height: 24px; padding: 0; border: 2px solid var(--bg); border-radius: 50%; cursor: pointer; }
 .swatch.on { outline: 2px solid var(--text); }
@@ -240,7 +241,7 @@ a.badge { text-decoration: underline; text-decoration-color: var(--line2); }
 .chip.up { color: var(--green); }
 .chip.down { color: var(--red); }
 .jnote .chip { padding: 0 6px; border: 1px solid var(--line2); border-radius: var(--r); font-size: 12px; }
-.gl { position: relative; display: inline-grid; place-items: center; width: 14px; height: 14px; margin-left: 2px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; vertical-align: baseline; opacity: .75; }
+.gl { position: relative; display: inline-grid; place-items: center; width: 14px; height: 14px; margin-left: 2px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; line-height: 1; cursor: pointer; vertical-align: baseline; }
 .gl::after { content: ""; position: absolute; inset: -8px; }
 .gl:hover, .gl:focus-visible { color: var(--text); opacity: 1; }
 .meter { height: 4px; max-width: 320px; margin-top: 8px; background: var(--card2); overflow: hidden; }
@@ -293,7 +294,7 @@ a.badge { text-decoration: underline; text-decoration-color: var(--line2); }
 .tkpis { padding-top: 16px; border-top: 1px solid var(--line); }
 .legend { display: flex; gap: 4px 16px; flex-wrap: wrap; margin-top: 8px; color: var(--muted); }
 .legend i, .lgd i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 6px; }
-.lgd { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border: 0; border-radius: var(--r); background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.lgd { display: inline-flex; align-items: center; gap: 2px; min-height: 26px; padding: 2px 4px; border: 0; border-radius: var(--r); background: none; color: var(--muted); font: inherit; cursor: pointer; }
 .lgd:hover { color: var(--text); }
 .lgd span { margin-right: 4px; }
 .lgd.off { opacity: .45; text-decoration: line-through; }
@@ -455,7 +456,8 @@ button.cday:focus-visible { outline-offset: -2px; }
 .help.open + .helpmore { margin-left: 0; }
 .help.open { display: block; max-width: 84ch; white-space: normal; }
 .help br { display: none; } .help.open br { display: initial; }
-.helpmore { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 3px; cursor: pointer; }
+.helpmore { position: relative; margin-left: 4px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 3px; cursor: pointer; }
+.helpmore::after { content: ""; position: absolute; inset: -4px -6px; }
 .helpmore:hover { color: var(--text); }
 
 /* ---------------------------------------------------------------- editor de estrategia y creador */

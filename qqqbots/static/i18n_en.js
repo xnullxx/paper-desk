@@ -323,6 +323,10 @@ const I18N_EN = {
     "Cambiar a este bróker": "Switch to this broker",
     "¿Cambiar adónde van las órdenes de todos los bots? Cada bot sigue con su historial; el programa vuelve a conectar en unos segundos.": "Change where all bots' orders go? Each bot keeps its history; the program reconnects in a few seconds.",
     "Hay operaciones abiertas. Ciérralas (o espera al cierre del día) antes de cambiar de bróker.": "There are open trades. Close them (or wait for the end of the day) before changing broker.",
+    // ---------------------------------------------------------------- accesibilidad
+    "Gráfico del precio y de las operaciones del día": "Chart of the day's price and trades",
+    "Gráfico del capital del bot": "Chart of the bot's capital",
+    "Aviso legal": "Legal notice",
     // ---------------------------------------------------------------- rediseño
     "más": "more",
     "Última:": "Last:",

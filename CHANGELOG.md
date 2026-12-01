@@ -26,6 +26,12 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   enlace para saltar al contenido y respeto a «reducir movimiento».
 - Centro de avisos (campana), guía de inicio, glosario con «?» en los términos técnicos, simulaciones guardadas que se
   pueden comparar y restaurar copias de seguridad desde el panel (con reinicio seguro).
+- Actualizar con un botón: copia de seguridad, comprobación de la descarga y vuelta atrás sola si la versión nueva no carga o
+  se cae al arrancar. Botón para volver a la anterior y para cerrar el programa del todo.
+- Instalador de Windows sin necesidad de tener Python (se construye y publica solo con GitHub Actions) y `qqq.cmd app` / `stop`.
+- Acceso seguro desde fuera de casa con Tailscale (https, código de acceso y sin abrir el router).
+- Otros sitios donde enviar las órdenes: una cuenta simulada en el ordenador y la cuenta de pruebas de Tradier.
+- Accesibilidad: revisadas todas las pantallas en claro y oscuro; nombres para los gráficos y zonas de pulsación más grandes.
 - Crear un bot describiéndolo con palabras (español o inglés), sin enviar nada a ningún sitio.
 - Un bot en varios mercados a la vez: se edita en un sitio y cada mercado tiene su dinero, su historial y sus límites.
 - Órdenes límite para entrar y para el objetivo; mantener operaciones de un día para otro con un máximo de días.

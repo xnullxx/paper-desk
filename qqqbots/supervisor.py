@@ -71,7 +71,37 @@ def _notify(text: str) -> None:
         log.warning("Aviso de Telegram no enviado: %s", e)
 
 
-def supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sleep=time.sleep, popen=subprocess.Popen,
+class Stop(Exception):
+    """Alguien ha pedido cerrar el programa (qqq.cmd stop) mientras estaba parado."""
+
+
+def stop_file() -> Path:
+    return config.DATA_DIR / "parar.txt"
+
+
+def _nap(seconds: float) -> None:
+    """Espera, mirando cada 2 s si hay que cerrarse."""
+    end = time.monotonic() + seconds
+    while True:
+        if stop_file().exists():
+            raise Stop
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(2.0, left))
+
+
+def supervise(*a, **k) -> int:
+    stop_file().unlink(missing_ok=True)
+    try:
+        return _supervise(*a, **k)
+    except Stop:
+        stop_file().unlink(missing_ok=True)
+        log.info("Supervisor: cierre pedido")
+        return 0
+
+
+def _supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sleep=_nap, popen=subprocess.Popen,
               health_age=_health_age, notify=_notify) -> int:
     """Lanza el programa y lo relanza si se cae o se cuelga. Devuelve el número de reinicios hechos."""
     cmd = cmd or [sys.executable, "-m", "qqqbots", "run"]
@@ -102,7 +132,7 @@ def supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sle
                     proc.kill()
                     break
                 sleep(10)
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Stop):
             proc.terminate()
             raise
         if reason is None:
@@ -116,6 +146,8 @@ def supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sle
             log.exception("Supervisor: no pude deshacer la actualización")
         fails = fails + 1 if time.monotonic() - started < 600 else 1  # más de 10 min funcionando: se reinicia la espera
         wait = BACKOFF[min(fails, len(BACKOFF)) - 1]
+        if updater.state().get("state") == "prueba":
+            wait = min(wait, 5)  # recién actualizado: cuanto antes se sepa si hay que volver atrás, mejor
         restarts += 1
         log.error("Supervisor: el programa %s; lo vuelvo a arrancar en %d s", reason, wait)
         notify(f"⚠️ Paper Desk {reason}. Lo vuelvo a arrancar en {wait} s (reinicio nº {restarts}).")

@@ -51,9 +51,13 @@ def launch(wait: float = 90, opener=None, is_alive=alive, do_start=start, sleep=
     return 0
 
 
-def stop(post=None) -> int:
+def stop(post=None, wait: float = 5) -> int:
     import requests
-    if not alive():
+    if not alive():  # parado, o esperando para volver a arrancar: que el supervisor (si lo hay) se cierre
+        from .supervisor import stop_file
+        stop_file().write_text("1", encoding="utf-8")
+        time.sleep(wait)
+        stop_file().unlink(missing_ok=True)
         return 0
     try:
         r = (post or requests.post)(url("/api/v2/shutdown"), json={}, timeout=10)

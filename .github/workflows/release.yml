@@ -1,0 +1,82 @@
+# Publicar una versión: sube una etiqueta vX.Y.Z (igual que __version__ en qqqbots/__init__.py) y esto hace las pruebas,
+# construye el instalador de Windows y lo publica en Releases con el zip que usa «Actualizar» y sus sumas SHA-256.
+# A mano (workflow_dispatch) construye lo mismo pero no publica: los archivos quedan como artefactos para probarlos.
+# El instalador no está firmado: Windows avisará (SmartScreen) hasta que se firme con un certificado.
+name: Publicar versión
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+      - name: Versión
+        id: ver
+        shell: pwsh
+        run: |
+          $v = [regex]::Match((Get-Content qqqbots/__init__.py -Raw), '__version__ = "([^"]+)"').Groups[1].Value
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$v") { throw "La etiqueta ${{ github.ref_name }} no coincide con la versión $v" }
+          "v=$v" >> $env:GITHUB_OUTPUT
+      - name: Pruebas
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -m pip install -q -r qqqbots/requirements.txt
+          python -m unittest tests.test_qqqbots
+      - name: Preparar la carpeta del programa
+        env:
+          PYTHONUTF8: "1"
+        run: python instalador/construir.py
+      - name: Instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVer=${{ steps.ver.outputs.v }}" instalador\paperdesk.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Probar el instalador
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "PaperDesk"
+          Start-Process -Wait "build\PaperDesk-Setup-${{ steps.ver.outputs.v }}.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir","/TASKS="
+          $env:QQQBOTS_DATA_DIR = Join-Path $env:RUNNER_TEMP "datos"
+          New-Item -ItemType Directory -Force $env:QQQBOTS_DATA_DIR | Out-Null
+          Push-Location $dir
+          & .\python\python.exe -m qqqbots selfcheck
+          if ($LASTEXITCODE) { exit 1 }
+          Pop-Location
+          Start-Process -Wait "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES"
+      - name: Zip y sumas
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.v }}"
+          git archive --format=zip --prefix=paper-desk/ -o "build/paper-desk-$v.zip" HEAD
+          $sums = Get-ChildItem build/*.zip, build/*.exe | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          [IO.File]::WriteAllText("$PWD/build/SHA256SUMS.txt", ($sums -join "`n") + "`n")
+          Get-Content build/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper-desk-${{ steps.ver.outputs.v }}
+          path: |
+            build/*.exe
+            build/*.zip
+            build/SHA256SUMS.txt
+      - name: Publicar
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ steps.ver.outputs.v }}"
+          gh release create "v$v" "build/PaperDesk-Setup-$v.exe" "build/paper-desk-$v.zip" build/SHA256SUMS.txt --title "Paper Desk $v" --generate-notes
+          if ($LASTEXITCODE) { exit 1 }
