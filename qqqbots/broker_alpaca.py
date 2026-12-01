@@ -191,6 +191,14 @@ class AlpacaBroker:
             self._part[key] = (_q(qty - remaining), value)  # el reintento vende solo lo que queda
         return None
 
+    # ------------------------------------------------------------------ órdenes límite que se quedan puestas
+    def place_limit(self, sym: str, qty: float, side: str, price: float) -> str:
+        """Orden límite del día ("buy" o "sell") que se queda puesta hasta que entra o se quita. Devuelve su id; su estado
+        se mira con order_state y se quita con cancel_stop."""
+        o = self.trading.submit_order(LimitOrderRequest(symbol=sym, qty=qty, side=OrderSide.BUY if side == "buy" else OrderSide.SELL,
+                                                        time_in_force=_tif(sym), limit_price=round(max(price, 0.01), 2)))
+        return str(o.id)
+
     # ------------------------------------------------------------------ stop de protección dentro de Alpaca
     def place_stop(self, sym: str, qty: float, stop_price: float) -> str:
         """Orden stop de venta (del día) que Alpaca ejecuta aunque el programa esté apagado. Devuelve su id."""

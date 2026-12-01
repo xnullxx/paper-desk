@@ -187,6 +187,7 @@ class DemoBroker:
         self.mk, self.rnd = mk, random.Random(4)
         self.px: dict[str, float] = {}
         self.held: dict[str, float] = {}
+        self.orders: dict[str, dict] = {}
         self.n = 0
 
     def _last(self, sym: str) -> float:
@@ -218,6 +219,32 @@ class DemoBroker:
         self.n += 1
         self.held[sym] = round(max(0.0, self.held.get(sym, 0.0) - qty), 6)
         return bid, f"demo-{self.n}"
+
+    # órdenes que se quedan puestas: entran cuando el precio llega
+    def place_limit(self, sym, qty, side, price):
+        self.n += 1
+        self.orders[f"demo-{self.n}"] = {"sym": sym, "qty": qty, "side": side, "price": price, "status": "new", "filled_qty": 0.0}
+        return f"demo-{self.n}"
+
+    def place_stop(self, sym, qty, stop_price):
+        return self.place_limit(sym, qty, "stop", round(stop_price, 2))
+
+    def order_state(self, oid):
+        o = self.orders.get(oid)
+        if not o:
+            raise RuntimeError("no existe esa orden")
+        if o["status"] == "new":
+            bid, ask = self.quote(o["sym"])
+            if (o["side"] == "buy" and ask <= o["price"]) or (o["side"] == "sell" and bid >= o["price"]) or (o["side"] == "stop" and bid <= o["price"]):
+                self.held[o["sym"]] = round(max(0.0, self.held.get(o["sym"], 0.0) + (o["qty"] if o["side"] == "buy" else -o["qty"])), 6)
+                o.update(status="filled", filled_qty=o["qty"], fill=bid if o["side"] == "stop" else o["price"])
+        return {"status": o["status"], "filled_qty": o["filled_qty"], "price": o.get("fill") or 0.0}
+
+    def cancel_stop(self, oid):
+        st = self.order_state(oid)
+        if st["status"] == "new":
+            self.orders[oid]["status"] = st["status"] = "canceled"
+        return st
 
     def has_position(self, sym):
         return self.held.get(sym, 0.0)

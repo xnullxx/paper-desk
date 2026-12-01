@@ -347,7 +347,7 @@ def simulate(und: dict, etf: dict, bull: str, bear: str | None, start: date, end
         def close(k: int, reason: str, bid: float | None = None):
             """Cierra: a `bid` si salta un stop vigilado en el minuto k; si no, como orden (con retraso)."""
             nonlocal pos, day_pnl, stopped
-            sell = round(bid, 2) if bid is not None else costs.sell(pos["etf"], eday(pos["etf"]), k, n)
+            sell = costs.give(pos["etf"], eday(pos["etf"]), k, n, pos["qty"], bid)
             if sell is None:
                 return
             pnl = pos["qty"] * (sell - pos["buy"])
@@ -386,7 +386,7 @@ def simulate(und: dict, etf: dict, bull: str, bear: str | None, start: date, end
                     buy = costs.buy(sym, e, k, n) if e else None
                     if not buy:
                         continue
-                    qty = qty_for(cap, cfg, buy, frac)
+                    qty = costs.take(sym, e, k, n, qty_for(cap, cfg, buy, frac))
                     if qty:
                         pos = {"day": d.isoformat(), "side": arg, "etf": sym, "k": k, "buy": buy, "qty": qty,
                                "peak": buy - 2 * costs.half(sym, buy, k, n), "und": px}

@@ -114,11 +114,19 @@ def register(app: FastAPI, st) -> None:
         closed = [t for t in trades if t["status"] == "closed" and (t["kind"] == "virtual") == ds.signals_only]
         realized = round(sum(t["pnl"] or 0 for t in closed), 2)
         pos = (s.statuses().get(b["name"], {}) or {}).get("position")
-        return {**b, "rules": r, "describe": CR.describe(r), "problems": CR.problems(r), "issues": CR.issues(r),
+        kids = [] if b.get("parent") else CB.children(b["id"])
+        markets = []
+        for k in kids:
+            ks = st(k["id"])
+            kt = [t for t in ks.trades() if t["bot"] == k["name"] and t["status"] == "closed" and (t["kind"] == "virtual") == ds.signals_only]
+            markets.append({"id": k["id"], "und": k["und"], "name": k["name"], "n_trades": len(kt), "realized_total": round(sum(t["pnl"] or 0 for t in kt), 2),
+                            "leverage": k["rules"]["leverage"], "pair": list(CR.UNDERLYINGS[k["und"]]["pairs"][k["rules"]["leverage"]]),
+                            "open_position": bool(ks.open_trades()), "capital": ks.get_desk().capital})
+        return {**b, "rules": r, "markets": markets, "describe": CR.describe(r), "problems": CR.problems(r), "issues": CR.issues(r),
                 "capital": ds.capital, "compound": ds.compound, "paused": ds.paused, "signals_only": ds.signals_only,
                 "capital_now": round(ds.capital + realized, 2) if ds.compound else ds.capital,
                 "realized_total": realized, "n_trades": len(closed), "open_position": bool(pos),
-                "validation_fresh": bool(b.get("validation") and b["validation"].get("rules") == r)}
+                "validation_fresh": bool(b.get("validation") and CR.validate(b["validation"].get("rules")) == r)}
 
     @app.get("/api/v2/builder/catalog")
     def catalog():
@@ -147,7 +155,29 @@ def register(app: FastAPI, st) -> None:
 
     @app.get("/api/v2/custom")
     def list_bots():
-        return [_payload(b) for b in CB.load_all()]
+        return [_payload(b) for b in CB.load_all() if not b.get("parent")]
+
+    def _markets(bot_id: str, unds) -> None:
+        """Deja el bot en esos mercados de más. No quita uno con operación abierta; los nuevos heredan dinero y modo."""
+        if not isinstance(unds, list) or any(u not in CR.UNDERLYINGS for u in unds):
+            raise HTTPException(400, "Alguno de los mercados no es válido.")
+        main = CB.get(bot_id)
+        und = CR.validate(main["rules"])["und"]
+        want = [u for u in dict.fromkeys(unds) if u != und]
+        if len(want) > CB.MAX_MARKETS:
+            raise HTTPException(400, f"Como mucho {CB.MAX_MARKETS + 1} mercados por bot.")
+        old = CB.children(bot_id)
+        for k in old:
+            if k["und"] not in want and st(k["id"]).open_trades():
+                raise HTTPException(409, f"{k['und']} tiene una operación abierta: espera a que se cierre para quitarlo.")
+        ds = st(bot_id).get_desk()
+        before = {k["id"] for k in old}
+        for k in CB.set_markets(bot_id, want):
+            if k["id"] not in before:
+                s = st(k["id"])
+                s.rename_bot(next((t["bot"] for t in s.trades()), k["name"]), k["name"])  # si vuelve con otro nombre
+                s.update_desk({"capital": ds.capital, "compound": ds.compound, "signals_only": ds.signals_only, "paused": ds.paused})
+                s.event("desk", "cmd", f"mercado añadido al bot {main['name']}")
 
     @app.post("/api/v2/custom")
     def create(body: dict = Body(...)):
@@ -162,7 +192,10 @@ def register(app: FastAPI, st) -> None:
     @app.post("/api/v2/custom/{bot_id}")
     def save(bot_id: str, body: dict = Body(...)):
         b = _bot(bot_id)
+        if b.get("parent"):
+            raise HTTPException(409, f"Este mercado sigue las reglas del bot «{(CB.get(b['parent']) or b)['name']}»: cámbialas allí.")
         patch = {}
+        kids = CB.children(bot_id)
         cap = check_capital(body["capital"]) if "capital" in body else None  # antes de guardar nada
         if "name" in body:
             name = str(body["name"]).strip()[:40]
@@ -172,6 +205,11 @@ def register(app: FastAPI, st) -> None:
             patch["color"] = body["color"]
         if "rules" in body:
             new = clean_rules(body["rules"])
+            busy = [k for k in kids if st(k["id"]).open_trades()]
+            if busy and new["leverage"] != CR.validate(b["rules"])["leverage"]:
+                raise HTTPException(409, f"No se puede cambiar el ETF: {busy[0]['und']} tiene una operación abierta.")
+            if any(k["und"] == new["und"] for k in busy):
+                raise HTTPException(409, f"{new['und']} tiene una operación abierta en este bot: espera a que se cierre.")
             if b.get("open_position") or (st(bot_id).statuses().get(b["name"], {}) or {}).get("position"):
                 if new["und"] != CR.validate(b["rules"])["und"] or new["leverage"] != CR.validate(b["rules"])["leverage"]:
                     raise HTTPException(409, "No se puede cambiar el índice ni el ETF con una operación abierta.")
@@ -184,7 +222,11 @@ def register(app: FastAPI, st) -> None:
         if patch.get("name", b["name"]) != b["name"]:
             if (s.statuses().get(b["name"], {}) or {}).get("position") or s.open_trades():
                 raise HTTPException(409, "Tiene una operación abierta: espera a que se cierre para cambiarle el nombre.")
+            if any(st(k["id"]).open_trades() for k in kids):
+                raise HTTPException(409, "Tiene una operación abierta en otro de sus mercados: espera a que se cierre para cambiarle el nombre.")
             s.rename_bot(b["name"], patch["name"])
+            for k in kids:
+                st(k["id"]).rename_bot(k["name"], CB.market_name(patch["name"], k["und"]))
         if patch:
             b = CB.update(bot_id, **patch)
         desk = {}
@@ -195,9 +237,17 @@ def register(app: FastAPI, st) -> None:
         if "signals_only" in body and bool(body["signals_only"]) != s.get_desk().signals_only:
             if (s.statuses().get(b["name"], {}) or {}).get("position") or s.open_trades():
                 raise HTTPException(409, "Tiene una operación abierta: espera a que se cierre para cambiar el modo.")
+            if any(st(k["id"]).open_trades() for k in kids):
+                raise HTTPException(409, "Tiene una operación abierta en otro de sus mercados: espera a que se cierre para cambiar el modo.")
             desk["signals_only"] = bool(body["signals_only"])
         if desk:
             s.update_desk(desk)
+            for k in kids:
+                st(k["id"]).update_desk(desk)
+        if "markets" in body:
+            _markets(bot_id, body["markets"])
+        elif "rules" in patch and any(k["und"] == patch["rules"]["und"] for k in kids):
+            _markets(bot_id, [k["und"] for k in kids])  # su mercado principal ahora es uno de los de más: sobra
         s.event("desk", "cmd", f"bot guardado desde el panel ({', '.join(list(patch) + list(desk)) or 'sin cambios'})")
         return _payload(b)
 
@@ -221,13 +271,14 @@ def register(app: FastAPI, st) -> None:
         capital = check_capital(body["capital"]) if body.get("capital") is not None else float(ds.capital)
         compound = bool(body.get("compound", ds.compound))
         q, etf, bull, bear, dd = _lab(rules)
+        measured = lab.prepare_costs(model, [bull, bear])
         start, end = lab.period_dates(sorted(q), body.get("period"), "1y")
         res = CR.simulate(q, etf, rules, start, end, capital=capital, compound=compound, costs=costs, daily=dd)
         val = CR.validation(q, etf, rules, costs=costs, daily=dd)
         if rules == CR.validate(b["rules"]):  # resultado de las reglas guardadas: se recuerda para avisar al activar
             CB.update(bot_id, validation={**{k: v for k, v in val.items() if k != "windows"}, "rules": rules,
                                           "costs": model, "at": datetime.now(config.ET).isoformat()})
-        return {"period": body.get("period", "1y"), "capital": capital, "compound": compound, "costs": model,
+        return {"period": body.get("period", "1y"), "capital": capital, "compound": compound, "costs": model, "measured": measured,
                 "result": lab.report(res, capital, compound, start, end, rules["und"], f"{bull} / {bear or '—'}", q,
                                      st(bot_id), {"rules": rules, "costs": model}),
                 "validation": val, "saved_rules": rules == CR.validate(b["rules"])}
@@ -263,6 +314,7 @@ def register(app: FastAPI, st) -> None:
         rules = clean_rules(body.get("rules") or b["rules"])
         costs = Costs(lab.costs_model(body))
         q, etf, bull, bear, dd = _lab(rules)
+        lab.prepare_costs(costs.model, [bull, bear])
         start, end = lab.period_dates(sorted(q), body.get("period"), "3y")
         capital = float(st(bot_id).get_desk().capital)
 
@@ -280,6 +332,7 @@ def register(app: FastAPI, st) -> None:
         b = _bot(bot_id)
         doc = {"format": EXPORT_FORMAT, "version": 1, "name": b["name"], "color": b["color"],
                "template": b.get("template", "blank"), "rules": CR.validate(b["rules"]),
+               "markets": [k["und"] for k in CB.children(bot_id)],
                "describe": CR.describe(CR.validate(b["rules"])), "exported": datetime.now(config.ET).isoformat()}
         safe = "".join(ch if ch.isalnum() else "_" for ch in b["name"]).strip("_") or "bot"
         return Response(_json.dumps(doc, ensure_ascii=False, indent=1), media_type="application/json",
@@ -295,11 +348,15 @@ def register(app: FastAPI, st) -> None:
         if doc.get("color") in CB.PALETTE:
             n = CB.update(n["id"], color=doc["color"])
         st(n["id"]).event("desk", "cmd", "bot importado desde un archivo")
+        if isinstance(doc.get("markets"), list):
+            _markets(n["id"], [u for u in doc["markets"] if isinstance(u, str) and u in CR.UNDERLYINGS][:CB.MAX_MARKETS])
         return _payload(n)
 
     @app.post("/api/v2/custom/{bot_id}/activate")
     def activate(bot_id: str, body: dict = Body(...)):
         b = _bot(bot_id)
+        if b.get("parent"):
+            raise HTTPException(409, "Se activa y se apaga desde el bot principal.")
         on = bool(body.get("active"))
         src = b["rules"].get("source", "rules")
         if on and src == "rules" and not any(b["rules"][g]["enabled"] and b["rules"][g]["conds"] for g in ("long", "short")):
@@ -312,7 +369,8 @@ def register(app: FastAPI, st) -> None:
         b = CB.update(bot_id, active=on, activated_at=datetime.now(config.ET).isoformat() if on else b.get("activated_at"))
         s = st(bot_id)
         if on:
-            s.update_desk({"paused": False})
+            for x in (s, *(st(k["id"]) for k in CB.children(bot_id))):
+                x.update_desk({"paused": False})
         s.event("desk", "cmd", "activado en paper" if on else "desactivado")
         return _payload(b)
 
@@ -320,6 +378,8 @@ def register(app: FastAPI, st) -> None:
     def duplicate(bot_id: str):
         b = _bot(bot_id)
         n = CB.create(f"{b['name']} (copia)"[:40], b.get("template", "blank"), rules=b["rules"])
+        if not b.get("parent") and CB.children(bot_id):
+            _markets(n["id"], [k["und"] for k in CB.children(bot_id)])
         return _payload(n)
 
     @app.post("/api/v2/custom/{bot_id}/delete")
@@ -328,6 +388,10 @@ def register(app: FastAPI, st) -> None:
         s = st(bot_id)
         if (s.statuses().get(b["name"], {}) or {}).get("position") or [t for t in s.open_trades() if t["bot"] == b["name"]]:
             raise HTTPException(409, "Tiene una operación abierta: ciérrala antes de eliminar el bot.")
+        if b.get("parent"):
+            raise HTTPException(409, "Este mercado se quita desde el bot principal.")
+        if any(st(k["id"]).open_trades() for k in CB.children(bot_id)):
+            raise HTTPException(409, "Tiene una operación abierta en otro de sus mercados: ciérrala antes de eliminar el bot.")
         CB.update(bot_id, archived=True, active=False)
         s.event("desk", "cmd", "eliminado desde el panel (historial conservado)")
         return {"ok": True}

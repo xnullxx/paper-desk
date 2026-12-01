@@ -18,6 +18,17 @@ def costs_model(body: dict) -> str:
     return m if m in MODELS else "realista"
 
 
+def prepare_costs(model: str, symbols) -> list[dict]:
+    """Con el modelo "medido", mide las horquillas que falten de esos ETFs (tarda unos segundos la primera vez).
+    Devuelve lo medido de cada uno, para enseñarlo: [{"sym", "bps", "at", "n"}] (bps None = sin datos: usa la realista)."""
+    if model != "medido":
+        return []
+    from . import spreads
+    from .costs import bps_of
+    got = spreads.ensure([s for s in symbols if s])
+    return [{"sym": s, "bps": e["bps"] if e else None, "at": e["at"] if e else None, "n": e["n"] if e else 0, "assumed": bps_of(s)} for s, e in got.items()]
+
+
 def period_dates(days: list, period: str | None, default: str = "1y"):
     months = PERIODS.get(period or default, PERIODS[default])
     end = days[-1]
@@ -80,7 +91,7 @@ def record_trial(store, key, rets: list[float]) -> dict | None:
 
 
 ACT_TEXT = {"open": "abre", "close": "cierra", "hold": "mantiene la operación", "inside": "dentro de la zona: no hace nada",
-            "filled": "el precio volvió al nivel: ENTRA", "expired": "no hubo retroceso a tiempo: no entra"}
+            "filled": "el precio volvió al nivel: ENTRA", "filled_limit": "la orden límite entró", "expired": "el precio no llegó a tiempo: no entra"}
 
 
 def act_text(acts: list) -> str:

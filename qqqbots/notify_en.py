@@ -24,6 +24,11 @@ def _r(pat: str, rep) -> tuple:
 
 _reasons = "|".join(sorted(map(re.escape, REASONS), key=len, reverse=True))
 RULES = [
+    _r(r"la orden límite no llegó a entrar", "the limit order didn't fill"),
+    _r(r"el stop puesto en Alpaca vendió (\S+) (\S+) a (\S+) con el programa apagado", r"the stop left at Alpaca sold \1 \2 at \3 while the program was off"),
+    _r(r"la orden límite vendió (\S+) (\S+) a (\S+) con el programa apagado", r"the limit order sold \1 \2 at \3 while the program was off"),
+    _r(r"Alpaca rechazó la orden límite de (\S+)", r"Alpaca rejected the limit order for \1"),
+    _r(r"entró una orden límite de (\S+) con otra operación abierta\. Revísalo en Alpaca", r"a limit order for \1 filled with another trade open. Check it at Alpaca"),
     # operaciones
     _r(r"<b>SEÑAL · compraría</b>", "<b>SIGNAL · would buy</b>"), _r(r"<b>SEÑAL · vendería</b>", "<b>SIGNAL · would sell</b>"),
     _r(r"<b>COMPRA</b>", "<b>BOUGHT</b>"), _r(r"<b>VENTA</b>", "<b>SOLD</b>"), _r(r"(?<=</b>) ([\d.]+ \S+) a (~?\$)", r" \1 at \2"), _r(r"^(🔴.*?) a (\$)", r"\1 at \2"), _r(r"(vender|sell</b> \S+) a (~\$)", r"\1 at \2"),

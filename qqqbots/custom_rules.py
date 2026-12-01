@@ -154,8 +154,8 @@ def default_rules() -> dict:
         "exit_short": {"enabled": True, "logic": "any", "conds": []},
         "protect": {"stop_loss": 0.05, "take_profit": 0.0, "trailing": 0.0, "max_hold_min": 0, "close_before_min": 5,
                     "stop_mode": "pct", "stop_atr_mult": 2.0, "breakeven_at": 0.0, "partial_tp": 0.0,
-                    "partial_frac": 0.5, "be_after_partial": True},
-        "entry": {"mode": "market", "level": {"kind": "vwap"}, "max_wait": 15},
+                    "partial_frac": 0.5, "be_after_partial": True, "tp_limit": False, "overnight": False, "max_days": 3},
+        "entry": {"mode": "market", "level": {"kind": "vwap"}, "max_wait": 15, "limit_pct": 0.002},
         "limits": {"max_trades_day": 0, "reenter_after_stop": True, "cooldown_min": 0, "size_pct": 1.0,
                    "size_mode": "fixed", "vol_target": 0.25, "vol_days": 20},
         "filters": {"skip_fomc": False, "skip_dates": [], "skip_earnings": False, "skip_cpi": False, "skip_nfp": False},
@@ -392,11 +392,19 @@ def validate(d: dict) -> dict:
     p, bp = d.get("protect") or {}, base["protect"]
     rng = {"stop_loss": (0, 0.5), "take_profit": (0, 2.0), "trailing": (0, 0.5), "max_hold_min": (0, 390),
            "close_before_min": (1, 30), "stop_atr_mult": (0.2, 10.0), "breakeven_at": (0, 2.0), "partial_tp": (0, 2.0),
-           "partial_frac": (0.1, 0.9)}
+           "partial_frac": (0.1, 0.9), "max_days": (1, 20)}
     r["protect"]["stop_mode"] = "atr" if p.get("stop_mode") == "atr" else "pct"
     r["protect"]["be_after_partial"] = bool(p.get("be_after_partial", True))
+    from .config import is_crypto
+    crypto = is_crypto(r["und"])
+    r["protect"]["tp_limit"] = bool(p.get("tp_limit", False)) and not crypto
+    r["protect"]["overnight"] = bool(p.get("overnight", False))
     en = d.get("entry") or {}
-    r["entry"]["mode"] = "pullback" if en.get("mode") == "pullback" else "market"
+    r["entry"]["mode"] = en.get("mode") if en.get("mode") == "pullback" or (en.get("mode") == "limit" and not crypto) else "market"
+    try:
+        r["entry"]["limit_pct"] = round(min(0.05, max(0.0005, float(en.get("limit_pct", 0.002)))), 4)
+    except (TypeError, ValueError):
+        r["entry"]["limit_pct"] = 0.002
     r["entry"]["level"] = _clean_operand(en.get("level") or {"kind": "vwap"})
     try:
         r["entry"]["max_wait"] = min(120, max(1, int(en.get("max_wait", 15))))
@@ -441,6 +449,13 @@ def validate(d: dict) -> dict:
         r["short"]["enabled"] = False
         r["exit_short"]["enabled"] = False
     return r
+
+
+def for_market(rules: dict, und: str) -> dict:
+    """Las mismas reglas en otro mercado: el apalancamiento más parecido que haya allí."""
+    pairs = UNDERLYINGS[und]["pairs"]
+    lev = min(pairs, key=lambda x: (abs(x - rules.get("leverage", 3)), x))
+    return validate({**copy.deepcopy(rules), "und": und, "leverage": lev})
 
 
 def needed_history(rules: dict) -> int:
@@ -553,9 +568,10 @@ def describe(rules: dict) -> str:
         p = rules["protect"]
         prot = [f"stop −{p['stop_loss'] * 100:g} %" if p["stop_loss"] else "", f"take profit +{p['take_profit'] * 100:g} %" if p["take_profit"] else "",
                 f"trailing −{p['trailing'] * 100:g} %" if p["trailing"] else ""]
+        eod = (f"puede mantener la operación hasta {p['max_days']} {'día' if p['max_days'] == 1 else 'días'} más" if p["overnight"]
+               else f"vende {p['close_before_min']} min antes del cierre")
         return (f"Opera {bull}{' / ' + bear if bear else ''} cuando llegan señales de TradingView (alertas). "
-                f"Protección: " + ", ".join(x for x in prot if x) + ("; " if any(prot) else "")
-                + f"vende {p['close_before_min']} min antes del cierre.")
+                f"Protección: " + ", ".join(x for x in prot if x) + ("; " if any(prot) else "") + eod + ".")
     parts = [f"Mira {rules['und']} {when}{f' con velas de {tf} min' if tf > 1 else ''} "
              f"(entradas de {rules['entry_start']} a {rules['entry_end']})."]
     if rules.get("source") == "python":
@@ -585,8 +601,17 @@ def describe(rules: dict) -> str:
     if p.get("partial_tp"):
         prot.append(f"vende el {p['partial_frac'] * 100:g} % al ganar +{p['partial_tp'] * 100:g} %"
                     + (" y sube el stop a precio de compra" if p.get("be_after_partial") else ""))
-    parts.append("Protección: " + ", ".join(x for x in prot if x) + ("; " if any(prot) else "") + f"vende {p['close_before_min']} min antes del cierre.")
+    if p.get("tp_limit") and p["take_profit"]:
+        prot.append("objetivo con orden límite")
+    if p.get("overnight"):
+        eod = (f"puede mantenerla de un día para otro, hasta {p['max_days']} {'día' if p['max_days'] == 1 else 'días'} después de comprar "
+               f"(ese día vende {p['close_before_min']} min antes del cierre)")
+    else:
+        eod = f"vende {p['close_before_min']} min antes del cierre"
+    parts.append("Protección: " + ", ".join(x for x in prot if x) + ("; " if any(prot) else "") + eod + ".")
     en = rules.get("entry") or {}
+    if en.get("mode") == "limit":
+        parts.append(f"Compra con orden límite un {en['limit_pct'] * 100:g} % por debajo del precio de ese momento; si no entra en {en['max_wait']} min, la quita.")
     if en.get("mode") == "pullback":
         parts.append(f"Tras la señal espera hasta {en['max_wait']} min a que el precio vuelva a {operand_text(en['level'])} para entrar.")
     li, fi = rules["limits"], rules.get("filters") or {}
@@ -645,6 +670,15 @@ def issues(rules: dict) -> list[dict]:
     p = rules["protect"]
     if not p["stop_loss"] and not p["trailing"] and p.get("stop_mode") != "atr":
         add("salida", "No tiene ningún stop: una operación puede perder mucho antes de cerrarse.", "aviso")
+    if p.get("tp_limit") and not p["take_profit"]:
+        add("salida", "La orden límite de venta necesita un objetivo de ganancia: sin él no hace nada.", "aviso")
+    if p.get("overnight"):
+        if rules["leverage"] > 1:
+            add("salida", f"Mantener de un día para otro un ETF {rules['leverage']}x: se desgasta con los vaivenes y por la noche no hay stop que valga, puede abrir muy por debajo.", "aviso")
+        else:
+            add("salida", "Mantener de un día para otro: con la bolsa cerrada ningún stop funciona, puede abrir muy por debajo.", "aviso")
+        if rules["limits"]["size_pct"] > 0.5:
+            add("salida", "Con todo el capital dentro y la bolsa cerrada, una mala noticia pega de lleno: baja el tamaño si vas a mantener.", "aviso")
     if p["take_profit"] and p["partial_tp"] and p["partial_tp"] >= p["take_profit"]:
         add("salida", "La venta parcial está igual o más lejos que el objetivo: nunca se hará.", "aviso")
     return out
@@ -1084,6 +1118,7 @@ class Protect:
         p, li = rules["protect"], rules["limits"]
         self.stop_loss, self.take_profit, self.trailing = p["stop_loss"], p["take_profit"], p["trailing"]
         self.max_hold_min, self.close_before_min = p["max_hold_min"], p["close_before_min"]
+        self.overnight, self.max_days = bool(p.get("overnight")), p.get("max_days", 1)
         self.size_pct, self.leverage = li["size_pct"], rules["leverage"]
         self.vol_target = li["vol_target"] if li.get("size_mode") == "vol" else 0.0
         self.vol_days = li.get("vol_days", 20)
@@ -1127,6 +1162,18 @@ def exit_check(prot, rules: dict, pos: dict, bid: float, held_min: float, mins_t
     if p.get("partial_tp") and not pos.get("partial_done") and bid >= pos["buy"] * (1 + p["partial_tp"]):
         return "PARTIAL"
     return R.tick_exit(prot.without_stop(), pos["buy"], bid, pos["peak"], held_min, mins_to_close)
+
+
+def may_carry(rules: dict, held_days: int) -> bool:
+    """¿Se puede quedar la operación para mañana? held_days = sesiones desde la compra (0 el mismo día)."""
+    p = rules["protect"]
+    return bool(p.get("overnight")) and held_days < p.get("max_days", 1)
+
+
+def tp_price(rules: dict, buy: float) -> float | None:
+    """Precio de la orden límite de venta, si el bot la usa."""
+    p = rules["protect"]
+    return round(buy * (1 + p["take_profit"]), 2) if p.get("tp_limit") and p["take_profit"] else None
 
 
 def partial_qty(qty: float, frac: float, price: float) -> float:
@@ -1198,6 +1245,8 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
     tf = rules.get("timeframe", 1)
     dates = sorted(und)
     trades, equity, days_out, realized = [], [], [], 0.0
+    carried, mtm = None, 0.0  # operación que se queda para el día siguiente y lo que llevaba ganado al cierre
+    last_idx = max((i for i, d in enumerate(dates) if start <= d <= end), default=-1)
     for idx, d in enumerate(dates):
         if not (start <= d <= end) or idx < nh + 1:
             continue
@@ -1216,31 +1265,66 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
             trace.update(ctx=ctx, day=d, checks=[])
         n = q.n
         checks = set(eval_minutes(rules, n))
-        pos = None
-        pend = None  # entrada con retroceso pendiente: {"side", "until"}
+        pos, carried = carried, None
+        was = mtm if pos else 0.0  # lo que ya estaba contado de la operación que viene de ayer
+        pend = None  # entrada con retroceso pendiente: {"side", "until"}, o con orden límite: {..., "limit", "sym"}
         state = {"trades": 0, "stopped": False, "last_exit_min": None}
         day_pnl = 0.0
-        pullback = (rules.get("entry") or {}).get("mode") == "pullback"
+        mode = (rules.get("entry") or {}).get("mode")
 
         def eday(sym):
             return etf[sym].get(d) if sym else None
 
-        def do_open(side, k):
+        def keep():
+            return bool(pos) and may_carry(rules, idx - pos["idx"])
+
+        def held_min(k):
+            return pos["base"] + k + 1 if pos["idx"] != idx else k - pos["k"]
+
+        def do_open(side, k, price=None):
             nonlocal pos
             sym = bull if side == "CALL" else bear
             e = eday(sym)
-            buy = costs.buy(sym, e, k, n) if e else None
+            buy = price or (costs.buy(sym, e, k, n) if e else None)
             if not buy:
                 return
-            qty = R.qty_for(cap, prot, buy, frac)
+            qty = costs.take(sym, e, k - (costs.delay if price else 0), n, R.qty_for(cap, prot, buy, frac))
             if qty:
-                pos = {"day": d.isoformat(), "side": side, "etf": sym, "k": k, "buy": buy, "qty": qty,
+                pos = {"day": d.isoformat(), "side": side, "etf": sym, "k": k, "buy": buy, "qty": qty, "idx": idx, "base": 0,
                        "peak": buy - 2 * costs.half(sym, buy, k, n), "und": c[k], "stop_pct": entry_stop_pct(rules, dctx),
                        "be": False, "partial_done": False}
                 state["trades"] += 1
 
+        def do_limit(side, k):
+            """Orden límite de compra por debajo del precio: se queda puesta unos minutos."""
+            nonlocal pend
+            sym = bull if side == "CALL" else bear
+            e = eday(sym)
+            ref = costs.buy(sym, e, k, n) if e else None
+            if ref:
+                pend = {"side": side, "until": k + rules["entry"]["max_wait"], "limit": round(ref * (1 - rules["entry"]["limit_pct"]), 2), "sym": sym}
+
+        def limit_fill(k):
+            """Precio al que entra en el minuto k, o None. Tiene que llegar hasta ahí el que vende (mínimo + media horquilla)."""
+            e = eday(pend["sym"])
+            lo = e.l[k] if e and k < len(e.l) else None
+            if lo is None or lo + costs.half(pend["sym"], lo, k, n) > pend["limit"]:
+                return None
+            o = e.o[k]
+            return min(pend["limit"], round(o + costs.half(pend["sym"], o, k, n), 2)) if o else pend["limit"]
+
+        def tp_fill(k):
+            """Precio de la orden límite de venta si en el minuto k alguien compró a ese precio, o None."""
+            tp, e = tp_price(rules, pos["buy"]), eday(pos["etf"])
+            if not tp or not e or (pos["idx"] == idx and k <= pos["k"]) or e.h[k] is None:
+                return None
+            if e.h[k] - costs.half(pos["etf"], e.h[k], k, n) < tp:
+                return None
+            o = e.o[k]
+            return max(tp, round(o - costs.half(pos["etf"], o, k, n), 2)) if o else tp
+
         def partial(k, bid):
-            nonlocal day_pnl
+            nonlocal day_pnl, was
             part = partial_qty(pos["qty"], rules["protect"]["partial_frac"], bid)
             pos["partial_done"] = True
             if rules["protect"].get("be_after_partial"):
@@ -1249,23 +1333,37 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                 return
             sell = round(bid, 2)
             pnl = part * (sell - pos["buy"])
-            day_pnl += pnl
-            trades.append({**pos, "qty": part, "sell": sell, "exit_k": k, "pnl": pnl, "pct": sell / pos["buy"] - 1,
+            done = was * part / pos["qty"]
+            day_pnl += pnl - done
+            was -= done
+            trades.append({**pos, "day": d.isoformat(), "buy_day": pos["day"], "qty": part, "sell": sell, "exit_k": k, "pnl": pnl, "pct": sell / pos["buy"] - 1,
                            "reason": "Partial take profit"})
             pos["qty"] = round(pos["qty"] - part, 4)
 
         def close(k, reason, bid=None):
-            nonlocal pos, day_pnl
-            sell = round(bid, 2) if bid is not None else costs.sell(pos["etf"], eday(pos["etf"]), k, n)
+            nonlocal pos, day_pnl, was
+            e = eday(pos["etf"])
+            sell = costs.give(pos["etf"], e, k, n, pos["qty"], bid) if e else None
             if sell is None:
                 return
             pnl = pos["qty"] * (sell - pos["buy"])
-            day_pnl += pnl
-            trades.append({**pos, "sell": sell, "exit_k": k, "pnl": pnl, "pct": sell / pos["buy"] - 1, "reason": reason})
+            day_pnl += pnl - was
+            was = 0.0
+            trades.append({**pos, "day": d.isoformat(), "buy_day": pos["day"], "sell": sell, "exit_k": k, "pnl": pnl, "pct": sell / pos["buy"] - 1, "reason": reason})
             state["stopped"] = state["stopped"] or reason == "Stop loss"
             state["last_exit_min"] = k + 1
             pos = None
 
+        if pos:  # viene de otro día: en cuanto abre, al precio de apertura, ya puede saltar el stop
+            e = eday(pos["etf"])
+            o = e.open if e else None
+            if o:
+                bid = costs.bid(pos["etf"], o, 0, n)
+                pos["mae"] = min(pos.get("mae", 0.0), bid / pos["buy"] - 1)
+                pos["mfe"] = max(pos.get("mfe", 0.0), bid / pos["buy"] - 1)
+                r = exit_check(prot, rules, pos, bid, pos["base"], 9999)
+                if r and r != "PARTIAL":
+                    close(0, r, bid)
         for k in range(n):
             if pos:
                 e = eday(pos["etf"])
@@ -1275,8 +1373,11 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                     pos["peak"] = max(pos["peak"], bid)
                     pos["mae"] = min(pos.get("mae", 0.0), bid / pos["buy"] - 1)
                     pos["mfe"] = max(pos.get("mfe", 0.0), bid / pos["buy"] - 1)
-                    r = exit_check(prot, rules, pos, bid, k - pos["k"], n - (k + 1))
-                    if r == "PARTIAL":
+                    r = exit_check(prot, rules, pos, bid, held_min(k), 9999 if keep() else n - (k + 1))
+                    tp = tp_fill(k) if r in (None, "PARTIAL", "Take profit") else None
+                    if tp:
+                        close(k, "Take profit", tp)
+                    elif r == "PARTIAL":
                         partial(k, bid)
                     elif r:
                         close(k, r, bid)
@@ -1285,6 +1386,13 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                     if trace is not None:
                         trace["checks"].append({"k": k, "price": c[k], "acts": [("expired", pend["side"])]})
                     pend = None
+                elif "limit" in pend:
+                    fp = limit_fill(k)
+                    if fp:
+                        if trace is not None:
+                            trace["checks"].append({"k": k, "price": c[k], "acts": [("filled_limit", pend["side"])]})
+                        do_open(pend["side"], k, fp)
+                        pend = None
                 elif pullback_hit(rules, ctx, k, pend["side"], c[k]):
                     if trace is not None:
                         trace["checks"].append({"k": k, "price": c[k], "acts": [("filled", pend["side"])]})
@@ -1297,7 +1405,7 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                 e = eday(pos["etf"])
                 px = e.close_at(k) if e else None
                 pinfo = {"side": pos["side"], "gain_pct": (costs.bid(pos["etf"], px, k, n) / pos["buy"] - 1) if px else 0.0,
-                         "minutes": k - pos["k"]}
+                         "minutes": held_min(k)}
             acts = decide(rules, ctx, k, pinfo, state)
             if trace is not None:
                 trace["checks"].append({"k": k, "price": c[k], "acts": acts})
@@ -1305,13 +1413,25 @@ def simulate(und: dict, etf: dict, rules: dict, start: date, end: date, capital:
                 if act == "close" and pos:
                     close(k, arg)
                 elif act == "open" and not pos:
-                    if pullback:
+                    if mode == "limit":
+                        if not pend:
+                            do_limit(arg, k)
+                    elif mode == "pullback":
                         if not pend:
                             pend = {"side": arg, "until": k + rules["entry"]["max_wait"]}
                     else:
                         do_open(arg, k)
-        if pos:
+        if pos and keep() and idx < last_idx:  # se queda para mañana: hoy cuenta lo que ha subido o bajado
+            e = eday(pos["etf"])
+            px = e.last if e else None
+            mtm = (costs.bid(pos["etf"], px, n - 1, n) - pos["buy"]) * pos["qty"] if px else was
+            day_pnl += mtm - was
+            pos["base"] = pos["base"] + n if pos["idx"] != idx else n - 1 - pos["k"]
+            carried = pos
+        elif pos:
             close(n - 1, "End of day")
+            if pos:  # sin datos del ETF ese día: se mantiene hasta que los haya
+                carried, mtm = pos, was
         days_out.append({"day": d.isoformat(), "pnl": day_pnl})
         if day_pnl:
             realized += day_pnl

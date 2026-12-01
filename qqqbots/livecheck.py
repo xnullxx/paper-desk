@@ -42,6 +42,8 @@ def simulate_day(trader, day: date, fetch=None) -> dict:
     capital = trader.capital or trader.equity()
     if getattr(trader, "bot_id", None):  # bot creado
         rules = trader.rules
+        if rules["protect"].get("overnight"):
+            raise RuntimeError("mantiene operaciones de un día para otro: no se puede comparar día a día")
         dd = CR.daily_data(rules) if any(CR.daily_needs(rules)) else None
         return CR.simulate(und, etf, rules, day, day, capital=capital, compound=False, costs=Costs("realista"), daily=dd)
     return R.simulate(und, etf, bull, bear, day, day, cfg, capital=capital, compound=False, costs=Costs("realista"))
@@ -51,7 +53,8 @@ SKIPS = [("desk paused", "el bot estaba en pausa"), ("not filled", "la orden no 
          ("order error", "Alpaca rechazó la orden"), ("entries closed", "estaba demasiado cerca del cierre"), ("already in a trade", "ya tenía otra operación"),
          ("no history", "le faltaban días de historia"), ("blocked: capital", "su capital no llegaba a la orden mínima"), ("loss limit", "había saltado un límite de pérdida"),
          ("account limit", "se habría pasado del dinero máximo invertido"), ("inside zone", "con los precios en directo estaba dentro de su zona"),
-         ("idle", "con los precios en directo no se cumplían las reglas"), ("waiting for pullback", "esperaba un retroceso que no llegó")]
+         ("idle", "con los precios en directo no se cumplían las reglas"), ("waiting for pullback", "esperaba un retroceso que no llegó"),
+         ("limit order", "la orden límite no llegó a entrar")]
 
 
 def explain(trader, day: date, row: dict, decisions: list[dict]) -> str:

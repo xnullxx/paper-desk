@@ -351,6 +351,7 @@ def register(app: FastAPI, st) -> None:
         out = {"period": body.get("period", "6m"), "capital": capital, "compound": compound, "costs": model}
         for label, c in (("config", cfg), ("default", default_cfg(spec))):
             q, etf, bull, bear = _sim_data(spec, c.leverage)
+            out.setdefault("measured", lab.prepare_costs(model, [bull, bear]))
             start, end = lab.period_dates(sorted(q), body.get("period"), "6m")
             res = R.simulate(q, etf, bull, bear, start, end, c, capital=capital, compound=compound, costs=costs)
             out[label] = lab.report(res, capital, compound, start, end, spec["und"], f"{bull} / {bear or '—'}", q,
@@ -399,6 +400,7 @@ def register(app: FastAPI, st) -> None:
         cfg = R.validate(body.get("config") or R.load(s, spec["config"]).to_dict(), spec["pairs"])
         costs = Costs(lab.costs_model(body))
         q, etf, bull, bear = _sim_data(spec, cfg.leverage)
+        lab.prepare_costs(costs.model, [bull, bear])
         start, end = lab.period_dates(sorted(q), body.get("period"), "3y")
         capital = float(s.get_desk().capital)
 

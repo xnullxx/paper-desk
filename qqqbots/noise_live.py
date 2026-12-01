@@ -182,7 +182,7 @@ class NoiseTrader:
         self.prev_close = days[-1].last if days else None
         self.capital = self.equity()
         today_tr = [t for t in self.store.trades(today.isoformat(), today.isoformat()) if t["bot"] == self.name]
-        self.trades_today = len(today_tr)
+        self.trades_today = sum((t["buy_time"] or "")[:10] == today.isoformat() for t in today_tr)
         self.stopped_today = any(t["exit_reason"] in ("Stop loss", "Emergency stop") for t in today_tr)
         sells = [datetime.fromisoformat(t["sell_time"]) for t in today_tr if t["sell_time"]]
         self.last_exit_min = ((max(sells) - datetime.combine(today, time(9, 30), max(sells).tzinfo)).total_seconds() / 60
@@ -199,13 +199,16 @@ class NoiseTrader:
                 self.store.close_trade(tr["id"], {"exit_reason": "Mode changed", "pnl": 0.0, "pnl_pct": 0.0,
                                                   "sell_time": datetime.now(config.ET).isoformat()})
                 continue
+            if not self.virtual and self._stop_already_sold(tr):
+                continue
             held = self.ob.has_position(tr["contract"])
             qty = min(held, tr["qty"] or 0)
-            if qty > 0 and tr["day"] == (self.day.isoformat() if self.day else None):
+            if qty > 0 and self._keeps(tr):
                 self.position = {"id": tr["id"], "etf": tr["contract"], "side": tr["side"], "qty": qty,
                                  "buy": tr["buy_price"], "time": datetime.fromisoformat(tr["buy_time"]),
                                  "und": tr["und_buy"], "bid": 0.0, "ask": 0.0, "peak": tr["buy_price"]}
                 self.position["virtual"] = self.virtual
+                self._restored(self.position, tr)
                 oid = None if self.virtual else self.store.get_meta(f"stop_{tr['id']}")
                 try:
                     alive = bool(oid) and self.broker.order_state(oid)["status"] in ("new", "accepted", "held",
@@ -222,6 +225,29 @@ class NoiseTrader:
             else:
                 self.store.close_trade(tr["id"], {"exit_reason": "Reconciled (no position at broker)", "pnl": 0.0,
                                                   "pnl_pct": 0.0, "sell_time": datetime.now(config.ET).isoformat()})
+
+    def _stop_already_sold(self, tr: dict) -> bool:
+        """El stop que se dejó en Alpaca vendió con el programa apagado: se apunta con su precio de verdad."""
+        oid = self.store.get_meta(f"stop_{tr['id']}")
+        if not oid:
+            return False
+        try:
+            st = self.broker.order_state(oid)
+        except Exception:  # noqa: BLE001
+            return False
+        if st["status"] != "filled" or not st["price"]:
+            return False
+        now = datetime.now(config.ET)
+        pnl = round((st["price"] - tr["buy_price"]) * tr["qty"], 2)
+        self.store.close_trade(tr["id"], {"sell_time": now.isoformat(), "sell_price": st["price"], "exit_reason": "Stop loss",
+                                          "pnl": pnl, "pnl_pct": st["price"] / tr["buy_price"] - 1, "sell_order": oid})
+        self.store.set_meta(f"stop_{tr['id']}", "")
+        if self.position and self.position["id"] == tr["id"]:
+            self.position = None
+        self.stopped_today = self.stopped_today or tr["day"] == (self.day.isoformat() if self.day else None)
+        self.alert(f"{self.name}: el stop puesto en Alpaca vendió {fmt_qty(tr['qty'])} {tr['contract']} a ${st['price']:.2f} "
+                   f"con el programa apagado ({pnl:+.2f} $).", now)
+        return True
 
     # ------------------------------------------------------------------ velas de hoy: decisiones
     def on_bars(self, warm: list, today_bars: list, now: datetime, entries_open: bool = True) -> None:
@@ -316,31 +342,41 @@ class NoiseTrader:
         """(estrategia, señal) que se guardan con la operación."""
         return "Noise breakout", f"Noise breakout {label}"
 
-    def _open(self, side: str, und: float, now: datetime, label: str, cfg: R.NoiseConfig) -> None:
+    def _plan(self, side: str, now: datetime, label: str, cfg, discount: float = 0.0) -> tuple | None:
+        """Qué comprar: (ETF, bid, ask, cantidad, precio), o None si no toca (y deja apuntado por qué). `discount`: parte
+        por debajo del ask (orden límite)."""
         from .market import vol_fraction
 
         bull, bear = self.etfs
         sym = bull if side == "CALL" else bear
         if not sym:
             self._log(now, label, side, "skipped: no inverse ETF for this market")
-            return
+            return None
         q = self.broker.quote(sym)
         if not q:
             self._log(now, label, side, f"no quote for {sym}")
-            return
+            return None
         bid, ask = q
+        price = round(ask * (1 - discount), 2) if discount else ask
         frac = vol_fraction(cfg.size_pct, getattr(cfg, "vol_target", 0.0), cfg.leverage, self.prev_closes,
                             getattr(cfg, "vol_days", 20))
-        qty = R.qty_for(self.capital, cfg, ask, frac)
+        qty = R.qty_for(self.capital, cfg, price, frac)
         if not qty:
             self._log(now, label, side, f"blocked: capital ${self.capital:.2f} below $1 order")
-            return
+            return None
         self.opening_side = side  # para saber si otro bot ya tiene la misma apuesta
-        why = self.risk_gate(self, qty * ask) if self.risk_gate else None
+        why = self.risk_gate(self, qty * price) if self.risk_gate else None
         if why:
             self.blocked = why
             self._log(now, label, side, f"skipped: {why}")
+            return None
+        return sym, bid, ask, qty, price
+
+    def _open(self, side: str, und: float, now: datetime, label: str, cfg: R.NoiseConfig) -> None:
+        plan = self._plan(side, now, label, cfg)
+        if not plan:
             return
+        sym, bid, ask, qty, _ = plan
         try:
             fill = self.ob.buy(sym, qty, bid, ask)
         except Exception as e:  # noqa: BLE001
@@ -351,6 +387,11 @@ class NoiseTrader:
             self._log(now, label, side, "not filled")
             return
         price, filled, order_id = fill
+        self._opened(side, sym, price, filled, order_id, bid, ask, und, now, label, cfg)
+
+    def _opened(self, side: str, sym: str, price: float, filled: float, order_id: str, bid: float, ask: float, und: float,
+                now: datetime, label: str, cfg) -> None:
+        """Apunta una compra que ya ha entrado y deja puestas sus protecciones."""
         vw = _vwap([b for b in self._today if b.t <= now]) if getattr(self, "_today", None) else None
         mid = (bid + ask) / 2
         strategy, signal = self._trade_labels(side, label)
@@ -367,10 +408,30 @@ class NoiseTrader:
         self.trades_today += 1
         self.position["stop_pct"] = self._entry_stop_pct(cfg)
         self._place_server_stop(cfg, now)
+        self._after_open(now)
         self._log(now, label, side, "traded")
         log.info("%s BUY %s× %s @ %.2f (zona %s)", self.name, fmt_qty(filled), sym, price, self.last_zone)
         self.tg.send(tg.msg_bought(row, now))
         self.publish_status(now)
+
+    # ------------------------------------------------------------------ ganchos para los bots creados
+    def _after_open(self, now: datetime) -> None:
+        """Recién abierta una operación."""
+
+    def _release_orders(self, p: dict, now: datetime, bid: float, ask: float) -> bool:
+        """Quita otras órdenes que tengan reservadas las acciones, antes de vender. False = todavía no se puede vender."""
+        return True
+
+    def _keeps(self, tr: dict) -> bool:
+        """¿Una operación abierta al empezar el día sigue siendo suya? (las de otro día, no)."""
+        return tr["day"] == (self.day.isoformat() if self.day else None)
+
+    def _restored(self, p: dict, tr: dict) -> None:
+        """Recién recuperada una operación (al arrancar o al empezar el día)."""
+
+    def _sell_at(self, close_dt: datetime, now: datetime, cfg) -> datetime | None:
+        """Hora a la que se venderá hoy pase lo que pase (None = puede quedarse para mañana)."""
+        return close_dt - timedelta(minutes=cfg.close_before_min)
 
     # ------------------------------------------------------------------ comprobaciones de precio (cada ~2 s)
     def on_tick(self, now: datetime, close_t: datetime) -> None:
@@ -423,6 +484,8 @@ class NoiseTrader:
                 return False  # todavía vivo: se reintenta en el próximo precio
             p["stop_order"] = None
             self.store.set_meta(f"stop_{p['id']}", "")
+        if not self._release_orders(p, now, bid, ask):
+            return self.position is None
         try:
             fill = (VirtualBroker(self.broker, self.store, self.name) if p.get("virtual") else self.broker).sell(
                 p["etf"], p["qty"], bid, ask, urgent=True)
@@ -442,6 +505,7 @@ class NoiseTrader:
         pnl = (price - p["buy"]) * p["qty"]
         mid = (bid + ask) / 2 if bid and ask else price
         self.store.close_trade(p["id"], {
+            **({"day": now.date().isoformat()} if p["time"].date() != now.date() else {}),  # cuenta el día en que se vende
             "sell_time": now.isoformat(), "sell_price": price, "held_s": (now - p["time"]).total_seconds(),
             "exit_reason": reason, "pnl": round(pnl, 2), "pnl_pct": price / p["buy"] - 1,
             "und_sell": self.last_und or None, "sell_order": order_id,
@@ -531,7 +595,7 @@ class NoiseTrader:
         if p:
             bid = p["bid"] or p["buy"]
             close_dt = datetime.combine(now.date(), time(9, 30), config.ET) + timedelta(minutes=self.session_min)
-            sell_at = close_dt - timedelta(minutes=cfg.close_before_min)
+            sell_at = self._sell_at(close_dt, now, cfg)
             peak = p.get("peak") or p["buy"]
             pos = {"side": p["side"], "qty": p["qty"], "strike": None, "contract": p["etf"], "expiry": None,
                    "kind": "noise", "signal_key": "noise", "entry": p["buy"], "entry_time": p["time"].isoformat(),
@@ -540,7 +604,8 @@ class NoiseTrader:
                    "levels": {"stop": round(p["buy"] * (1 - cfg.stop_loss), 2) if cfg.stop_loss else None,
                               "target": round(p["buy"] * (1 + cfg.take_profit), 2) if cfg.take_profit else None,
                               "trail": round(peak * (1 - cfg.trailing), 2) if cfg.trailing else None, "lock": None},
-                   "time_stop": sell_at.isoformat(), "time_left_s": max(0, int((sell_at - now).total_seconds())),
+                   "time_stop": sell_at.isoformat() if sell_at else None,
+                   "time_left_s": max(0, int((sell_at - now).total_seconds())) if sell_at else None,
                    "cost": round(p["buy"] * p["qty"], 2), "instrument": "shares"}
         self.store.set_status(self.name, {
             "bot": self.name, "color": self.color, "text": text, "done": None, **st, "blocked": self.blocked,

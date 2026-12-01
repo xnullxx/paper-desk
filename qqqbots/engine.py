@@ -240,6 +240,7 @@ class Bots:
         self.broker = broker
         self.make_tg = make_tg or (lambda store, prefix: Telegram(store=store, prefix=prefix))
         self.sides: list[_Side] = []
+        self._seen_off: set[str] = set()
         self.custom: dict[str, _Side] = {}
         for mode, spec in SPECS.items():
             st = Store(mode)
@@ -290,6 +291,10 @@ class Bots:
         from . import custom_bots as CB
         for bot in CB.load_all(include_archived=True):
             bid, want = bot["id"], bool(bot.get("active") and not bot.get("archived"))
+            if not want and bid not in self.custom and bid not in self._seen_off:
+                self._seen_off.add(bid)  # apagado pero con una operación abierta (p. ej. de un día para otro): hay que seguirla
+                if (config.DATA_DIR / f"{bid}.db").exists() and Store(bid).open_trades():
+                    want = True
             if want and bid not in self.custom:
                 st = Store(bid)
                 spec = CB.spec_for(bot)
@@ -301,7 +306,8 @@ class Bots:
                 log.info("Bot creado %s (%s) en marcha · capital $%.2f", bot["name"], bid, t.equity())
                 if day:
                     s(lambda n: n.start_day(day, now))
-            elif not want and bid in self.custom and not self.custom[bid].trader.position:
+            elif not want and bid in self.custom and not (self.custom[bid].trader.position or self.custom[bid].trader.working
+                                                                  or self.custom[bid].trader.store.open_trades()):
                 self.sides.remove(self.custom.pop(bid))
                 log.info("Bot creado %s (%s) retirado", bot["name"], bid)
 

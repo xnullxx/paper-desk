@@ -29,6 +29,7 @@ def register(app: FastAPI, st) -> None:
             spec = SPECS[mode]
             cfg = R.validate(body.get("config") or R.load(s, spec["config"]).to_dict(), spec["pairs"])
             q, etf, bull, bear = _sim_data(spec, cfg.leverage)
+            lab.prepare_costs(costs.model, [bull, bear])
             params = R.param_space(cfg)
 
             def run(values, sel, a, b, cap):
@@ -43,6 +44,7 @@ def register(app: FastAPI, st) -> None:
             raise HTTPException(400, "Este bot recibe señales de TradingView: no se puede simular aquí.")
         q, etf, bull, bear = _sim_data({"und": rules["und"], "pairs": CR.UNDERLYINGS[rules["und"]]["pairs"]}, rules["leverage"])
         dd = CR.daily_data(rules)
+        lab.prepare_costs(costs.model, [bull, bear])
         params = CR.param_space(rules)
 
         def run(values, sel, a, b, cap):

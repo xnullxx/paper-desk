@@ -110,6 +110,41 @@ class FakeEtfBroker:
         return {k: v for k, v in self.held.items() if not symbols or k in symbols}
 
 
+class OrderBroker(FakeEtfBroker):
+    """Con órdenes que se quedan puestas (límite y stop), como las de Alpaca."""
+
+    def __init__(self):
+        super().__init__()
+        self.orders, self.broken, self.reject, self.fill_on_cancel = {}, False, False, None
+
+    def place_limit(self, sym, qty, side, price):
+        if self.reject:
+            raise RuntimeError("rechazada")
+        oid = f"o{len(self.orders) + 1}"
+        self.orders[oid] = {"sym": sym, "qty": qty, "side": side, "price_": price, "price": price, "status": "new", "filled_qty": 0.0}
+        return oid
+
+    def place_stop(self, sym, qty, stop_price):
+        return self.place_limit(sym, qty, "stop", stop_price)
+
+    def order_state(self, oid):
+        if self.broken:
+            raise RuntimeError("sin conexión")
+        o = self.orders[oid]
+        return {"status": o["status"], "filled_qty": o["filled_qty"], "price": o["price"] if o["filled_qty"] else 0.0}
+
+    def cancel_stop(self, oid):
+        st = self.order_state(oid)
+        o = self.orders[oid]
+        if st["status"] in ("new", "partially_filled"):
+            if self.fill_on_cancel:
+                o.update(status="filled", filled_qty=o["qty"], price=self.fill_on_cancel)
+                self.held[o["sym"]] = o["qty"]
+            else:
+                o["status"] = "canceled"
+        return self.order_state(oid)
+
+
 class TestNoiseLive(unittest.TestCase):
     """Bot de zona de ruido en vivo: entra en la comprobación si QQQ sale de la zona, stop, cierre y reinversión."""
 
@@ -1143,6 +1178,486 @@ os._exit(0)
         from fastapi import HTTPException
         with self.assertRaises(HTTPException):
             self.post["/api/v2/gallery/check"]({"file": "../../x"})
+
+    # ------------------------------------------------------------------ órdenes límite, de un día para otro, varios mercados
+    @staticmethod
+    def _flat_days(n, etf_px, und_px=None):
+        """n días iguales: índice und_px(día, k) y ETF alcista etf_px(día, k) -> (o, h, l, c) o un precio."""
+        from datetime import date
+
+        from qqqbots.noise import Day
+        und, etf = {}, {}
+        for i in range(n):
+            d = date(2026, 1, 1) + timedelta(days=i)
+            q, e = Day(d, 390), Day(d, 390)
+            for k in range(390):
+                p = und_px(i, k) if und_px else 100.0 + 0.01 * k
+                q.o[k] = q.h[k] = q.l[k] = q.c[k] = p
+                q.v[k] = 1000
+                x = etf_px(i, k)
+                o, h, lo, c = x if isinstance(x, tuple) else (x, x, x, x)
+                e.o[k], e.h[k], e.l[k], e.c[k], e.v[k] = o, h, lo, c, 1000
+            und[d], etf[d] = q, e
+        return und, {"TQQQ": etf, "SQQQ": etf}, sorted(und)
+
+    def _rules(self, **kw):
+        from qqqbots import custom_rules as CR
+        r = CR.default_rules()
+        r["eval"].update(mode="times", times=["10:00"])
+        r["long"]["conds"] = [{"left": {"kind": "chg_open"}, "op": ">", "right": {"kind": "number", "value": 0.1}}]
+        r["short"]["enabled"] = False
+        for k, v in kw.items():
+            r[k] = {**r[k], **v} if isinstance(v, dict) else v
+        return CR.validate(r)
+
+    def test_sim_limit_orders(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots.costs import Costs
+
+        r = self._rules(entry={"mode": "limit", "limit_pct": 0.01, "max_wait": 30})
+        dip = lambda i, k: (50, 50, 49.0, 49.8) if k == 50 else 50.0  # noqa: E731
+        und, etf, days = self._flat_days(6, dip)
+        for m in ("simple", "realista"):
+            res = CR.simulate(und, etf, r, days[4], days[4], costs=Costs(m))
+            self.assertEqual(len(res["trades"]), 1)
+            t = res["trades"][0]
+            self.assertEqual(t["k"], 50)
+            self.assertLessEqual(t["buy"], round(50.02 * 0.99, 2))           # al precio de la orden o mejor
+        # no llega: no entra. Tampoco si solo toca el precio justo sin dejar sitio a la horquilla
+        near = lambda i, k: (50, 50, 49.51, 49.8) if k == 50 else 50.0  # noqa: E731
+        und2, etf2, _ = self._flat_days(6, near)
+        self.assertEqual(CR.simulate(und2, etf2, r, days[4], days[4], costs=Costs("realista"))["trades"], [])
+        # caduca a los max_wait minutos
+        und3, etf3, _ = self._flat_days(6, lambda i, k: (50, 50, 49.0, 49.8) if k == 70 else 50.0)
+        self.assertEqual(CR.simulate(und3, etf3, r, days[4], days[4], costs=Costs("simple"))["trades"], [])
+        # venta al objetivo con orden límite: con que el máximo lo toque basta (al precio del objetivo, no al cierre)
+        peak = lambda i, k: (50, 52.0, 50, 50.0) if k == 100 else 50.0  # noqa: E731
+        und4, etf4, _ = self._flat_days(6, peak)
+        base = self._rules(protect={"take_profit": 0.02, "stop_loss": 0.05})
+        lim = self._rules(protect={"take_profit": 0.02, "stop_loss": 0.05, "tp_limit": True})
+        a = CR.simulate(und4, etf4, base, days[4], days[4], costs=Costs("simple"))["trades"]
+        b = CR.simulate(und4, etf4, lim, days[4], days[4], costs=Costs("simple"))["trades"]
+        self.assertEqual([x["reason"] for x in a], ["End of day"])
+        self.assertEqual([(x["reason"], x["sell"], x["exit_k"]) for x in b], [("Take profit", round(50.01 * 1.02, 2), 100)])
+        # en el mismo minuto que salta el stop, manda el stop
+        both = lambda i, k: (50, 52.0, 40, 40.0) if k == 100 else 50.0  # noqa: E731
+        und5, etf5, _ = self._flat_days(6, both)
+        self.assertEqual(CR.simulate(und5, etf5, lim, days[4], days[4], costs=Costs("simple"))["trades"][0]["reason"], "Stop loss")
+
+    def test_sim_overnight(self):
+        from qqqbots import custom_rules as CR
+        from qqqbots.costs import Costs
+
+        # sube 1 $ cada día; solo compra el día 4 (los demás el índice no se mueve)
+        und, etf, days = self._flat_days(12, lambda i, k: 50.0 + i, lambda i, k: 100 + (0.01 * k if i == 4 else 0))
+        sim = lambda r, a=4, b=11, e=etf: CR.simulate(und, e, r, days[a], days[b], capital=100, compound=False, costs=Costs("simple"))  # noqa: E731
+        r = self._rules(protect={"overnight": True, "max_days": 2, "stop_loss": 0})
+        res = sim(r)
+        self.assertEqual(len(res["trades"]), 1)
+        t = res["trades"][0]
+        self.assertEqual((t["buy_day"], t["day"], t["buy"], t["sell"], t["reason"]), (days[4].isoformat(), days[6].isoformat(), 54.01, 55.99, "End of day"))
+        self.assertAlmostEqual(sum(x["pnl"] for x in res["daily"]), t["pnl"], places=6)   # día a día suma lo mismo que la operación
+        self.assertEqual([round(x["pnl"], 2) != 0 for x in res["daily"][:4]], [True, True, True, False])
+        self.assertAlmostEqual(res["realized"], t["pnl"], places=6)
+        # sin mantener: se vende el mismo día
+        self.assertEqual(sim(self._rules(protect={"stop_loss": 0}))["trades"][0]["day"], days[4].isoformat())
+        # al acabar el periodo no deja nada a medias
+        self.assertEqual(sim(r, 4, 5)["trades"][0]["day"], days[5].isoformat())
+        # hueco de noche: el stop vende a la apertura, no al precio del stop
+        _, gap, _ = self._flat_days(12, lambda i, k: 50.0 if i < 5 else 30.0)
+        g = sim(self._rules(protect={"overnight": True, "max_days": 5, "stop_loss": 0.05}), e=gap)["trades"][0]
+        self.assertEqual((g["reason"], g["day"], g["exit_k"], g["sell"]), ("Stop loss", days[5].isoformat(), 0, 29.99))
+        # un día sin datos del ETF: se sigue manteniendo
+        hole = {s: {d: x for d, x in v.items() if d != days[5]} for s, v in etf.items()}
+        h = sim(r, e=hole)
+        self.assertEqual(h["trades"][0]["day"], days[6].isoformat())
+        self.assertAlmostEqual(sum(x["pnl"] for x in h["daily"]), h["trades"][0]["pnl"], places=6)
+        # venta parcial al segundo día: las cuentas cuadran
+        pt = sim(self._rules(protect={"overnight": True, "max_days": 3, "stop_loss": 0, "partial_tp": 0.01, "partial_frac": 0.5, "be_after_partial": False}))
+        self.assertEqual([x["reason"] for x in pt["trades"]], ["Partial take profit", "End of day"])
+        self.assertAlmostEqual(sum(x["pnl"] for x in pt["daily"]), sum(x["pnl"] for x in pt["trades"]), places=6)
+        # los minutos en la operación no cuentan la noche
+        ex = self._rules(protect={"overnight": True, "max_days": 5, "stop_loss": 0}, eval={"mode": "every", "every_min": 1},
+                         exit_long={"enabled": True, "logic": "any", "conds": [{"left": {"kind": "pos_minutes"}, "op": ">=", "right": {"kind": "number", "value": 400}}]},
+                         limits={"max_trades_day": 1})
+        x = sim(ex)["trades"][0]
+        self.assertEqual(x["day"], days[5].isoformat())
+        self.assertEqual((389 - x["k"]) + x["exit_k"] + 1, 400)
+        self.assertIn("de un día para otro", CR.describe(r))
+        self.assertTrue(any(i["step"] == "salida" and "noche" in i["text"] for i in CR.issues(r)))
+
+    def test_measured_costs_and_partial_fills(self):
+        from datetime import date
+        from unittest import mock
+
+        from qqqbots import custom_rules as CR
+        from qqqbots import spreads as SP
+        from qqqbots.costs import Costs
+        from qqqbots.noise import Day
+
+        self.assertEqual([SP.bucket(k, 390) for k in (0, 4, 5, 14, 15, 379, 380, 389)], ["open", "open", "early", "early", "mid", "mid", "late", "late"])
+        self.assertEqual(SP.bucket(205, 210), "late")                          # día que cierra a las 13:00
+        # ponderada por el tiempo que duró cada cotización; las cruzadas y absurdas no cuentan
+        self.assertAlmostEqual(SP.sample_bps([(0, 99.99, 100.01), (9, 99.9, 100.1), (10, 0, 5), (11, 101, 100), (12, 50, 100)]), (1.0 * 9 + 10.0 * 1) / 10, places=3)
+        self.assertIsNone(SP.sample_bps([]))
+        asked = []
+
+        def fetch(sym, a, b):
+            asked.append(a)
+            w = 0.05 if a.hour == 9 else 0.02
+            return [(0, 100 - w, 100 + w), (1, 100 - w, 100 + w)]
+        SP._path().unlink(missing_ok=True)
+        self.assertEqual(Costs("medido").half("ZZZ", 100.0, 100, 390), Costs("realista").half("ZZZ", 100.0, 100, 390))   # sin medir: la realista
+        e = SP.measure("ZZZ", sessions={date(2026, 11, 27): 210, date(2026, 11, 30): 390}, fetch=fetch, pause=0)
+        self.assertEqual(e["bps"]["mid"], 2.0)
+        self.assertEqual(e["bps"]["open"], 5.0)
+        self.assertTrue(all(a.hour < 13 or a.date() != date(2026, 11, 27) for a in asked))   # nada después de cerrar
+        self.assertAlmostEqual(Costs("medido").half("ZZZ", 100.0, 100, 390), 0.02)
+        self.assertAlmostEqual(Costs("medido").half("ZZZ", 100.0, 0, 390), 0.05)
+        self.assertTrue(SP.fresh("ZZZ", date.fromisoformat(e["at"])))
+        self.assertFalse(SP.fresh("ZZZ", date.fromisoformat(e["at"]) + timedelta(days=SP.MAX_AGE + 1)))
+        self.assertIsNone(SP.measure("BTC/USD", fetch=fetch, pause=0))
+        self.assertIsNone(SP.measure("YYY", sessions={date(2026, 11, 30): 390}, fetch=mock.Mock(side_effect=OSError), pause=0))
+        # llenado parcial
+        d = Day(date(2026, 11, 30), 390)
+        for k in range(390):
+            d.o[k] = d.h[k] = d.l[k] = d.c[k] = 10.0 - 0.01 * k if k < 100 else 9.0
+            d.v[k] = 5000
+        c = Costs("medido")
+        self.assertEqual(c.take("ZZZ", d, 10, 390, 2000), 500)
+        self.assertEqual(c.take("ZZZ", d, 10, 390, 3), 3)
+        d.v[11] = 0
+        self.assertEqual(c.take("ZZZ", d, 10, 390, 2000), 100)                 # nunca menos de 100
+        self.assertEqual(Costs("realista").take("ZZZ", d, 10, 390, 2000), 2000)
+        one, many = c.give("ZZZ", d, 20, 390, 100), c.give("ZZZ", d, 20, 390, 1500)
+        self.assertLess(many, one)                                             # lo que no cabe sale a precios peores
+        self.assertGreater(many, 9.5)
+        self.assertIsNotNone(c.give("ZZZ", d, 388, 390, 1e6))                  # al cierre sale todo
+        self.assertEqual(Costs("realista").give("ZZZ", d, 20, 390, 1e6), Costs("realista").sell("ZZZ", d, 20, 390))
+        # en la simulación: con mucho capital entra menos; con 100 $ da igual
+        und, etf, days = self._flat_days(6, lambda i, k: 50.0)
+        small = CR.simulate(und, etf, self._rules(), days[4], days[4], capital=100, costs=c)["trades"][0]
+        big = CR.simulate(und, etf, self._rules(), days[4], days[4], capital=1e6, costs=c)["trades"][0]
+        self.assertAlmostEqual(small["qty"] * small["buy"], 100, delta=0.1)
+        self.assertEqual(big["qty"], 100)
+        SP._path().unlink(missing_ok=True)
+
+    def _limit_bot(self, name, **kw):
+        from qqqbots import custom_bots as CB
+        from qqqbots import custom_rules as CR
+
+        live = TestNoiseLive()
+        live.setUp()
+        up = {"left": {"kind": "chg_open"}, "op": ">", "right": {"kind": "number", "value": 0.2}}
+        b = CB.create(name, "blank", "QQQ")
+        CB.update(b["id"], active=True, rules=CR.validate({"eval": {"mode": "every", "every_min": 1}, "entry_start": "09:31",
+                                                           "long": {"enabled": True, "conds": [up]}, **kw}))
+        s = Store(b["id"])
+        s.set_meta("desk", "{}")
+        br = OrderBroker()
+        return live, b, s, br, lambda: CB.CustomTrader(s, br, FakeTg(), b["id"], history_loader=lambda t, *a: live.hist, session_fn=lambda d: 390)
+
+    def test_live_limit_entry(self):
+        from qqqbots import custom_bots as CB
+        live, b, s, br, make = self._limit_bot("Límite", entry={"mode": "limit", "limit_pct": 0.01, "max_wait": 10})
+        close = live.at(16, 0)
+        tick = lambda ct, *a: (setattr(ct, "_work_checked", -99), setattr(ct, "_tp_checked", -99), ct.on_tick(live.at(*a), close))  # noqa: E731
+        ct = make()
+        ct.start_day(live.today)
+        path = lambda k: 100 + 0.1 * k  # noqa: E731
+        ct.on_bars([], live.bars(4, path), live.at(9, 35))
+        self.assertIsNone(ct.position)
+        self.assertEqual((ct.working["sym"], ct.working["price"]), ("TQQQ", round(50.01 * 0.99, 2)))
+        ct.on_bars([], live.bars(5, path), live.at(9, 36))
+        self.assertEqual(len(br.orders), 1)                                    # no pone otra mientras espera
+        tick(ct, 9, 37)
+        self.assertIsNone(ct.position)
+        oid = ct.working["order"]
+        br.orders[oid].update(status="filled", filled_qty=br.orders[oid]["qty"], price=49.4)
+        br.held["TQQQ"] = br.orders[oid]["qty"]
+        tick(ct, 9, 38)
+        self.assertEqual((ct.position["etf"], ct.position["buy"], ct.working), ("TQQQ", 49.4, None))
+        self.assertEqual(s.get_meta("working"), "")
+        self.assertIn("(límite)", s.trades()[-1]["signal"])
+        ct.close("Manual close", live.at(9, 50))
+        # caduca: se quita y no abre
+        ct.working = None
+        ct._open_limit("CALL", 100, live.at(10, 0), "10:00", ct.cfg, ct.rules)
+        oid = ct.working["order"]
+        tick(ct, 10, 9)
+        self.assertEqual(br.orders[oid]["status"], "new")
+        tick(ct, 10, 10)
+        self.assertEqual((br.orders[oid]["status"], ct.working, ct.position), ("canceled", None, None))
+        self.assertIn("limit order not filled", s.signal_log()[-1]["action"])
+        # entra una parte: se espera un poco y se queda con lo que hay
+        ct._open_limit("CALL", 100, live.at(10, 20), "10:20", ct.cfg, ct.rules)
+        oid = ct.working["order"]
+        br.orders[oid].update(status="partially_filled", filled_qty=0.7, price=49.5)
+        br.held["TQQQ"] = 0.7
+        tick(ct, 10, 21)
+        self.assertIsNone(ct.position)
+        ct.on_tick(live.at(10, 21, 30), close)
+        ct._work_checked = -99
+        ct.on_tick(live.at(10, 21, 30), close)
+        self.assertEqual((ct.position["qty"], br.orders[oid]["status"]), (0.7, "canceled"))
+        ct.close("Manual close", live.at(10, 30))
+        # si se pausa, se quita. Y si al quitarla resulta que acaba de entrar, se apunta
+        ct._open_limit("CALL", 100, live.at(10, 40), "10:40", ct.cfg, ct.rules)
+        oid = ct.working["order"]
+        br.fill_on_cancel = 49.3
+        s.update_desk({"paused": True})
+        tick(ct, 10, 41)
+        self.assertEqual((ct.position["buy"], ct.working), (49.3, None))
+        br.fill_on_cancel = None
+        s.update_desk({"paused": False})
+        ct.close("Manual close", live.at(10, 50))
+        # reinicio con la orden puesta: entró con el programa apagado -> se apunta al volver
+        ct._open_limit("CALL", 100, live.at(11, 0), "11:00", ct.cfg, ct.rules)
+        oid = ct.working["order"]
+        br.orders[oid].update(status="filled", filled_qty=1.5, price=49.2)
+        br.held["TQQQ"] = 1.5
+        ct2 = make()
+        self.assertTrue(ct2.working["recover"])
+        ct2.start_day(live.today)
+        tick(ct2, 11, 5)
+        self.assertEqual((ct2.position["qty"], ct2.position["buy"]), (1.5, 49.2))
+        ct2.close("Manual close", live.at(11, 10))
+        # fallo del bróker al mirarla: no se pierde, se reintenta
+        ct2._open_limit("CALL", 100, live.at(11, 20), "11:20", ct2.cfg, ct2.rules)
+        br.broken = True
+        tick(ct2, 11, 40)
+        self.assertIsNotNone(ct2.working)
+        br.broken = False
+        tick(ct2, 11, 41)
+        self.assertIsNone(ct2.working)
+        # cerrar desde el panel también la quita
+        ct2._open_limit("CALL", 100, live.at(12, 0), "12:00", ct2.cfg, ct2.rules)
+        s.push_command("flatten")
+        ct2.process_commands(live.at(12, 1))
+        self.assertIsNone(ct2.working)
+        # solo avisar: entra cuando la cotización llega, sin enviar nada
+        n = len(br.orders)
+        s.update_desk({"signals_only": True})
+        ct2._open_limit("CALL", 100, live.at(12, 10), "12:10", ct2.cfg, ct2.rules)
+        tick(ct2, 12, 11)
+        self.assertIsNone(ct2.position)
+        br.q["TQQQ"] = (49.0, 49.02)
+        tick(ct2, 12, 12)
+        self.assertEqual((ct2.position["buy"], ct2.position["virtual"], len(br.orders)), (49.02, True, n))
+        ct2.close("Manual close", live.at(12, 20))
+        CB.update(b["id"], archived=True, active=False)
+
+    def test_live_tp_limit(self):
+        from qqqbots import custom_bots as CB
+        live, b, s, br, make = self._limit_bot("Objetivo", protect={"stop_loss": 0.05, "take_profit": 0.02, "tp_limit": True})
+        close = live.at(16, 0)
+        ct = make()
+        ct.start_day(live.today)
+        ct.on_bars([], live.bars(4, lambda k: 100 + 0.1 * k), live.at(9, 35))
+        oid = ct.position["tp_order"]
+        o = br.orders[oid]
+        self.assertEqual((o["side"], o["price"], o["qty"]), ("sell", round(50.01 * 1.02, 2), ct.position["qty"]))
+        # salta el stop: primero se quita la orden y luego se vende
+        br.q["TQQQ"] = (47.0, 47.02)
+        ct.on_tick(live.at(9, 40), close)
+        self.assertIsNone(ct.position)
+        self.assertEqual((o["status"], s.trades()[-1]["exit_reason"]), ("canceled", "Stop loss"))
+        # entra la orden
+        br.q["TQQQ"] = (49.99, 50.01)
+        ct.stopped_today = False
+        ct._open("CALL", 100, live.at(10, 0), "10:00", ct.cfg)
+        oid = ct.position["tp_order"]
+        br.orders[oid].update(status="filled", filled_qty=ct.position["qty"], price=51.01)
+        ct._tp_checked = -99
+        ct.on_tick(live.at(10, 5), close)
+        self.assertIsNone(ct.position)
+        self.assertEqual((s.trades()[-1]["exit_reason"], s.trades()[-1]["sell_price"]), ("Take profit", 51.01))
+        # entró una parte y luego salta el stop: se parte en dos operaciones y las cuentas cuadran
+        ct._open("CALL", 100, live.at(11, 0), "11:00", ct.cfg)
+        q0, oid = ct.position["qty"], ct.position["tp_order"]
+        br.orders[oid].update(status="partially_filled", filled_qty=0.5, price=51.01)
+        br.q["TQQQ"] = (47.0, 47.02)
+        ct.on_tick(live.at(11, 5), close)
+        self.assertIsNone(ct.position)
+        a, c = s.trades()[-2:]
+        self.assertEqual(sorted(x["exit_reason"] for x in (a, c)), ["Stop loss", "Take profit"])
+        self.assertAlmostEqual(a["qty"] + c["qty"], q0, places=4)
+        # reinicio: lo vendido con el programa apagado se apunta a su precio y lo que queda vuelve a tener su orden
+        br.q["TQQQ"] = (49.99, 50.01)
+        ct._open("CALL", 100, live.at(12, 0), "12:00", ct.cfg)
+        q0, oid = ct.position["qty"], ct.position["tp_order"]
+        br.orders[oid].update(status="canceled", filled_qty=0.5, price=51.01)
+        br.held["TQQQ"] = round(q0 - 0.5, 4)
+        ct2 = make()
+        ct2.start_day(live.today)
+        self.assertAlmostEqual(ct2.position["qty"], q0 - 0.5, places=4)
+        self.assertNotEqual(ct2.position["tp_order"], oid)
+        self.assertEqual(br.orders[ct2.position["tp_order"]]["qty"], ct2.position["qty"])
+        done = [t for t in s.trades() if t["status"] == "closed"][-1]
+        self.assertEqual((done["qty"], done["exit_reason"]), (0.5, "Take profit"))
+        # si Alpaca no la acepta, el programa vigila el objetivo
+        ct2.close("Manual close", live.at(12, 30))
+        br.reject = True
+        ct2._open("CALL", 100, live.at(13, 0), "13:00", ct2.cfg)
+        self.assertIsNone(ct2.position.get("tp_order"))
+        br.q["TQQQ"] = (51.5, 51.52)
+        ct2.on_tick(live.at(13, 5), close)
+        self.assertIsNone(ct2.position)
+        self.assertEqual(s.trades()[-1]["exit_reason"], "Take profit")
+        CB.update(b["id"], archived=True, active=False)
+
+    def test_live_overnight(self):
+        from unittest import mock
+
+        from qqqbots import custom_bots as CB
+        from qqqbots import engine as E
+        live, b, s, br, make = self._limit_bot("Noche", protect={"stop_loss": 0.05, "overnight": True, "max_days": 2, "trailing": 0.04, "breakeven_at": 0.03})
+        cal = {live.today + timedelta(days=i): 390 for i in range(0, 9) if (live.today + timedelta(days=i)).weekday() < 5}
+        days = sorted(cal)
+        at = lambda i, h, m: live.at(h, m) + timedelta(days=(days[i] - live.today).days)  # noqa: E731
+        with mock.patch("qqqbots.noise.market_calendar", lambda a, z: {d: n for d, n in cal.items() if a <= d <= z}):
+            ct = make()
+            ct.start_day(live.today)
+            ct.on_bars([], live.bars(4, lambda k: 100 + 0.1 * k), live.at(9, 35))
+            self.assertIsNotNone(ct.position)
+            br.held["TQQQ"] = ct.position["qty"]
+            br.q["TQQQ"] = (51.6, 51.62)                                       # +3 %: stop a la compra y máximo nuevo
+            ct.on_tick(at(0, 10, 0), at(0, 16, 0))
+            self.assertTrue(ct.position["be"])
+            ct.on_tick(at(0, 15, 58), at(0, 16, 0))                            # el primer día no vende al cierre
+            ct.flatten("End of day", at(0, 16, 5))
+            self.assertIsNotNone(ct.position)
+            ct.publish_status(at(0, 16, 6))
+            st = s.statuses()["Noche"]
+            self.assertIsNone(st["position"]["time_stop"])
+            # apagado y encendido de noche: se ve en el panel, aunque se haya desactivado
+            CB.update(b["id"], active=False)
+            bots = E.Bots.__new__(E.Bots)
+            bots.broker, bots.custom, bots.sides, bots.risk, bots._seen_off = br, {}, [], None, set()
+            bots.make_tg = lambda store, prefix: FakeTg()
+            for _ in range(3):
+                bots.sync_custom(at(0, 20, 0), None)
+            self.assertEqual(bots.custom[b["id"]].trader.position["qty"], ct.position["qty"])
+            CB.update(b["id"], active=True)
+            # al día siguiente: la recupera con su estado y vuelve a poner sus protecciones
+            ct2 = make()
+            self.assertIsNotNone(ct2.position)
+            ct2.start_day(days[1])
+            self.assertEqual((ct2.position["be"], ct2.position["peak"]), (True, 51.6))
+            self.assertEqual(ct2._held_days(ct2.position, days[1]), 1)
+            self.assertAlmostEqual(ct2._held_min(ct2.position, at(1, 9, 40)), 385 + 10, delta=1)
+            ct2.on_tick(at(1, 15, 58), at(1, 16, 0))
+            self.assertIsNotNone(ct2.position)                                 # máximo 2 días: hoy aún no
+            ct2.start_day(days[2])
+            ct2.on_tick(at(2, 10, 0), at(2, 16, 0))
+            self.assertIsNotNone(ct2.position)
+            ct2.on_tick(at(2, 15, 56), at(2, 16, 0))
+            self.assertIsNone(ct2.position)
+            t = s.trades()[-1]
+            self.assertEqual((t["exit_reason"], t["day"], t["buy_time"][:10]), ("End of day", days[2].isoformat(), days[0].isoformat()))
+            self.assertEqual(ct2.today_stats(days[2])["trades"], 1)            # cuenta el día en que se vende
+            # si se quita la opción con una operación de ayer, hoy la vende al cierre como cualquier otra
+            ct2.trades_today = 0
+            ct2.start_day(days[2])
+            ct2._open("CALL", 100, at(2, 11, 0), "11:00", ct2.cfg)
+            br.held["TQQQ"] = ct2.position["qty"]
+            rules = CB.get(b["id"])["rules"]
+            CB.update(b["id"], rules={**rules, "protect": {**rules["protect"], "overnight": False}})
+            ct3 = make()
+            ct3.start_day(days[3])
+            self.assertIsNotNone(ct3.position)
+            ct3.on_tick(at(3, 15, 56), at(3, 16, 0))
+            self.assertIsNone(ct3.position)
+            # vendida a mano en Alpaca: no se queda una posición fantasma
+            CB.update(b["id"], rules=rules)
+            ct3.start_day(days[3])
+            ct3._open("CALL", 100, at(3, 11, 0), "11:00", ct3.cfg)
+            br.held.clear()
+            ct3.start_day(days[4])
+            self.assertIsNone(ct3.position)
+        CB.update(b["id"], archived=True, active=False)
+
+    def test_stop_sold_while_off_keeps_its_price(self):
+        live, b, s, br, make = self._limit_bot("Stop apagado", protect={"stop_loss": 0.05})
+        ct = make()
+        ct.server_stops = lambda: True
+        ct.start_day(live.today)
+        ct.on_bars([], live.bars(4, lambda k: 100 + 0.1 * k), live.at(9, 35))
+        oid = ct.position["stop_order"]
+        br.orders[oid].update(status="filled", filled_qty=ct.position["qty"], price=47.4)
+        br.held.clear()
+        ct2 = make()
+        ct2.start_day(live.today)
+        t = s.trades()[-1]
+        self.assertIsNone(ct2.position)
+        self.assertEqual((t["status"], t["exit_reason"], t["sell_price"]), ("closed", "Stop loss", 47.4))
+        self.assertLess(t["pnl"], -4)
+        self.assertTrue(ct2.stopped_today)
+        from qqqbots import custom_bots as CB
+        CB.update(b["id"], archived=True, active=False)
+
+    def test_several_markets(self):
+        from fastapi import HTTPException
+
+        from qqqbots import custom_bots as CB
+        from qqqbots import custom_rules as CR
+
+        b = CB.create("Multi", "orb")
+        save, get = self.post["/api/v2/custom/{bot_id}"], self.get["/api/v2/custom/{bot_id}"]
+        p = save(b["id"], {"markets": ["SPY", "IWM", "QQQ", "SPY"], "capital": 250})
+        self.assertEqual([m["und"] for m in p["markets"]], ["SPY", "IWM"])      # el suyo y los repetidos no cuentan
+        spy = next(m for m in p["markets"] if m["und"] == "SPY")
+        self.assertEqual((spy["name"], spy["capital"], spy["pair"]), ("Multi · SPY", 250, ["SPXL", "SPXS"]))
+        for bad in (["XXX"], "SPY", list(CR.UNDERLYINGS)[:12]):
+            with self.assertRaises(HTTPException):
+                save(b["id"], {"markets": bad})
+        self.assertNotIn(spy["id"], [x["id"] for x in self.get["/api/v2/custom"]()])
+        # los cambios del principal llegan a todos
+        r = CR.validate(CB.get(b["id"])["rules"])
+        r["protect"]["stop_loss"] = 0.02
+        save(b["id"], {"rules": r, "name": "Multi dos", "capital": 300})
+        k = CB.get(spy["id"])
+        self.assertEqual((k["name"], k["rules"]["protect"]["stop_loss"], k["rules"]["und"], Store(spy["id"]).get_desk().capital), ("Multi dos · SPY", 0.02, "SPY", 300))
+        self.assertFalse(k["active"])
+        self.post["/api/v2/custom/{bot_id}/activate"](b["id"], {"active": True})
+        self.assertTrue(CB.get(spy["id"])["active"])
+        t = CB.spec_for(CB.get(spy["id"]))
+        self.assertEqual((t["und"], t["bull"], t["name"]), ("SPY", "SPXL", "Multi dos · SPY"))
+        # en el de más no se toca nada suelto
+        for path, body in (("/api/v2/custom/{bot_id}", {"rules": r}), ("/api/v2/custom/{bot_id}/activate", {"active": False})):
+            with self.assertRaises(HTTPException):
+                self.post[path](spy["id"], body)
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/custom/{bot_id}/delete"](spy["id"])
+        # con una operación abierta no se quita, ni se cambia el nombre ni el ETF
+        s = Store(spy["id"])
+        tid = s.open_trade({"bot": "Multi dos · SPY", "side": "CALL", "contract": "SPXL", "qty": 1, "buy_time": datetime.now(config.ET).isoformat(), "buy_price": 50.0, "day": "2026-12-01", "kind": "trend"})
+        for body in ({"markets": ["IWM"]}, {"name": "Otro"}, {"rules": {**r, "leverage": 1}}, {"rules": {**r, "und": "SPY"}}, {"signals_only": True}):
+            with self.assertRaises(HTTPException, msg=str(body)):
+                save(b["id"], body)
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/custom/{bot_id}/delete"](b["id"])
+        s.close_trade(tid, {"sell_time": datetime.now(config.ET).isoformat(), "sell_price": 51.0, "pnl": 1.0, "pnl_pct": 0.02})
+        self.assertEqual([m["und"] for m in save(b["id"], {"markets": ["IWM"]})["markets"]], ["IWM"])
+        self.assertFalse(CB.get(spy["id"])["active"])
+        again = save(b["id"], {"markets": ["SPY", "IWM"]})["markets"]
+        self.assertEqual(next(m for m in again if m["und"] == "SPY")["id"], spy["id"])   # vuelve con su historial
+        self.assertEqual(next(m for m in again if m["und"] == "SPY")["n_trades"], 1)
+        # si el principal pasa a ser uno de los de más, ese sobra
+        self.assertEqual([m["und"] for m in save(b["id"], {"rules": {**r, "und": "IWM"}})["markets"]], ["SPY"])
+        doc = json_loads(self.get["/api/v2/custom/{bot_id}/export"](b["id"]).body)
+        self.assertEqual(doc["markets"], ["SPY"])
+        n = self.post["/api/v2/import-bot"]({"bot": doc})
+        self.assertEqual([m["und"] for m in n["markets"]], ["SPY"])
+        self.assertEqual([m["und"] for m in self.post["/api/v2/custom/{bot_id}/duplicate"](b["id"])["markets"]], ["SPY"])
+        self.post["/api/v2/custom/{bot_id}/delete"](b["id"])
+        self.assertTrue(CB.get(spy["id"])["archived"] and not CB.get(spy["id"])["active"])
+        for x in CB.load_all():
+            if x["name"].startswith("Multi"):
+                CB.update(x["id"], archived=True, active=False)
+        # solo compras donde no hay ETF inverso, y el apalancamiento más parecido
+        g = CR.for_market(CR.from_template("orb"), "AAPL")
+        self.assertEqual((g["leverage"], g["short"]["enabled"]), (2, False))
 
     def test_settings_search_leads_somewhere(self):
         """Ajustes: cada resultado del buscador apunta a una sección y a una fila que existen."""

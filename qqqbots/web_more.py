@@ -45,7 +45,8 @@ def real_trades(st) -> list[dict]:
         if m not in SPECS and not (config.DATA_DIR / f"{m}.db").exists():
             continue
         name = SPECS[m]["name"] if m in SPECS else CB.get(m)["name"]
-        out += [{**t, "name": name} for t in st(m).trades() if t["status"] == "closed" and t["bot"] == name and t["kind"] != "virtual" and t["sell_time"]]
+        out += [{**t, "name": name} for t in st(m).trades() if t["status"] == "closed" and t["bot"] == name and t["kind"] != "virtual"
+                and t["sell_time"] and t["sell_price"] and t["buy_price"] and t["qty"]]  # las "cuadradas" sin precio no son una venta
     return sorted(out, key=lambda t: datetime.fromisoformat(t["sell_time"]))
 
 
@@ -161,10 +162,11 @@ def register(app: FastAPI, st) -> None:
         if mode == "system":
             raise HTTPException(400, "mode")
         cur, text, name = current(mode)
+        from . import custom_rules as CR
         from . import noise_rules as R
         from .noise_live import SPECS
         labels = {f["key"]: f["label"] for g in R.SCHEMA for f in g["fields"]} if mode in SPECS else {}
-        return {"bot": name, "now": text, "labels": labels, "list": versions.listing(st(mode), name, cur)}
+        return {"bot": name, "now": text, "labels": labels, "list": versions.listing(st(mode), name, cur, (lambda d: d) if mode in SPECS else CR.validate)}
 
     @app.post("/api/v2/versions/{mode}/restore")
     def restore_version(mode: str, body: dict = Body(...)):

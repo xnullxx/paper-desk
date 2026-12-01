@@ -41,8 +41,8 @@ def diff(a, b, path: str = "") -> list[dict]:
     return [] if a == b else [{"path": path, "from": a, "to": b}]
 
 
-def listing(store, bot: str, current: dict) -> list[dict]:
-    """De la más reciente a la más vieja, con las operaciones cerradas (de verdad) que hizo cada una."""
+def listing(store, bot: str, current: dict, norm=lambda d: d) -> list[dict]:
+    """`norm` pone al día unas reglas guardadas hace tiempo (opciones nuevas con su valor por defecto). De la más reciente a la más vieja, con las operaciones cerradas (de verdad) que hizo cada una."""
     rows = load(store)
     trades = [t for t in store.trades() if t["bot"] == bot and t["status"] == "closed" and t["kind"] != "virtual"]
     stamp = lambda s: datetime.fromisoformat(s)  # noqa: E731
@@ -52,8 +52,8 @@ def listing(store, bot: str, current: dict) -> list[dict]:
         mine = [t for t in trades if (not a or stamp(t["buy_time"]) >= stamp(a)) and (not b or stamp(t["buy_time"]) < stamp(b))]
         ps = [t["pnl"] or 0 for t in mine]
         out.append({"id": v["id"], "at": a, "note": v.get("note") or "", "text": v.get("text") or "", "n": len(ps), "pnl": round(sum(ps), 2),
-                    "wins": sum(p > 0 for p in ps), "current": i == len(rows) - 1 and v["data"] == current,
-                    "changes": diff(rows[i - 1]["data"], v["data"])[:40] if i else []})
+                    "wins": sum(p > 0 for p in ps), "current": i == len(rows) - 1 and norm(v["data"]) == current,
+                    "changes": diff(norm(rows[i - 1]["data"]), norm(v["data"]))[:40] if i else []})
     return out[::-1]
 
 
