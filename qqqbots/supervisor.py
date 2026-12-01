@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import config
+from .backup import RESTART_CODE
 
 log = logging.getLogger("qqqbots")
 BACKOFF = [5, 15, 60, 120, 300]
@@ -85,6 +86,8 @@ def supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sle
                     if code == 0:
                         log.info("Supervisor: el programa terminó normalmente")
                         return restarts
+                    if code == RESTART_CODE:
+                        break  # reinicio pedido desde el panel: no es un fallo
                     reason = f"se cerró con un error (código {code})"
                     break
                 age = health_age()
@@ -96,6 +99,10 @@ def supervise(cmd: list[str] | None = None, max_restarts: int | None = None, sle
         except KeyboardInterrupt:
             proc.terminate()
             raise
+        if reason is None:
+            log.info("Supervisor: reinicio pedido desde el panel")
+            sleep(1)
+            continue
         fails = fails + 1 if time.monotonic() - started < 600 else 1  # más de 10 min funcionando: se reinicia la espera
         wait = BACKOFF[min(fails, len(BACKOFF)) - 1]
         restarts += 1

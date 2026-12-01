@@ -20,7 +20,7 @@ const SETS = [
   ["avisos", "email", "Correo", "smtp gmail mail email"], ["avisos", "reports", "Informes", "semanal mensual resumen weekly monthly"],
   ["avisos", "tgcmds", "Desde Telegram", "comandos estado pausa cerrar commands"],
   ["programa", "state", "Estado", "parado marcha version supervisor engine status"], ["programa", "autostart", "Arrancar solo al encender el ordenador", "inicio windows automatico supervisor startup"],
-  ["programa", "backups", "Copias de seguridad", "backup restaurar guardar"], ["programa", "logs", "Registro del programa", "log errores fallos"],
+  ["programa", "backups", "Copias de seguridad", "backup restaurar guardar recuperar restore"], ["programa", "logs", "Registro del programa", "log errores fallos"],
   ["movil", "remote", "Abrir el panel desde el móvil (misma Wi-Fi)", "telefono wifi codigo acceso remoto tailscale vpn phone"],
   ["apariencia", "theme", "Tema", "oscuro claro color dark light"], ["apariencia", "lang", "Idioma", "ingles español english language"],
 ];

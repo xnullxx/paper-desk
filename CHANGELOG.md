@@ -24,6 +24,8 @@ arreglos). La versión instalada sale en el pie del panel y con `qqq.cmd --versi
   en pocas palabras y aviso si el resultado es de antes de tus cambios.
 - Accesibilidad: todo se maneja con el teclado sin perder el sitio, nombres para lectores de pantalla, textos de 12 px o más,
   enlace para saltar al contenido y respeto a «reducir movimiento».
+- Centro de avisos (campana), guía de inicio, glosario con «?» en los términos técnicos, simulaciones guardadas que se
+  pueden comparar y restaurar copias de seguridad desde el panel (con reinicio seguro).
 - Aviso antes de perder cambios sin guardar, botón Atrás, estados sinceros con el programa parado y errores claros.
 
 ## 1.0.0 — 2026-11-28

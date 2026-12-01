@@ -5,7 +5,8 @@ también desde el panel o con `qqq.cmd backup`.
 Las bases se copian con la API de copias de SQLite: la copia es correcta aunque el programa esté escribiendo.
 No se copian las claves (.env) ni las velas descargadas (se vuelven a descargar).
 
-Restaurar: `qqq.cmd restore <carpeta>` con el programa parado. Antes guarda una copia del estado actual.
+Restaurar: `qqq.cmd restore <carpeta>` con el programa parado, o desde el panel: se apunta la petición, el programa se
+reinicia y la restaura al arrancar, antes de abrir nada. Antes guarda una copia del estado actual.
 """
 from __future__ import annotations
 
@@ -17,7 +18,8 @@ from pathlib import Path
 from . import config
 
 KEEP = 14
-FILES = ("custom_bots.json", "events.json", "calendar.json")
+FILES = ("custom_bots.json", "events.json", "calendar.json", "sims.json")
+RESTART_CODE = 75  # el programa se cierra a propósito para volver a arrancar (restaurar una copia)
 
 
 def root() -> Path:
@@ -78,12 +80,70 @@ def list_backups() -> list[dict]:
     return out
 
 
-def restore(folder: str) -> dict:
-    """Vuelve a poner una copia. Hazlo con el programa parado: antes guarda el estado actual (por si acaso)."""
-    import os
+def folder_of(folder: str) -> Path:
     src = root() / folder
     if not (folder and src.is_dir() and src.parent == root()):
         raise ValueError(f"no existe la copia «{folder}»")
+    return src
+
+
+def check(folder: str) -> list[str]:
+    """Comprueba que la copia existe y que todas sus bases están enteras. Devuelve sus nombres."""
+    src = folder_of(folder)
+    dbs = sorted(src.glob("*.db"))
+    if not dbs:
+        raise ValueError("la copia no tiene ninguna base de datos")
+    for f in dbs:
+        try:
+            c = sqlite3.connect(f"file:{f.as_posix()}?mode=ro", uri=True, timeout=10)
+            try:
+                ok = c.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+            finally:
+                c.close()
+        except sqlite3.Error:
+            ok = False
+        if not ok:
+            raise ValueError(f"{f.name} está dañada en esa copia")
+    return [f.name for f in dbs]
+
+
+def _request_file() -> Path:
+    return config.DATA_DIR / "restaurar.json"
+
+
+def request_restore(folder: str) -> None:
+    import json
+    folder_of(folder)
+    _request_file().write_text(json.dumps({"folder": folder, "at": datetime.now(config.ET).isoformat()}), encoding="utf-8")
+
+
+def restore_pending() -> dict | None:
+    """Al arrancar, antes de abrir ninguna base: si el panel pidió restaurar una copia, se restaura. Si algo falla no se
+    cambia nada y se dice. La petición se borra primero: nunca se repite sola en el arranque siguiente."""
+    import json
+    f = _request_file()
+    if not f.exists():
+        return None
+    try:
+        req = json.loads(f.read_text(encoding="utf-8"))
+        folder, at = str(req["folder"]), datetime.fromisoformat(req["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        folder, at = "", None
+    f.unlink(missing_ok=True)
+    if at is None or abs((datetime.now(config.ET) - at).total_seconds()) > 900:
+        return {"ok": False, "folder": folder, "text": "No se restauró la copia: la petición era antigua o no se podía leer."}
+    try:
+        check(folder)
+        r = restore(folder)
+        return {"ok": True, "folder": folder, "text": f"Copia {folder} restaurada. Lo que había antes está en la copia {r['safety_copy']}."}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "folder": folder, "text": f"No se pudo restaurar la copia {folder}: {str(e)[:200]}."}
+
+
+def restore(folder: str) -> dict:
+    """Vuelve a poner una copia. Hazlo con el programa parado: antes guarda el estado actual (por si acaso)."""
+    import os
+    src = folder_of(folder)
     for f in src.glob("*.db"):  # si algo tiene abierta una base (el programa en marcha), no se toca nada
         for t in (config.DATA_DIR / f.name, config.DATA_DIR / (f.name + "-wal"), config.DATA_DIR / (f.name + "-shm")):
             if t.exists():

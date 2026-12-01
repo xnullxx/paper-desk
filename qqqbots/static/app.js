@@ -241,8 +241,9 @@ function renderHeader() {
     + line(m.is_open && !down ? "green" : "", "Mercado", m.is_open ? `abierto · cierra en ${m.next_close ? till(m.next_close) : "—"}` : `cerrado · ${openText(ov).replace("Abre", "abre")}`)
     + line(ok(m.alpaca), "Alpaca", tip(m.alpaca === "ok" ? "conectado" : m.alpaca)) + line(ok(m.telegram), "Telegram", tip(m.telegram === "ok" ? "conectado" : m.telegram === "off" ? "sin conectar" : m.telegram) + (down || !m.telegram_error ? "" : " · " + esc(m.telegram_error)));
   document.body.classList.toggle("haspos", ov.bots.some((b) => b.position));
-  const recent = (ov.alerts || []).filter((a) => Date.parse(ov.now) - Date.parse(a.ts) < 2 * 3600e3);
-  $("#alerts").innerHTML = recent.slice(0, 2).map((a) => `<div class="alert">⚠ ${hm(a.ts)} · ${esc(a.text)}</div>`).join("");
+  const recent = (ov.alerts || []).filter((a) => Date.parse(ov.now) - Date.parse(a.ts) < 2 * 3600e3 && !(S.hideAl || []).includes(a.ts + a.text));
+  const alHtml = recent.slice(0, 2).map((a) => `<div class="alert"><span class="grow">⚠ ${hm(a.ts)} · ${esc(a.text)}</span><button class="alx" data-hideal="${esc(a.ts + a.text)}" aria-label="Quitar este aviso" title="Quitar (sigue en la campana)">✕</button></div>`).join("");
+  if (S.alHtml !== alHtml) { S.alHtml = alHtml; $("#alerts").innerHTML = alHtml; }  // sin repintar: el lector de pantalla no lo repite
   if (typeof renderSetupBar === "function") renderSetupBar();  // conn.js
 }
 
@@ -326,6 +327,7 @@ function renderResumen() {
   $("#botGrid").innerHTML = ov.bots.map((b) => botCard(b, ov)).join("");
   renderFeed();
   $("#howBody").innerHTML = howTo(ov);
+  if (typeof renderGuide === "function") renderGuide();  // extra.js
 }
 function renderFeed() {
   const ov = S.ov, items = [];
@@ -582,7 +584,7 @@ function simHtml() {
   const reasons = Object.entries(a.reasons || {}).sort((x, y) => y[1].n - x[1].n).map(([k, v]) => `${reasonShort[k] || k}: ${v.n} (${money(v.pnl)})`).join(" · ");
   const dY = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
   const stale = r.key && S.cfg && r.key !== cfgSimKey();
-  return `${stale ? staleHtml("data-cf-sim") : ""}${simCards(a, r.capital)}${simPlain(a, r.capital, r.validation)}
+  return `<div class="simacts">${saveSimBtn}</div>${stale ? staleHtml("data-cf-sim") : ""}${simCards(a, r.capital)}${simPlain(a, r.capital, r.validation)}
     <div id="simChart" class="smallchart" role="img" aria-label="Gráfico del capital durante la simulación"></div>
     <div class="legend small"><span><i style="background:#38bdf8"></i>${r.same ? "por defecto" : "tu configuración"}</span>${r.same ? "" : `<span><i style="background:var(--muted)"></i>por defecto</span>`}${a.benchmark ? `<span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span>` : ""}</div>
     <details class="labd simdet" ${r.same ? "" : "open"}><summary><b>Todas las cifras</b></summary><div class="tablewrap"><table class="tbl simtbl"><tr><th>${dY(a.from)} → ${dY(a.to)} · capital ${usd(r.capital)} ${r.compound ? "reinvirtiendo" : "fijo"}</th><th class="r">${r.same ? "Por defecto" : "Tu configuración"}</th>${r.same ? "" : `<th class="r">Por defecto</th><th></th>`}</tr>
@@ -791,7 +793,7 @@ document.addEventListener("click", (e) => {
       const f = p.querySelector("button, select");
       if (f && e.detail === 0) f.focus();  // abierto con el teclado
     }
-  } else if (!e.target.closest(".pop") || e.target.closest("#popBots button, #popMenu button")) closePops();
+  } else if (!e.target.closest(".pop") || e.target.closest("#popBots button, #popMenu button, #popMenu a")) closePops();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -918,6 +920,7 @@ function fromHash() {
 window.addEventListener("hashchange", fromHash);
 
 (async function boot() {
+  if (document.readyState === "loading") await new Promise((ok) => document.addEventListener("DOMContentLoaded", ok, { once: true }));  // con todos los .js cargados
   renderNotifyBtn();
   S.view = null;
   try { S.ov = await api("/api/v2/overview"); } catch (e) { /* refresh() lo dirá */ }

@@ -524,6 +524,145 @@ class TestPanelControls(unittest.TestCase):
             check({"rules": "x"})
         self.assertEqual([x for x in CR.issues({**CR.from_template("orb"), "source": "webhook"}) if x["step"] in ("cuando", "reglas")], [])
 
+    def test_notices_merge_everything(self):
+        """Centro de avisos: problemas, operaciones y cambios juntos, lo más reciente primero y sin lo antiguo."""
+        from datetime import datetime as dt
+
+        from qqqbots.web_extra import notices
+
+        now = dt.now(config.ET)
+        self.s.event("desk", "alert", "algo raro", now - timedelta(minutes=5))
+        self.s.event("desk", "cmd", "pausa (panel)", now - timedelta(minutes=1))
+        self.s.event("desk", "alert", "de hace mucho", now - timedelta(days=60))
+        Store("system").event("system", "alert", "del sistema", now - timedelta(minutes=3))
+        got = notices(lambda m: Store(m), now)
+        texts = [x.get("text") for x in got]
+        self.assertLess(texts.index("pausa (panel)"), texts.index("del sistema"))
+        self.assertLess(texts.index("del sistema"), texts.index("algo raro"))
+        self.assertNotIn("de hace mucho", texts)
+        self.assertEqual({x["kind"] for x in got} - {"problem", "change", "signal", "trade"}, set())
+        self.assertEqual(next(x for x in got if x.get("text") == "del sistema")["mode"], None)
+        self.assertLessEqual(len(notices(lambda m: Store(m), now, limit=2)), 2)
+        from qqqbots.web_extra import human
+        self.assertEqual(human("ajustes cambiados desde el panel: {'capital': 100.0}"), "ajustes cambiados: capital inicial $100")
+        self.assertEqual(human("ajustes cambiados desde el panel: {'compound': False}"), "ajustes cambiados: reinvertir no")
+        self.assertEqual(human("límites de la cuenta cambiados desde el panel: {'max_daily_loss': 0.0, 'server_stops': True}"),
+                         "límites de la cuenta cambiados: pérdida máxima del día sin límite, stop en Alpaca sí")
+        self.assertEqual(human("bot guardado desde el panel (name, rules)"), "bot guardado: nombre, reglas")
+        self.assertEqual(human("flatten (panel): closed"), "vender y pausar (panel): vendido")
+        self.assertEqual(human("ajustes cambiados desde el panel: {roto"), "ajustes cambiados desde el panel: {roto")
+
+    def test_saved_sims(self):
+        """Simulaciones guardadas: se limpian, se reducen, se borran y no se pasan del máximo."""
+        from fastapi import HTTPException
+
+        from qqqbots import web_extra as X
+
+        X.sims_file().unlink(missing_ok=True)
+        curve = [[(datetime(2020, 1, 1) + timedelta(days=i)).date().isoformat(), i / 10] for i in range(1000)]
+        body = {"name": "x" * 200, "bot": "Bot", "mode": "cb_a", "capital": 100, "curve": curve + [["ayer", 1], None, ["2020-01-01"]],
+                "stats": {"pnl": 5, "pct": float("nan"), "n": True, "raro": 1}, "rules": {"und": "QQQ"}}
+        new = self.post["/api/v2/sims"](body)
+        self.assertEqual((len(new["name"]), len(new["curve"]), new["from"], new["to"]), (60, X.MAX_POINTS, "2020-01-01", curve[-1][0]))
+        self.assertEqual((new["stats"]["pnl"], new["stats"]["pct"], new["stats"]["n"]), (5.0, None, None))
+        self.assertNotIn("raro", new["stats"])
+        self.assertNotIn("rules", self.get["/api/v2/sims"]()[0])
+        self.assertEqual(self.get["/api/v2/sims/{sid}"](new["id"])["rules"], {"und": "QQQ"})
+        for bad in ({}, {"curve": curve}, {"curve": [["2020-01-01", 1]], "stats": {"pnl": 1}}):
+            with self.assertRaises(HTTPException):
+                self.post["/api/v2/sims"](bad)
+        self.post["/api/v2/sims/{sid}/delete"](new["id"])
+        self.assertEqual(self.get["/api/v2/sims"](), [])
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/sims/{sid}/delete"](new["id"])
+        X.write_sims([{"id": str(i)} for i in range(X.MAX_SIMS)])
+        with self.assertRaises(HTTPException):
+            self.post["/api/v2/sims"](body)
+        X.sims_file().unlink()
+
+    def test_restore_from_panel_checks_first(self):
+        """Restaurar desde el panel: solo con supervisor, mercado cerrado, sin operaciones, desde este ordenador y con la
+        copia entera. Nada se toca hasta el reinicio."""
+        import json
+        import os
+        from types import SimpleNamespace as NS
+        from unittest import mock
+
+        from fastapi import HTTPException
+
+        from qqqbots import backup
+
+        old = config.DATA_DIR
+        ask = self.post["/api/v2/backups/restore"]
+        here, away = NS(client=NS(host="127.0.0.1")), NS(client=NS(host="192.168.1.9"))
+
+        def code(req=here, folder="copia"):
+            with self.assertRaises(HTTPException) as e:
+                ask(req, {"folder": folder})
+            return e.exception.status_code
+
+        Store("system").set_meta("health", json.dumps({"is_open": False}))
+        good = backup.root() / "copia"
+        good.mkdir(parents=True, exist_ok=True)
+        Store("bk_panel").set_meta("v", "1")
+        import sqlite3
+        dst = sqlite3.connect(good / "bk_panel.db")
+        Store("bk_panel").conn().backup(dst)
+        dst.close()
+        (backup.root() / "rota").mkdir(exist_ok=True)
+        (backup.root() / "rota" / "a.db").write_bytes(b"esto no es una base" * 500)
+        with mock.patch("qqqbots.web_extra.threading.Timer") as timer:
+            self.assertEqual(code(), 409)                              # sin supervisor
+            with mock.patch.dict(os.environ, {"QQQBOTS_SUPERVISED": "1"}):
+                self.assertEqual(code(away), 403)
+                self.assertEqual(code(folder="no-existe"), 400)
+                self.assertEqual(code(folder="../.."), 400)
+                self.assertEqual(code(folder="rota"), 400)
+                Store("system").set_meta("health", json.dumps({"is_open": True}))
+                self.assertEqual(code(), 409)                          # mercado abierto
+                Store("system").set_meta("health", json.dumps({"is_open": False}))
+                timer.assert_not_called()
+                self.assertEqual(ask(here, {"folder": "copia"}), {"ok": True})
+                self.assertEqual(timer.call_args.args[2], [backup.RESTART_CODE])
+        self.assertTrue(backup._request_file().exists())
+        # al arrancar: la petición se borra siempre y una antigua no se aplica
+        data = json.loads(backup._request_file().read_text(encoding="utf-8"))
+        data["at"] = "2026-01-01T10:00:00-05:00"
+        backup._request_file().write_text(json.dumps(data), encoding="utf-8")
+        self.assertFalse(backup.restore_pending()["ok"])
+        self.assertIsNone(backup.restore_pending())
+        # y una reciente sí (en una carpeta propia: aquí hay bases abiertas)
+        config.DATA_DIR = Path(tempfile.mkdtemp())
+        try:
+            s = Store("bk2")
+            s.set_meta("v", "antes")
+            folder = backup.backup_all()["folder"]
+            s.set_meta("v", "después")
+            s.conn().close()
+            s._local.c = None
+            backup.request_restore(folder)
+            r = backup.restore_pending()
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(Store("bk2").get_meta("v"), "antes")
+            self.assertIn("antes-de-restaurar", r["text"])
+        finally:
+            config.DATA_DIR = old
+
+    def test_supervisor_restart_on_request_is_not_a_failure(self):
+        from qqqbots import supervisor as SV
+
+        codes, sent = [SV.RESTART_CODE, 0], []
+
+        class P:
+            def __init__(self, *a, **k):
+                self.code = codes.pop(0)
+
+            def poll(self):
+                return self.code
+
+        self.assertEqual(SV.supervise(["x", "y"], sleep=lambda s: None, popen=P, health_age=lambda: None, notify=sent.append), 0)
+        self.assertEqual((codes, sent), ([], []))
+
     def test_history_filters_stats_and_csv(self):
         """Historial: filtros, estadísticas, páginas y un CSV que no mete fórmulas en Excel."""
         from fastapi import HTTPException

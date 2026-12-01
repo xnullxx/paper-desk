@@ -46,12 +46,14 @@ async function renderSys() {
       ${tog(o.autostart.on, "data-autostart", "Arrancar solo al encender el ordenador")}</div>
     <div class="setrow" data-s="backups"><div><b>Copias de seguridad</b><div class="muted small">Cada día tras el cierre se copian las operaciones, los bots creados y tus estrategias privadas en
         <span class="mono">qqqbots_data/backups</span> (se guardan las 14 últimas). ${o.backups.last ? `Última: <span class="mono">${esc(o.backups.last.folder)}</span> (${(o.backups.last.bytes / 1e6).toFixed(1)} MB).` : "Todavía no hay ninguna."}
-        Para volver a una: <span class="mono">qqq.cmd restore</span> con el programa parado.</div></div>
-      <button class="btn small" data-backup>Hacer una copia ahora</button></div>
+</div></div>
+      <span class="btnrow"><button class="btn small" data-bkshow aria-expanded="${!!S.showBk}">${S.showBk ? "Ocultar las copias" : "Ver y restaurar"}</button><button class="btn small" data-backup>Hacer una copia ahora</button></span></div>
+    ${S.showBk ? `<div id="bkList"><div class="muted small">Cargando…</div></div>` : ""}
     <div class="setrow" data-s="logs"><div><b>Registro del programa</b><div class="muted small">Lo que va haciendo, con fecha y hora (<span class="mono">qqqbots_data/logs</span>, sin claves).</div></div>
       <button class="btn small" data-logs aria-expanded="${!!S.showLogs}">${S.showLogs ? "Ocultar" : "Ver las últimas líneas"}</button></div>
     ${S.showLogs ? `<pre class="logbox" id="logBox">Cargando…</pre>` : ""}`);
   $("#appVersion").textContent = `Paper Desk ${o.version}`;
+  if (S.showBk) renderBackups();  // extra.js
   if (S.showLogs) {
     try {
       const l = await api("/api/v2/logs?lines=150");
@@ -81,6 +83,7 @@ $("#riskCard").addEventListener("click", async (e) => {
   renderOps();
 });
 $("#sysCard").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-bkshow]")) { S.showBk = !S.showBk; return renderSys(); }
   if (e.target.closest("[data-logs]")) { S.showLogs = !S.showLogs; return renderSys(); }
   const bk = e.target.closest("[data-backup]"), t = e.target.closest("[data-autostart]");
   if (bk) {

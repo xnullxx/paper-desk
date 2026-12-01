@@ -332,7 +332,12 @@ def connect(system: Store, tg: Telegram, wd: Watchdog, sleep=_time.sleep):
 def run_live(with_web: bool = True, open_browser: bool = False) -> None:
     from .telegram import CommandListener
 
+    from .backup import restore_pending
+    restored = restore_pending()  # antes de abrir ninguna base
     system = Store("system")
+    if restored:
+        log.warning(restored["text"])
+        system.event("system", "cmd" if restored["ok"] else "alert", restored["text"])
     tg = Telegram(store=system)
     wd = Watchdog(tg, system)
     if with_web:

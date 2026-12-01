@@ -30,6 +30,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
   </nav>
   <div class="spacer"></div>
   <button class="market" id="market" data-pop="popStatus" aria-haspopup="true" aria-expanded="false" aria-label="Estado del mercado y del programa"></button>
+  <button class="iconbtn" id="btnBell" data-pop="popNotes" aria-haspopup="true" aria-expanded="false" aria-label="Avisos" title="Avisos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15Z"/><path d="M10 20.5h4"/></svg><span class="belln" id="bellN" hidden></span></button>
   <button class="iconbtn" id="btnMenu" data-pop="popMenu" aria-haspopup="true" aria-expanded="false" aria-label="Menú: idioma, tema y avisos" title="Menú: idioma, tema y avisos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <span class="hsep" aria-hidden="true"></span>
   <button class="btn danger closeall" id="btnCloseAll" title="Vende las posiciones abiertas de todos los bots y los pausa"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg><span>Cerrar todo</span></button>
@@ -37,7 +38,13 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <div class="popback" id="popBack" hidden></div>
 <div class="pop" id="popBots" hidden></div>
 <div class="pop" id="popStatus" hidden></div>
+<div class="pop popnotes" id="popNotes" hidden></div>
+<div class="popgl" id="popGl" role="dialog" aria-label="Qué significa" data-noi18n hidden></div>
+<dialog class="dlg" id="glDlg" aria-labelledby="glT"><div class="cardhead"><h2 id="glT">Glosario</h2><div class="spacer"></div><button class="btn small" data-dlgclose>Cerrar</button></div><input class="txt" type="search" id="glQ" placeholder="Buscar un término" aria-label="Buscar un término"><dl id="glList" data-noi18n></dl></dialog>
 <div class="pop" id="popMenu" hidden>
+  <button class="popitem" id="btnGuide"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4 4 10-10"/></svg><span>Guía de inicio</span></button>
+  <button class="popitem" id="btnGloss"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M9.7 9.5a2.4 2.4 0 1 1 3.3 2.3c-.7.3-1 .8-1 1.7M12 16.6v.1"/></svg><span>Glosario</span></button>
+  <div class="popsep"></div>
   <label class="popitem"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/></svg><span>Idioma</span><select class="langsel" id="langSel" aria-label="Idioma / Language"><option value="es">Español</option><option value="en">English</option></select></label>
   <button class="popitem" id="btnTheme"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10Z"/></svg><span id="themeText">Tema</span></button>
   <button class="popitem" id="btnNotify"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15Z"/><path d="M10 20.5h4"/></svg><span id="notifyText">Avisos en este navegador</span></button>
@@ -50,6 +57,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 
 <!-- ============================================================ RESUMEN -->
 <main id="v-resumen">
+  <section class="card" id="guide" hidden></section>
   <section class="card hero">
     <div class="herotop">
       <div class="tmain">
@@ -201,5 +209,7 @@ document.documentElement.lang = localStorage.getItem("pd_lang") || "es";</script
 <script src="/static/a11y.js"></script>
 <script src="/static/i18n_en.js"></script>
 <script src="/static/i18n.js"></script>
+<script src="/static/glossary.js"></script>
+<script src="/static/extra.js"></script>
 </body>
 </html>

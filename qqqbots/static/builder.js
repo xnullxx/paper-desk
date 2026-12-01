@@ -125,7 +125,7 @@ function verdictChip(b) {
   const c = v.verdict === "pasa" ? "live" : v.verdict === "no pasa" ? "bad" : "paused";
   return `<span class="badge ${c}" title="${esc(v.why)}">${v.verdict === "pasa" ? "✓ pasa la comprobación" : v.verdict === "no pasa" ? "✗ no pasa la comprobación" : "pocos datos"}</span>`;
 }
-const CRTABS = [["mine", "Tus bots"], ["new", "Crear uno nuevo"], ["more", "Comunidad e importar"]];
+const CRTABS = [["mine", "Tus bots"], ["new", "Crear uno nuevo"], ["sims", "Simulaciones guardadas"], ["more", "Comunidad e importar"]];
 S.crTab = null;
 S.cbNew = { name: "", und: "QQQ", tpl: "blank" };
 async function renderCrear() {
@@ -154,7 +154,8 @@ async function renderCrear() {
         <b>${esc(t.label)}</b><span class="muted small">${esc(t.help)}</span></label>`).join("")}</div></fieldset>
       <div class="cfgfoot"><span class="muted small">Se crea apagado: podrás editarlo y simularlo antes de activarlo.</span><div class="spacer"></div><button class="btn primary" type="submit">Crear y editar</button></div>
     </form></section>`;
-  } else {
+  } else if (tab === "sims") body = `<section class="card" id="simsBox"><div class="muted">Cargando…</div></section>`;
+  else {
     body = `<section class="card" id="cbGallery"></section>
       <section class="card">
         <div class="cardhead"><h2>Importar un bot</h2><span class="muted small">Desde un archivo <span class="mono">.paperdesk.json</span> exportado con el botón «Exportar» (tuyo o de otra persona).</span></div>
@@ -164,6 +165,7 @@ async function renderCrear() {
   }
   repaint($("#crList"), `<div class="subtabs" role="tablist" aria-label="Crear bots">${tabs}</div>${body}`);
   if (tab === "more") renderGallery();
+  if (tab === "sims") renderSims();
   if ($("#cbImport")) $("#cbImport").onclick = async () => {
     const f = $("#cbImportFile").files[0];
     if (!f) return toast("Elige primero el archivo del bot.");
@@ -526,7 +528,7 @@ function cbSimHtml() {
   const dY = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
   const reasons = Object.entries(a.reasons || {}).sort((x, y) => y[1].n - x[1].n).map(([k, x]) => `${reasonShort[k] || (k === "Rule exit" ? "Regla de cierre" : k)}: ${x.n} (${money(x.pnl)})`).join(" · ");
   const row = (l, f, _b, tip) => `<tr><td${tip ? ` title="${esc(tip)}"` : ""}>${l}</td><td class="r mono">${f(a)}</td></tr>`;
-  return `${s.key && s.key !== cbSimKey() ? staleHtml("data-cb-sim") : ""}${simCards(a, s.capital)}${simPlain(a, s.capital, v)}
+  return `<div class="simacts">${saveSimBtn}</div>${s.key && s.key !== cbSimKey() ? staleHtml("data-cb-sim") : ""}${simCards(a, s.capital)}${simPlain(a, s.capital, v)}
     <div id="cbSimChart" class="smallchart" role="img" aria-label="Gráfico del capital durante la simulación"></div>
     ${a.benchmark ? `<div class="legend small"><span><i style="background:${S.cb.draft.color}"></i>este bot</span><span><i style="background:#5b6478"></i>comprar y mantener ${esc(a.benchmark.sym)}</span></div>` : ""}
     <details class="labd simdet"><summary><b>Todas las cifras</b></summary><div class="tablewrap"><table class="tbl simtbl"><tr><th>${dY(a.from)} → ${dY(a.to)} · ${a.etfs} · capital ${usd(s.capital)} ${s.compound ? "reinvirtiendo" : "fijo"}</th><th class="r"></th></tr>
